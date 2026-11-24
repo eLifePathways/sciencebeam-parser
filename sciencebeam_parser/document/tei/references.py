@@ -4,9 +4,12 @@ from lxml import etree
 
 from sciencebeam_parser.document.semantic_document import (
     SemanticAuthor,
+    SemanticBookTitle,
     SemanticContentWrapper,
     SemanticDate,
+    SemanticJournal,
     SemanticLabel,
+    SemanticNote,
     SemanticRawReference,
     SemanticRawReferenceText,
     SemanticReference,
@@ -15,6 +18,7 @@ from sciencebeam_parser.document.semantic_document import (
 )
 from sciencebeam_parser.document.tei.common import (
     TEI_E,
+    TEI_NS_MAP,
     TeiElementBuilder,
     create_tei_note_element
 )
@@ -49,11 +53,30 @@ def _get_tei_raw_reference_element(
     return tei_ref
 
 
+SERIES_NOTE_TYPE = '<series>'
+
+
+def is_monograph_reference(semantic_ref: SemanticReference) -> bool:
+    """Whether GROBID's BiblioItem.toTEI writes the reference as a monograph alone."""
+    has_series = any(
+        isinstance(semantic_content, SemanticNote)
+        and semantic_content.note_type == SERIES_NOTE_TYPE
+        for semantic_content in semantic_ref
+    )
+    if semantic_ref.has_type(SemanticJournal) or has_series:
+        return False
+    return (
+        not semantic_ref.has_type(SemanticBookTitle)
+        or not semantic_ref.has_type(SemanticTitle)
+    )
+
+
 def get_tei_reference_element(  # pylint: disable=too-many-branches
     semantic_ref: SemanticReference,
     context: TeiElementFactoryContext
 ) -> etree.ElementBase:
     LOGGER.debug('semantic_ref: %s', semantic_ref)
+    is_monograph = is_monograph_reference(semantic_ref)
     tei_ref = TeiElementBuilder(TEI_E(
         'biblStruct',
         context.get_default_attributes_for_semantic_content(semantic_ref)
@@ -63,6 +86,8 @@ def get_tei_reference_element(  # pylint: disable=too-many-branches
         parent_path = context.get_parent_path_for_semantic_content(
             semantic_content
         )
+        if is_monograph and parent_path == ['analytic']:
+            parent_path = ['monogr']
         tei_child_parent = tei_ref.get_or_create(parent_path)
         if isinstance(semantic_content, SemanticLabel):
             tei_child_parent.append(create_tei_note_element(
@@ -77,7 +102,7 @@ def get_tei_reference_element(  # pylint: disable=too-many-branches
         if isinstance(semantic_content, SemanticTitle):
             tei_child_parent.append(TEI_E(
                 'title',
-                {'level': 'a', 'type': 'main'},
+                {'level': 'm' if is_monograph else 'a', 'type': 'main'},
                 *context.iter_layout_block_tei_children(
                     semantic_content.merged_block
                 )
@@ -106,6 +131,8 @@ def get_tei_reference_element(  # pylint: disable=too-many-branches
         tei_child_parent.extend(
             context.get_tei_child_elements_for_semantic_content(semantic_content)
         )
+    for tei_imprint in tei_ref.element.xpath('tei:monogr/tei:imprint', namespaces=TEI_NS_MAP):
+        tei_imprint.getparent().append(tei_imprint)
     return tei_ref.element
 
 
