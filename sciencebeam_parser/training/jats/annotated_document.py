@@ -18,6 +18,9 @@ class JatsAnnotatedLayoutDocument:
     reference_match_by_instance: Dict[int, Tuple[str, int]] = field(
         default_factory=dict
     )
+    # How many references the deposit states, matched or not.  What tells the
+    # number a list prints in front of an entry from a year or a page range.
+    declared_reference_count: int = 0
 
     def get_token_field(self, token: LayoutToken) -> Optional[str]:
         entry = self.token_label_by_id.get(id(token))

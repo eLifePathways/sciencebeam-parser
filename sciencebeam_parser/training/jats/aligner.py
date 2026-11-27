@@ -3634,6 +3634,9 @@ class LayoutDocumentJatsAligner:
         field_values: List[JatsFieldValue],
     ) -> JatsAnnotatedLayoutDocument:
         annotated = JatsAnnotatedLayoutDocument(layout_document=layout_document)
+        annotated.declared_reference_count = sum(
+            1 for fv in field_values if _is_reference_parent(fv)
+        )
         if not field_values:
             return annotated
 
