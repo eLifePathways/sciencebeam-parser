@@ -840,9 +840,9 @@ class TestGenerationProfile:
         self, sciencebeam_parser_class_mock: MagicMock
     ):
         config, profile = _get_generation_config_for_args(
-            sciencebeam_parser_class_mock, '--profile=recommended'
+            sciencebeam_parser_class_mock, '--profile=lightweight'
         )
-        assert profile == 'recommended'
+        assert profile == 'lightweight'
         assert config.resolve_profile().props['models']['citation'][
             'feature_flavour'
         ] == 'sciencebeam'

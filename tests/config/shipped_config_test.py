@@ -432,9 +432,10 @@ class TestShippedDelftHubProfile:
         assert not wrongly_served
 
 
-# Trained here on GROBID's corpus alone, whose reference-segmenter input is GROBID's own
+# Trained here on input written at the `grobid` flavour
 GROBID_FEATURES_TRAINED_HERE = (
     ('reference_segmenter', '_grobid_090_grobid_only'),
+    ('citation', '/2026-11-26_CustomBidLSTM_CRF_grobid_090_scielo_preprints_ore'),
 )
 
 
