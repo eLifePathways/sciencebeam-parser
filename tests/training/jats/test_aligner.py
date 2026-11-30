@@ -2212,6 +2212,49 @@ class TestExtendPartialReferenceMatches:
             for token in interrupting_line.tokens
         )
 
+    def test_should_place_a_reference_the_first_pass_placed_nowhere(self):
+        # A reference the first pass placed nowhere has no instance, so the pass
+        # that looks again once the region exists is told of it separately.
+        placed_text = 'Egret A 2019 Wading in the reeds Journal of Marsh Birds 7 11 to 19'
+        missed_text = (
+            'Bittern B 2020 Counting herons at dusk across the marsh '
+            'Journal of Marsh Birds volume 8 pages 21 to 34'
+        )
+        document = _make_doc(placed_text, missed_text)
+        annotated = LayoutDocumentJatsAligner().align(
+            document, [_fv(placed_text, JatsFieldNames.REFERENCE)]
+        )
+        lines = list(document.iter_all_lines())
+        missed_line = lines[1]
+        assert not any(
+            annotated.get_token_field(token) == JatsFieldNames.REFERENCE
+            for token in missed_line.tokens
+        )
+        annotated.unmatched_reference_texts.append(missed_text)
+        extended = extend_partial_reference_matches(
+            annotated, document, {id(line) for line in lines}
+        )
+        assert extended
+        assert all(
+            annotated.get_token_field(token) == JatsFieldNames.REFERENCE
+            for token in missed_line.tokens
+        )
+
+    def test_should_leave_a_reference_whose_match_covers_the_entries_below(self):
+        # What the pass finds for a reference the first pass placed nowhere may
+        # sprawl over the entries printed after it, and claiming their lines
+        # would leave them with none of their own.
+        placed_text = 'Egret A 2019 Wading in the reeds Journal of Marsh Birds 7 11 to 19'
+        document = _make_doc(placed_text, 'Bittern B 2020 Counting herons at dusk')
+        annotated = LayoutDocumentJatsAligner().align(
+            document, [_fv(placed_text, JatsFieldNames.REFERENCE)]
+        )
+        lines = list(document.iter_all_lines())
+        annotated.unmatched_reference_texts.append('Egret 2019 herons')
+        assert not extend_partial_reference_matches(
+            annotated, document, {id(line) for line in lines}
+        )
+
     def test_should_do_nothing_where_the_reference_matched_whole(self):
         document = _make_doc(self.REFERENCE_TEXT)
         annotated = LayoutDocumentJatsAligner().align(
