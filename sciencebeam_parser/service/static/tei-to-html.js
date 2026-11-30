@@ -225,6 +225,15 @@ function getUrl(node) {
   return value ? { ...value, href: value.text.replace(/[<>\s]/g, '') } : null;
 }
 
+/* A title at a level; a monograph's own title is its main one, a book title is not. */
+function getReferenceTitle(parent, level, isMain) {
+  return (parent ? getChildElements(parent, 'title') : []).find(
+    (title) => getAttribute(title, 'level') === level && (
+      isMain === undefined || (getAttribute(title, 'type') === 'main') === isMain
+    )
+  ) || null;
+}
+
 function getReference(node) {
   const analytic = getFirstChildElement(node, 'analytic');
   const monogr = getFirstChildElement(node, 'monogr');
@@ -241,14 +250,12 @@ function getReference(node) {
     id: getElementId(node),
     heading: getNodeValue(getChildByAttribute(node, 'note', 'type', 'label'), 'note'),
     authors: getAuthorElements(authorParent || node).map(getPersonNameParts),
-    articleTitle: analytic
-      ? getFormattedNodeValue(
-        getChildByAttribute(analytic, 'title', 'level', 'a'), 'title'
-      )
-      : null,
-    source: monogr
-      ? getFormattedNodeValue(getChildByAttribute(monogr, 'title', 'level', 'j'), 'title')
-      : null,
+    articleTitle: getFormattedNodeValue(
+      getReferenceTitle(analytic, 'a') || getReferenceTitle(monogr, 'm', true), 'title'
+    ),
+    source: getFormattedNodeValue(
+      getReferenceTitle(monogr, 'j') || getReferenceTitle(monogr, 'm', false), 'title'
+    ),
     year: imprint
       ? getNodeValue(getFirstChildElement(imprint, 'date'), 'date')
       : null,
