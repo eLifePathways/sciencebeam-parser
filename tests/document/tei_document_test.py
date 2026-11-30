@@ -19,6 +19,7 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticGraphic,
     SemanticHeading,
     SemanticInstitution,
+    SemanticJournal,
     SemanticLabel,
     SemanticMarker,
     SemanticMiddleName,
@@ -578,6 +579,7 @@ class TestGetTeiForSemanticDocument:  # pylint: disable=too-many-public-methods
         semantic_document = SemanticDocument()
         semantic_ref = SemanticReference([
             SemanticTitle(layout_block=LayoutBlock.for_text('Reference Title 1')),
+            SemanticJournal(layout_block=LayoutBlock.for_text('Journal 1')),
             SemanticRawReferenceText(layout_block=LayoutBlock.for_text('Reference 1'))
         ])
         semantic_ref.content_id = 'b0'

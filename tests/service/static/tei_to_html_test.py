@@ -437,6 +437,28 @@ class TestReferences:
         assert reference['firstPage']['text'] == '42'
         assert reference['lastPage'] is None
 
+    def test_should_read_a_monographs_title_as_the_title_it_cites(self):
+        view_model = get_tei_view_model(get_tei_xml(back=(
+            '<div type="references"><listBibl><biblStruct xml:id="b0">'
+            '<monogr><title level="m" type="main">Ferns of the north</title>'
+            '<imprint><publisher>Mossby</publisher></imprint></monogr>'
+            '</biblStruct></listBibl></div>'
+        )))
+        reference = without_paths(view_model['references'][0])
+        assert reference['articleTitle'] == {'label': 'title', 'text': 'Ferns of the north'}
+        assert reference['source'] is None
+
+    def test_should_read_a_chapters_book_title_as_its_source(self):
+        view_model = get_tei_view_model(get_tei_xml(back=(
+            '<div type="references"><listBibl><biblStruct xml:id="b0">'
+            '<analytic><title level="a" type="main">Bracken in winter</title></analytic>'
+            '<monogr><title level="m">Ferns of the north</title></monogr>'
+            '</biblStruct></listBibl></div>'
+        )))
+        reference = without_paths(view_model['references'][0])
+        assert reference['articleTitle'] == {'label': 'title', 'text': 'Bracken in winter'}
+        assert reference['source'] == {'label': 'title', 'text': 'Ferns of the north'}
+
     def test_should_read_a_citation_that_states_almost_nothing(self):
         view_model = get_tei_view_model(get_tei_xml(back=(
             '<div type="references"><listBibl>'
