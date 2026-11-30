@@ -1448,6 +1448,77 @@ def get_printed_label_token_count(line: LayoutLine) -> int:
     return 0
 
 
+# What a number is separated from the entry it numbers by, and from the rest of
+# a page range, a DOI or a URL it is only a part of.
+_LABEL_SEPARATOR_TOKENS = frozenset({'.', ')', '-', ':', ','})
+
+
+def get_printed_label_number(line: LayoutLine) -> Optional[int]:
+    """The number the list prints in front of an entry on this line, if it does.
+
+    The number stands in front of the entry, so a word begins after it.  A line
+    wrapping onto the rest of a page range, a DOI or a URL opens with digits
+    too, and what follows those is more of the same number.
+    """
+    token_count = get_printed_label_token_count(line)
+    if not token_count:
+        return None
+    rest = line.tokens[token_count:]
+    while rest and rest[0].text in _LABEL_SEPARATOR_TOKENS:
+        rest = rest[1:]
+    if not rest or not rest[0].text[:1].isupper():
+        return None
+    return int(line.tokens[1].text if token_count == 3 else line.tokens[0].text)
+
+
+def remember_printed_label(line: LayoutLine, opened_label_numbers: Set[int]) -> None:
+    """Record the number the list printed in front of the entry this line opens."""
+    printed_label_number = get_printed_label_number(line)
+    if printed_label_number is not None:
+        opened_label_numbers.add(printed_label_number)
+
+
+def get_numbers_the_entries_already_carry(
+    annotated: JatsAnnotatedLayoutDocument,
+) -> Set[int]:
+    """The numbers the list prints in front of the entries the aligner placed."""
+    numbers: Set[int] = set()
+    last_instance_id: Optional[int] = None
+    for line in annotated.layout_document.iter_all_lines():
+        instance_id = get_line_first_ref_instance_id(line, annotated)
+        if instance_id is None or instance_id == last_instance_id:
+            continue
+        last_instance_id = instance_id
+        number = get_printed_label_number(line)
+        if number is not None:
+            numbers.add(number)
+    return numbers
+
+
+def opens_an_entry_on_a_printed_number(
+    line: LayoutLine,
+    numbers_the_entries_already_carry: Set[int],
+    opened_label_numbers: Set[int],
+    declared_reference_count: int,
+) -> bool:
+    """Whether the number this line opens with is one the list prints in front of an entry.
+
+    A list that numbers its entries numbers all of them, and uses each number
+    once, so the number here opens an entry only where no entry carries it
+    already.  A number past the references the deposit states is a page range
+    or a volume the entry wrapped onto rather than any entry's.
+    """
+    if not numbers_the_entries_already_carry:
+        return False
+    printed_label_number = get_printed_label_number(line)
+    return (
+        printed_label_number is not None
+        and printed_label_number not in numbers_the_entries_already_carry
+        and printed_label_number not in opened_label_numbers
+        and printed_label_number <= declared_reference_count
+    )
+
+
 def is_reference_list_heading(line: LayoutLine) -> bool:
     tokens = list(line.tokens)
     if not tokens or len(tokens) > _REFERENCE_LIST_HEADING_MAX_TOKENS:
@@ -1469,7 +1540,7 @@ class ReferenceSegmenterModelTrainingDataGenerator(AbstractDocumentModelTraining
     def get_main_model(self, document_context: TrainingDataDocumentContext) -> Model:
         return document_context.fulltext_models.reference_segmenter_model
 
-    def get_jats_label_fn(self) -> Optional[JatsLabelFn]:
+    def get_jats_label_fn(self) -> Optional[JatsLabelFn]:  # pylint: disable=too-many-statements
         line_first_instance_cache: Dict[int, Optional[int]] = {}
         last_instance_id: Optional[int] = None
         entry_has_content = False
@@ -1481,6 +1552,11 @@ class ReferenceSegmenterModelTrainingDataGenerator(AbstractDocumentModelTraining
         # on over the lines below, and each would otherwise open the entry the line
         # it started on was refused.
         absorbed_instance_ids: Set[int] = set()
+        # The numbers the list has already opened an entry on, which with the
+        # count of references the deposit states tell an entry's number from a
+        # year or a page range standing at the head of a line.
+        opened_label_numbers: Set[int] = set()
+        numbers_the_entries_already_carry: Optional[Set[int]] = None
 
         def _open_entry(line: LayoutLine, starts_with_label: bool) -> str:
             """The label opening an entry, taking in a printed number if there is one.
@@ -1490,6 +1566,7 @@ class ReferenceSegmenterModelTrainingDataGenerator(AbstractDocumentModelTraining
             drops it teaches a reference beginning with its own number.
             """
             nonlocal pending_label_tokens
+            remember_printed_label(line, opened_label_numbers)
             if starts_with_label:
                 return 'B-<label>'
             printed_label_token_count = get_printed_label_token_count(line)
@@ -1498,12 +1575,13 @@ class ReferenceSegmenterModelTrainingDataGenerator(AbstractDocumentModelTraining
             pending_label_tokens = printed_label_token_count - 1
             return 'B-<label>'
 
-        def fn(  # pylint: disable=too-many-return-statements
+        def fn(  # pylint: disable=too-many-return-statements,too-many-branches,too-many-locals
             annotated: JatsAnnotatedLayoutDocument,
             _seg_labels: Dict[int, str],
             md: LayoutModelData,
         ) -> Optional[str]:
             nonlocal last_instance_id, entry_has_content, pending_label_tokens
+            nonlocal numbers_the_entries_already_carry
             token = md.layout_token
             line = md.layout_line
             if line is None or token is None:
@@ -1567,6 +1645,25 @@ class ReferenceSegmenterModelTrainingDataGenerator(AbstractDocumentModelTraining
                     last_instance_id = owner_instance_id
                     entry_has_content = False
                     return _open_entry(line, False)
+            # The number at the head of a line is where an entry starts, whatever
+            # the deposit states there: a reference it leaves out, or one printed
+            # too differently to match, otherwise runs on inside the entry above.
+            if numbers_the_entries_already_carry is None:
+                numbers_the_entries_already_carry = get_numbers_the_entries_already_carry(
+                    annotated
+                )
+            if (
+                is_line_start
+                and last_instance_id is not None
+                and opens_an_entry_on_a_printed_number(
+                    line,
+                    numbers_the_entries_already_carry,
+                    opened_label_numbers,
+                    annotated.declared_reference_count,
+                )
+            ):
+                entry_has_content = False
+                return _open_entry(line, False)
             if entry and entry[0] == JatsFieldNames.REFERENCE:
                 cur_instance_id = entry[2]
                 is_label = entry[1] == JatsSubFieldNames.REFERENCE_LABEL
@@ -1575,6 +1672,7 @@ class ReferenceSegmenterModelTrainingDataGenerator(AbstractDocumentModelTraining
                 # JATS leaves out shifts every instance after it, and the entry the
                 # page opens here would otherwise run on inside the one above.
                 if is_label and is_line_start and entry_has_content:
+                    remember_printed_label(line, opened_label_numbers)
                     last_instance_id = cur_instance_id
                     entry_has_content = False
                     return 'B-<label>'
@@ -1584,6 +1682,20 @@ class ReferenceSegmenterModelTrainingDataGenerator(AbstractDocumentModelTraining
                     # remembered, which keeps its later lines from opening one.
                     absorbed_instance_ids.add(cur_instance_id)
                 else:
+                    # The first entry of a list has none above it to end, so it
+                    # opens here rather than on a transition, and the number the
+                    # list prints in front of it is taken the same way.
+                    if (
+                        last_instance_id is None
+                        and is_line_start
+                        and not is_label
+                        and get_printed_label_number(line) is not None
+                    ):
+                        last_instance_id = cur_instance_id
+                        entry_has_content = False
+                        return _open_entry(line, False)
+                    if last_instance_id is None and is_line_start:
+                        remember_printed_label(line, opened_label_numbers)
                     last_instance_id = cur_instance_id
                 entry_has_content = True
                 return '<label>' if is_label else '<reference>'

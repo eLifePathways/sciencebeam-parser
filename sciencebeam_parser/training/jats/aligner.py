@@ -3573,6 +3573,19 @@ def _label_unclaimed_tokens(
     return labelled
 
 
+def _reaches_over_the_entries_after_it(
+    fv: JatsFieldValue, a_start: int, a_end: int
+) -> bool:
+    """Whether a reference's match covers the entries printed after it.
+
+    A reference is as long on the page as the deposit states it is, give or take
+    what the page spells out and the deposit abbreviates.
+    """
+    if not _is_reference_parent(fv):
+        return False
+    return a_end - a_start > 2 * len(fv.text)
+
+
 def extend_partial_reference_matches(  # pylint: disable=too-many-locals
     annotated: JatsAnnotatedLayoutDocument,
     layout_document: LayoutDocument,
@@ -3594,7 +3607,7 @@ def extend_partial_reference_matches(  # pylint: disable=too-many-locals
         )
         if matched_length < min_coverage * len(normalize_for_alignment(text))
     ]
-    if not partial:
+    if not partial and not annotated.unmatched_reference_texts:
         return []
     token_index = _build_token_index(layout_document, keep_line_ids=region_line_ids)
     if not token_index.haystack:
@@ -3614,11 +3627,33 @@ def extend_partial_reference_matches(  # pylint: disable=too-many-locals
         if match is None:
             continue
         match_start, match_end, _blocks = match
+        if _reaches_over_the_entries_after_it(field_value, match_start, match_end):
+            continue
         if _label_unclaimed_tokens(
             annotated, token_index, match_start, match_end, instance_id,
             region_token_ids,
         ):
             extended.append(instance_id)
+    next_instance_id = max(annotated.reference_match_by_instance, default=0)
+    for text in annotated.unmatched_reference_texts:
+        field_value = JatsFieldValue(text=text, field_name=JatsFieldNames.REFERENCE)
+        match = _fuzzy_match_field_value(
+            token_index, field_value, config, search_start=0, skip_furniture=True
+        )
+        if match is None:
+            continue
+        match_start, match_end, _blocks = match
+        if _reaches_over_the_entries_after_it(field_value, match_start, match_end):
+            continue
+        next_instance_id += 1
+        if _label_unclaimed_tokens(
+            annotated, token_index, match_start, match_end, next_instance_id,
+            region_token_ids,
+        ):
+            annotated.reference_match_by_instance[next_instance_id] = (
+                text, match_end - match_start
+            )
+            extended.append(next_instance_id)
     return extended
 
 
@@ -3634,6 +3669,9 @@ class LayoutDocumentJatsAligner:
         field_values: List[JatsFieldValue],
     ) -> JatsAnnotatedLayoutDocument:
         annotated = JatsAnnotatedLayoutDocument(layout_document=layout_document)
+        annotated.declared_reference_count = sum(
+            1 for fv in field_values if _is_reference_parent(fv)
+        )
         if not field_values:
             return annotated
 
@@ -4125,6 +4163,8 @@ class LayoutDocumentJatsAligner:
                     missed_by_field[fv.field_name] = (
                         missed_by_field.get(fv.field_name, 0) + 1
                     )
+                if _is_reference_parent(fv):
+                    annotated.unmatched_reference_texts.append(fv.text)
                 continue
             matched_count += 1
             a_start, a_end, block_ranges = _open_the_match_where_the_value_opens(
