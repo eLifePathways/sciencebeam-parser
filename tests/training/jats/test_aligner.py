@@ -2230,7 +2230,7 @@ class TestExtendPartialReferenceMatches:
             annotated.get_token_field(token) == JatsFieldNames.REFERENCE
             for token in missed_line.tokens
         )
-        annotated.unmatched_reference_texts.append(missed_text)
+        annotated.unmatched_reference_texts.append((9, missed_text))
         extended = extend_partial_reference_matches(
             annotated, document, {id(line) for line in lines}
         )
@@ -2250,7 +2250,7 @@ class TestExtendPartialReferenceMatches:
             document, [_fv(placed_text, JatsFieldNames.REFERENCE)]
         )
         lines = list(document.iter_all_lines())
-        annotated.unmatched_reference_texts.append('Egret 2019 herons')
+        annotated.unmatched_reference_texts.append((9, 'Egret 2019 herons'))
         assert not extend_partial_reference_matches(
             annotated, document, {id(line) for line in lines}
         )

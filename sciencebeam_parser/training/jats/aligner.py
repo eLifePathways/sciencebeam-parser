@@ -3634,26 +3634,36 @@ def extend_partial_reference_matches(  # pylint: disable=too-many-locals
             region_token_ids,
         ):
             extended.append(instance_id)
-    next_instance_id = max(annotated.reference_match_by_instance, default=0)
-    for text in annotated.unmatched_reference_texts:
+    relaxed_config = AlignmentConfig(
+        threshold=min(_REFERENCE_PARENT_MIN_THRESHOLD, config.threshold),
+        max_window=config.max_window,
+    )
+    for instance_id, text in annotated.unmatched_reference_texts:
         field_value = JatsFieldValue(text=text, field_name=JatsFieldNames.REFERENCE)
         match = _fuzzy_match_field_value(
-            token_index, field_value, config, search_start=0, skip_furniture=True
+            token_index, field_value, relaxed_config, search_start=0,
+            skip_furniture=True,
         )
         if match is None:
+            LOGGER.debug('second pass: inst=%s nowhere text=%r', instance_id, text[:60])
             continue
         match_start, match_end, _blocks = match
+        LOGGER.debug(
+            'second pass: inst=%s span=%s..%s span_len=%s declared=%s text=%r hay=%r',
+            instance_id, match_start, match_end, match_end - match_start,
+            len(text), text[:60], token_index.haystack[match_start:match_end][:120],
+        )
         if _reaches_over_the_entries_after_it(field_value, match_start, match_end):
+            LOGGER.debug('second pass: inst=%s reaches over what follows', instance_id)
             continue
-        next_instance_id += 1
         if _label_unclaimed_tokens(
-            annotated, token_index, match_start, match_end, next_instance_id,
+            annotated, token_index, match_start, match_end, instance_id,
             region_token_ids,
         ):
-            annotated.reference_match_by_instance[next_instance_id] = (
+            annotated.reference_match_by_instance[instance_id] = (
                 text, match_end - match_start
             )
-            extended.append(next_instance_id)
+            extended.append(instance_id)
     return extended
 
 
@@ -3692,6 +3702,10 @@ class LayoutDocumentJatsAligner:
         abstract_end = 0
         keywords_floor = 0
         reference_floor = 0
+        reference_list_start = 0
+        # Fields whose last reference parent was not placed.  The entry after one
+        # of those has no placed entry behind it to reach back over.
+        fields_with_an_unplaced_parent: Set[str] = set()
         parent_match_by_field: Dict[str, Tuple[int, int, int]] = {}
         missed_by_field: Dict[str, int] = {}
         matched_count = 0
@@ -4079,6 +4093,23 @@ class LayoutDocumentJatsAligner:
                     search_end=front_matter_end + _FRONT_MATTER_BUFFER,
                     masked_ranges=byline_match_ranges + token_index.cover_ranges,
                 )
+            if (
+                match_range is None
+                and _is_reference_parent(fv)
+                and 0 < reference_list_start < search_start
+            ):
+                # A deposit states its entries in an order the page need not
+                # print them in, so the floor can already have moved past one.
+                # The list is read again behind the floor, with the entries
+                # already placed masked out, and at the same threshold: where
+                # the entry is matters, not how little of it has to match.
+                match_range = _fuzzy_match_field_value(
+                    token_index, fv, self.config,
+                    search_start=reference_list_start, search_end=search_start,
+                    masked_ranges=reference_match_ranges,
+                    skip_furniture=skip_furniture,
+                )
+            matched_at_the_relaxed_bar = False
             # Parent REFERENCE fallback: retry with a relaxed threshold when the
             # full-text parent match just misses 0.8.  JATS may concatenate initials
             # ("CA") or order publisher/place differently from the PDF reference list,
@@ -4101,6 +4132,7 @@ class LayoutDocumentJatsAligner:
                     masked_ranges=masked,
                     skip_furniture=skip_furniture,
                 )
+                matched_at_the_relaxed_bar = match_range is not None
             # Fallback: retry with fallback_text when the primary JATS text
             # does not match the PDF text.  A name the page abbreviates is
             # looked for by its surname; an ORCID the page prints bare is
@@ -4164,12 +4196,30 @@ class LayoutDocumentJatsAligner:
                         missed_by_field.get(fv.field_name, 0) + 1
                     )
                 if _is_reference_parent(fv):
-                    annotated.unmatched_reference_texts.append(fv.text)
+                    # The entry is one the deposit states, matched or not, so its
+                    # parts keep an instance of their own rather than joining the
+                    # entry above.
+                    fields_with_an_unplaced_parent.add(fv.field_name)
+                    instance_by_field[fv.field_name] = (
+                        instance_by_field.get(fv.field_name, 0) + 1
+                    )
+                    annotated.unmatched_reference_texts.append(
+                        (instance_by_field[fv.field_name], fv.text)
+                    )
                 continue
             matched_count += 1
             a_start, a_end, block_ranges = _open_the_match_where_the_value_opens(
                 match_range, fv.text, token_index
             )
+            if fv.field_name in _REFERENCE_FIELDS:
+                LOGGER.debug(
+                    'matched: field=%s sub=%s inst=%s span=%s..%s declared=%s'
+                    ' relaxed=%s text=%r hay=%r',
+                    fv.field_name, fv.sub_field_name,
+                    instance_by_field.get(fv.field_name), a_start, a_end,
+                    len(fv.text), matched_at_the_relaxed_bar, fv.text[:50],
+                    token_index.haystack[a_start:a_end][:90],
+                )
             if fv.field_name == JatsFieldNames.SELF_CITATION:
                 LOGGER.debug(
                     'citation matched sub=%s at %s..%s: %r',
@@ -4231,6 +4281,8 @@ class LayoutDocumentJatsAligner:
                 or fv.field_name in _REFERENCE_FIELDS
             ):
                 reference_floor = max(reference_floor, a_end)
+                if reference_list_start == 0:
+                    reference_list_start = a_start
             if _is_reference_parent(fv):
                 reference_match_ranges.append((a_start, a_end))
             if fv.field_name == JatsFieldNames.AUTHOR:
@@ -4266,10 +4318,17 @@ class LayoutDocumentJatsAligner:
                 # Two-column guard: ignore either value if it falls at or after the
                 # current reference's parent start (handles overlapping SW matches and
                 # two-column layouts where the previous URL wraps past the current ref).
-                effective_prev_end = max(
-                    prev_parent_end if prev_parent_end <= a_start else 0,
-                    prev_id_end if prev_id_end <= a_start else 0,
-                )
+                if fv.field_name in fields_with_an_unplaced_parent:
+                    # The entry between this one and the last one placed was not
+                    # placed itself, and its text lies in between.  A sub-field
+                    # reaches back only over an entry the aligner placed.
+                    effective_prev_end = a_start
+                    fields_with_an_unplaced_parent.discard(fv.field_name)
+                else:
+                    effective_prev_end = max(
+                        prev_parent_end if prev_parent_end <= a_start else 0,
+                        prev_id_end if prev_id_end <= a_start else 0,
+                    )
                 parent_match_by_field[fv.field_name] = (a_start, a_end, effective_prev_end)
                 sub_field_masked_ranges[fv.field_name] = []
                 instance_by_field[fv.field_name] = (
