@@ -3009,19 +3009,26 @@ def _pre_anchor_indices(
     return result
 
 
+# What a token can open with ahead of a value: "<http://..." or "(doi:...".
+_OPENING_PUNCTUATION = '<(["\''
+
+
 def _is_haystack_token_start(token_index: _TokenIndex, pos: int) -> bool:
-    """Return True if pos is the first character of a layout token in the haystack.
+    """Return True if pos opens a layout token, or follows only its opening punctuation.
 
     A SW matching block may start mid-token when a single character in the tail of
     a longer token happens to match the first character of the needle (e.g. the
     final 'o' of "introdução" matching needle "o crescimento...").  Including such
     a block in the pre-anchor fill would cause tokens_in_range to return the preceding
     token and overwrite its label — typically a heading label with a paragraph label.
-
-    DOI sub-tokens ("10", ".", "3233", "/") always occupy their own token and always
-    start at a token boundary, so they are unaffected by this guard.
     """
-    return token_index.is_token_start(pos)
+    start = pos
+    while (
+        start > 0 and not token_index.is_token_start(start)
+        and token_index.haystack[start - 1] in _OPENING_PUNCTUATION
+    ):
+        start -= 1
+    return token_index.is_token_start(start)
 
 
 def _extend_match_with_given_names_tail(
@@ -3542,7 +3549,7 @@ def _iter_identifiers_set_in(
             matched = [
                 token for token, (t_start, t_end) in zip(reference_tokens, offsets)
                 if t_start < end and start < t_end
-                and not text[t_start:max(t_start, start)].strip('<(["\'')
+                and not text[t_start:max(t_start, start)].strip(_OPENING_PUNCTUATION)
             ]
             if matched:
                 yield sub_field_name, matched

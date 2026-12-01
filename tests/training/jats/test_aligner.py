@@ -4061,3 +4061,11 @@ class TestIdentifiersAReferenceSets:
     def test_finds_no_doi_inside_a_longer_number(self):
         by_text = self._align('Ferns of the north. https://doi.org/110.1234/fern.5', self._title())
         assert by_text['1234'] is None
+
+    def test_labels_a_link_from_the_bracket_it_opens_with(self):
+        by_text = self._align(
+            'Ferns of the north. Available at: <http://www.example.org/ferns>', self._title(),
+            _fv('http://www.example.org/ferns', JatsFieldNames.REFERENCE,
+                JatsSubFieldNames.REFERENCE_WEB),
+        )
+        assert by_text['<http'] == JatsSubFieldNames.REFERENCE_WEB
