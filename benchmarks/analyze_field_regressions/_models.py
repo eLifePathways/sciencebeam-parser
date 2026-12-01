@@ -30,7 +30,8 @@ _HEADER_MODEL_LABELS: Dict[str, frozenset] = {
 MODEL_RELEVANT_LABELS: Dict[str, Dict[str, frozenset]] = {
     'reference_doi':        {**_REFERENCE_MODEL_LABELS,
                              'citation': frozenset({IDENTIFIER_LABEL, '<web>'})},
-    'reference_title':      {**_REFERENCE_MODEL_LABELS, 'citation': frozenset({'<title>'})},
+    'reference_title':      {**_REFERENCE_MODEL_LABELS,
+                             'citation': frozenset({'<title>', '<booktitle>'})},
     'first_reference_text': {**_REFERENCE_MODEL_LABELS,
                              'citation': REFERENCE_PRESENCE_LABELS},
     'title':                {**_HEADER_MODEL_LABELS, 'header': frozenset({'<title>'})},

@@ -80,6 +80,11 @@ class JatsSubFieldNames:
     REFERENCE_AUTHOR = 'reference-author'
     REFERENCE_ARTICLE_TITLE = 'reference-article-title'
     REFERENCE_SOURCE = 'reference-source'
+    REFERENCE_BOOK_TITLE = 'reference-book-title'
+    REFERENCE_REPOSITORY = 'reference-repository'
+    REFERENCE_COLLABORATION = 'reference-collaboration'
+    REFERENCE_ORGANISATION = 'reference-organisation'
+    REFERENCE_SERIES = 'reference-series'
     REFERENCE_YEAR = 'reference-year'
     REFERENCE_VOLUME = 'reference-volume'
     REFERENCE_ISSUE = 'reference-issue'
@@ -260,6 +265,11 @@ CITATION_LABEL_BY_SUB_FIELD: Dict[str, str] = {
     JatsSubFieldNames.REFERENCE_AUTHOR:          '<author>',
     JatsSubFieldNames.REFERENCE_ARTICLE_TITLE:   '<title>',
     JatsSubFieldNames.REFERENCE_SOURCE:          '<journal>',
+    JatsSubFieldNames.REFERENCE_BOOK_TITLE:      '<booktitle>',
+    JatsSubFieldNames.REFERENCE_REPOSITORY:      '<publisher>',
+    JatsSubFieldNames.REFERENCE_COLLABORATION:   '<collaboration>',
+    JatsSubFieldNames.REFERENCE_ORGANISATION:    '<publisher>',
+    JatsSubFieldNames.REFERENCE_SERIES:          '<series>',
     JatsSubFieldNames.REFERENCE_YEAR:            '<date>',
     JatsSubFieldNames.REFERENCE_VOLUME:          '<volume>',
     JatsSubFieldNames.REFERENCE_ISSUE:           '<issue>',

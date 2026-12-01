@@ -1643,6 +1643,16 @@ def narrow_search_range_to_window(
     return narrowed_start, narrowed_end
 
 
+_REFERENCE_SUB_FIELDS_SEARCHED_BEFORE_THE_PARENT = frozenset({
+    JatsSubFieldNames.REFERENCE_AUTHOR,
+    JatsSubFieldNames.REFERENCE_SOURCE,
+    JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+    JatsSubFieldNames.REFERENCE_REPOSITORY,
+    JatsSubFieldNames.REFERENCE_COLLABORATION,
+    JatsSubFieldNames.REFERENCE_ORGANISATION,
+})
+
+
 def _sub_field_search_range(
     fv: JatsFieldValue,
     parent_match_by_field: Dict[str, Tuple[int, int, int]],
@@ -1656,10 +1666,7 @@ def _sub_field_search_range(
         and bool(_LABEL_DIGIT_PREFIX_RE.match(fv.text))
     ):
         pre = _SUB_FIELD_LABEL_DIGIT_PRE_BUFFER
-    elif fv.sub_field_name in {
-        JatsSubFieldNames.REFERENCE_AUTHOR,
-        JatsSubFieldNames.REFERENCE_SOURCE,
-    }:
+    elif fv.sub_field_name in _REFERENCE_SUB_FIELDS_SEARCHED_BEFORE_THE_PARENT:
         # Source can precede the parent's SW match start when the PDF orders
         # source before article-title but the JATS parent text has them reversed.
         # SW then latches onto the article-title anchor and sets p_start after
@@ -1669,10 +1676,7 @@ def _sub_field_search_range(
         pre = 0
     # For authors and source: never extend before the end of the previous
     # reference (prevents sub-field matches from bleeding into earlier bibls).
-    if fv.sub_field_name in {
-        JatsSubFieldNames.REFERENCE_AUTHOR,
-        JatsSubFieldNames.REFERENCE_SOURCE,
-    }:
+    if fv.sub_field_name in _REFERENCE_SUB_FIELDS_SEARCHED_BEFORE_THE_PARENT:
         sub_start = max(p_start - pre, pre_parent_ref_floor)
     else:
         sub_start = p_start - pre

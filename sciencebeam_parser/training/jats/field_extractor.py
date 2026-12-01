@@ -133,6 +133,11 @@ _LEADING_SEPARATORS = '-\u2013\u2014.,;:'
 _NAME_SUB_FIELDS: FrozenSet[str] = frozenset({
     JatsSubFieldNames.REFERENCE_ARTICLE_TITLE,
     JatsSubFieldNames.REFERENCE_SOURCE,
+    JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+    JatsSubFieldNames.REFERENCE_REPOSITORY,
+    JatsSubFieldNames.REFERENCE_COLLABORATION,
+    JatsSubFieldNames.REFERENCE_ORGANISATION,
+    JatsSubFieldNames.REFERENCE_SERIES,
     JatsSubFieldNames.REFERENCE_PUBLISHER_NAME,
     JatsSubFieldNames.REFERENCE_PUBLISHER_LOC,
 })
@@ -163,7 +168,7 @@ def _iter_sub_field_values(
         for child in parent_el.xpath(xpath):
             text = element_text(child)
             if sub_field_name in _NAME_SUB_FIELDS:
-                text = _without_leading_separator(text)
+                text = _MEDIUM_MARKER.sub('', _without_leading_separator(text))
             if text:
                 yield JatsFieldValue(
                     text=text,
@@ -172,11 +177,37 @@ def _iter_sub_field_values(
                 )
 
 
+_IN_A_DATASET = 'ancestor::ref//data-title'
+# A reference with no publication-type and a title of its own is most likely a
+# journal article.
+_OUTSIDE_A_JOURNAL = (
+    'not(ancestor::*[@publication-type="journal"])'
+    ' and (ancestor::*[@publication-type]'
+    ' or not(ancestor::ref//*[self::article-title or self::chapter-title]))'
+)
+_AUTHOR_COLLAB = './/collab[not(ancestor::person-group[@person-group-type!="author"])]'
+# An organisation credited as author issued the work, as GROBID's guideline reads it,
+# unless the deposit says it is a group of researchers.
+COLLABORATION_COLLAB_TYPE = 'collaboration'
+
+# SciELO sets a web resource's medium after its title or its author, and the deposit keeps it there.
+_MEDIUM_MARKER = re.compile(r'\s*\[(?:internet|online|en l[ií]nea)\]\s*$', re.IGNORECASE)
+
 # Sub-field XPaths for references (relative to each <ref> element)
 _REFERENCE_SUB_FIELDS = [
     (JatsSubFieldNames.REFERENCE_LABEL,           './label'),
-    (JatsSubFieldNames.REFERENCE_ARTICLE_TITLE,   './/article-title | .//chapter-title'),
-    (JatsSubFieldNames.REFERENCE_SOURCE,          './/source'),
+    (JatsSubFieldNames.REFERENCE_ARTICLE_TITLE,
+     './/article-title | .//chapter-title | .//data-title'),
+    (JatsSubFieldNames.REFERENCE_REPOSITORY,      f'.//source[{_IN_A_DATASET}]'),
+    (JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+     f'.//source[not({_IN_A_DATASET})][{_OUTSIDE_A_JOURNAL}]'),
+    (JatsSubFieldNames.REFERENCE_SOURCE,
+     f'.//source[not({_IN_A_DATASET})][not({_OUTSIDE_A_JOURNAL})]'),
+    (JatsSubFieldNames.REFERENCE_COLLABORATION,
+     f'{_AUTHOR_COLLAB}[@collab-type="{COLLABORATION_COLLAB_TYPE}"]'),
+    (JatsSubFieldNames.REFERENCE_ORGANISATION,
+     f'{_AUTHOR_COLLAB}[not(@collab-type="{COLLABORATION_COLLAB_TYPE}")]'),
+    (JatsSubFieldNames.REFERENCE_SERIES,          './/series'),
     (JatsSubFieldNames.REFERENCE_YEAR,            './/year'),
     (JatsSubFieldNames.REFERENCE_VOLUME,          './/volume'),
     (JatsSubFieldNames.REFERENCE_ISSUE,           './/issue'),

@@ -434,6 +434,98 @@ class TestReference:
         assert len(sub) == 0
 
 
+def _sub_field_by_text(citation_xml: str) -> dict:
+    fvs = _field_values_for(
+        f'<article><back><ref-list><ref>{citation_xml}</ref></ref-list></back></article>'
+    )
+    return {v.text: v.sub_field_name for v in fvs if v.sub_field_name}
+
+
+class TestReferenceSource:
+    def test_is_the_journal_of_a_journal_article(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="journal">'
+            '<article-title>Ferns of the north</article-title><source>Fern Journal</source>'
+            '</element-citation>'
+        ) == {
+            'Ferns of the north': JatsSubFieldNames.REFERENCE_ARTICLE_TITLE,
+            'Fern Journal': JatsSubFieldNames.REFERENCE_SOURCE,
+        }
+
+    def test_is_the_journal_of_a_journal_reference_without_an_article_title(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="journal">'
+            '<source>Fern Journal</source></element-citation>'
+        ) == {'Fern Journal': JatsSubFieldNames.REFERENCE_SOURCE}
+
+    def test_is_the_title_of_a_book_cited_whole(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="book">'
+            '<source>A field guide to lichens</source>'
+            '<publisher-name>Example Press</publisher-name></element-citation>'
+        ) == {
+            'A field guide to lichens': JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+            'Example Press': JatsSubFieldNames.REFERENCE_PUBLISHER_NAME,
+        }
+
+    def test_is_the_book_title_of_a_chapter(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="book">'
+            '<chapter-title>Mosses</chapter-title><source>Northern plants</source>'
+            '</element-citation>'
+        ) == {
+            'Mosses': JatsSubFieldNames.REFERENCE_ARTICLE_TITLE,
+            'Northern plants': JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+        }
+
+    def test_is_the_title_of_a_web_page(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="web">'
+            '<source>Guidance for fern collectors</source></element-citation>'
+        ) == {'Guidance for fern collectors': JatsSubFieldNames.REFERENCE_BOOK_TITLE}
+
+    def test_is_the_title_of_an_untyped_reference_with_no_title_of_its_own(self):
+        assert _sub_field_by_text(
+            '<mixed-citation>Fernley A. <source>Bracken counts</source>.</mixed-citation>'
+        ) == {'Bracken counts': JatsSubFieldNames.REFERENCE_BOOK_TITLE}
+
+    def test_is_the_journal_of_an_untyped_reference_with_a_title(self):
+        assert _sub_field_by_text(
+            '<element-citation>'
+            '<article-title>Ferns of the north</article-title><source>Fern Journal</source>'
+            '</element-citation>'
+        ) == {
+            'Ferns of the north': JatsSubFieldNames.REFERENCE_ARTICLE_TITLE,
+            'Fern Journal': JatsSubFieldNames.REFERENCE_SOURCE,
+        }
+
+    def test_leaves_out_the_medium_a_web_title_is_followed_by(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="web">'
+            '<source>Fern counts dashboard [internet]</source></element-citation>'
+        ) == {'Fern counts dashboard': JatsSubFieldNames.REFERENCE_BOOK_TITLE}
+
+    def test_leaves_the_series_a_book_belongs_to_as_a_series(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="book">'
+            '<source>Notes on fern counting</source>'
+            '<series>Example Lecture Notes in Botany</series></element-citation>'
+        ) == {
+            'Notes on fern counting': JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+            'Example Lecture Notes in Botany': JatsSubFieldNames.REFERENCE_SERIES,
+        }
+
+    def test_is_the_repository_of_a_dataset(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="data">'
+            '<data-title>Fern survey records</data-title><source>Example Repository</source>'
+            '</element-citation>'
+        ) == {
+            'Fern survey records': JatsSubFieldNames.REFERENCE_ARTICLE_TITLE,
+            'Example Repository': JatsSubFieldNames.REFERENCE_REPOSITORY,
+        }
+
+
 class TestBodySections:
     def test_extracts_body_section_title(self):
         fvs = _field_values_for(
@@ -1420,3 +1512,41 @@ class TestTitlePageRepeatedInTheBody:
             if v.field_name == JatsFieldNames.BODY_SECTION_PARAGRAPH
         ]
         assert len(paragraphs) == 2
+
+
+class TestReferenceOrganisationAuthor:
+    def test_is_a_collaboration_where_the_deposit_says_so(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="journal">'
+            '<person-group person-group-type="author">'
+            '<collab collab-type="collaboration">Example Fern Consortium</collab>'
+            '</person-group>'
+            '<article-title>Ferns of the north</article-title><source>Fern Journal</source>'
+            '</element-citation>'
+        )['Example Fern Consortium'] == JatsSubFieldNames.REFERENCE_COLLABORATION
+
+    def test_is_the_publisher_of_a_journal_article_otherwise(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="journal">'
+            '<collab>Example Ministry of Ferns</collab>'
+            '<article-title>Ferns of the north</article-title><source>Fern Journal</source>'
+            '</element-citation>'
+        )['Example Ministry of Ferns'] == JatsSubFieldNames.REFERENCE_ORGANISATION
+
+    def test_is_the_publisher_of_a_web_page(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="web">'
+            '<collab>Example Ministry of Ferns [Internet]</collab>'
+            '<source>Fern counts dashboard</source></element-citation>'
+        ) == {
+            'Example Ministry of Ferns': JatsSubFieldNames.REFERENCE_ORGANISATION,
+            'Fern counts dashboard': JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+        }
+
+    def test_is_not_an_editor(self):
+        assert 'Example Fern Society' not in _sub_field_by_text(
+            '<element-citation publication-type="book">'
+            '<person-group person-group-type="editor">'
+            '<collab>Example Fern Society</collab></person-group>'
+            '<source>A field guide to lichens</source></element-citation>'
+        )

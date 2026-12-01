@@ -1,6 +1,8 @@
 # pylint: disable=too-many-lines
 from typing import List, Optional, Sequence, Set, Tuple
 
+import pytest
+
 from sciencebeam_parser.document.layout_document import (
     LayoutBlock,
     LayoutDocument,
@@ -1590,7 +1592,16 @@ class TestLayoutDocumentJatsAligner:  # pylint: disable=too-many-public-methods
         )
         assert annotated.get_token_sub_field(al_token) != JatsSubFieldNames.REFERENCE_AUTHOR
 
-    def test_reference_source_found_when_it_precedes_parent_match_start(self):
+    @pytest.mark.parametrize('source_sub_field', [
+        JatsSubFieldNames.REFERENCE_SOURCE,
+        JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+        JatsSubFieldNames.REFERENCE_REPOSITORY,
+        JatsSubFieldNames.REFERENCE_COLLABORATION,
+        JatsSubFieldNames.REFERENCE_ORGANISATION,
+    ])
+    def test_reference_source_found_when_it_precedes_parent_match_start(
+        self, source_sub_field: str
+    ):
         # The JATS parent text for a reference concatenates sub-fields in JATS element
         # order (author → article-title → source).  The PDF text may instead have the
         # source immediately after the author and before the article-title.  SW then
@@ -1619,13 +1630,12 @@ class TestLayoutDocumentJatsAligner:  # pylint: disable=too-many-public-methods
             _fv('Zorbax', JatsFieldNames.REFERENCE, JatsSubFieldNames.REFERENCE_AUTHOR),
             _fv('Article Title Here', JatsFieldNames.REFERENCE,
                 JatsSubFieldNames.REFERENCE_ARTICLE_TITLE),
-            _fv('Zorbax Research Group Source', JatsFieldNames.REFERENCE,
-                JatsSubFieldNames.REFERENCE_SOURCE),
+            _fv('Zorbax Research Group Source', JatsFieldNames.REFERENCE, source_sub_field),
         ]
         annotated = self._align(doc, fvs)
         tokens = list(doc.iter_all_tokens())
         source_token = next(t for t in tokens if t.text == 'Research')
-        assert annotated.get_token_sub_field(source_token) == JatsSubFieldNames.REFERENCE_SOURCE, (
+        assert annotated.get_token_sub_field(source_token) == source_sub_field, (
             '"Research" is part of the source that precedes the parent SW match start; '
             'the backward pre-buffer must allow the source search to reach it'
         )
