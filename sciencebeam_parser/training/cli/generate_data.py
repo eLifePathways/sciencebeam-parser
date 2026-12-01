@@ -1407,6 +1407,20 @@ def get_line_first_ref_instance_id(
     return None
 
 
+def _carries_on_a_value_from_the_line_above(
+    entry: Optional[Tuple[str, Optional[str], int]],
+    entry_before: Optional[Tuple[str, Optional[str], int]],
+) -> bool:
+    """Whether a line opens in the middle of a named part of a reference.
+
+    A page breaking `LEITE, PSS` across two lines prints one author, so the
+    line below does not begin an entry.  Only a named part answers here: a
+    reference's own match running on past the line it ends is what tells the
+    entry below it where it begins.
+    """
+    return entry is not None and entry[1] is not None and entry == entry_before
+
+
 def get_line_owner_instance_id(
     line: LayoutLine,
     annotated: JatsAnnotatedLayoutDocument,
@@ -1456,9 +1470,10 @@ _LABEL_SEPARATOR_TOKENS = frozenset({'.', ')', '-', ':', ','})
 def get_printed_label_number(line: LayoutLine) -> Optional[int]:
     """The number the list prints in front of an entry on this line, if it does.
 
-    The number stands in front of the entry, so a word begins after it.  A line
-    wrapping onto the rest of a page range, a DOI or a URL opens with digits
-    too, and what follows those is more of the same number.
+    The number stands in front of the entry, so a word begins after it, or the
+    number has the line to itself and the entry begins on the line below.  A
+    line wrapping onto the rest of a page range, a DOI or a URL opens with
+    digits too, and what follows those is more of the same number.
     """
     token_count = get_printed_label_token_count(line)
     if not token_count:
@@ -1466,9 +1481,42 @@ def get_printed_label_number(line: LayoutLine) -> Optional[int]:
     rest = line.tokens[token_count:]
     while rest and rest[0].text in _LABEL_SEPARATOR_TOKENS:
         rest = rest[1:]
-    if not rest or not rest[0].text[:1].isupper():
+    if rest and not rest[0].text[:1].isupper():
         return None
     return int(line.tokens[1].text if token_count == 3 else line.tokens[0].text)
+
+
+def holds_no_word(line: LayoutLine) -> bool:
+    """Whether the line carries no letter or digit anywhere."""
+    return not any(
+        character.isalnum() for token in line.tokens for character in token.text
+    )
+
+
+def is_set_below(line: LayoutLine, previous_line: Optional[LayoutLine]) -> bool:
+    """Whether the page sets this line under the one before it rather than beside it.
+
+    A page sets several lines across one row wherever the font changes, so a
+    fragment of a reference is a line of its own with the rest of its row either
+    side of it.  A row the page gives to one mark has nothing beside it.
+    """
+    if previous_line is None or not line.tokens or not previous_line.tokens:
+        return False
+    here = line.tokens[0].coordinates
+    before = previous_line.tokens[-1].coordinates
+    if here is None or before is None:
+        return False
+    if here.page_number != before.page_number:
+        return here.page_number > before.page_number
+    return here.y >= before.y + before.height
+
+
+def the_number_has_the_line_to_itself(line: LayoutLine) -> bool:
+    """Whether the number at the head of this line is all the line holds."""
+    token_count = get_printed_label_token_count(line)
+    return bool(token_count) and all(
+        token.text in _LABEL_SEPARATOR_TOKENS for token in line.tokens[token_count:]
+    )
 
 
 def remember_printed_label(line: LayoutLine, opened_label_numbers: Set[int]) -> None:
@@ -1557,6 +1605,17 @@ class ReferenceSegmenterModelTrainingDataGenerator(AbstractDocumentModelTraining
         # year or a page range standing at the head of a line.
         opened_label_numbers: Set[int] = set()
         numbers_the_entries_already_carry: Optional[Set[int]] = None
+        # The label the token before this one carried, which says whether the
+        # value a line opens with began on the line above.
+        entry_of_the_token_before: Optional[Tuple[str, Optional[str], int]] = None
+        # The line the page set before the one being read, and the one being read,
+        # which together say whether it was set under that line or beside it.
+        line_before: Optional[LayoutLine] = None
+        current_line: Optional[LayoutLine] = None
+        # Set where an entry opened on a number the list gave a line of its own.
+        # The reference it numbers begins on the line below, so the instance that
+        # starts there is this entry's rather than the next one's.
+        entry_awaits_its_reference = False
 
         def _open_entry(line: LayoutLine, starts_with_label: bool) -> str:
             """The label opening an entry, taking in a printed number if there is one.
@@ -1575,17 +1634,25 @@ class ReferenceSegmenterModelTrainingDataGenerator(AbstractDocumentModelTraining
             pending_label_tokens = printed_label_token_count - 1
             return 'B-<label>'
 
-        def fn(  # pylint: disable=too-many-return-statements,too-many-branches,too-many-locals
+        def fn(
             annotated: JatsAnnotatedLayoutDocument,
             _seg_labels: Dict[int, str],
             md: LayoutModelData,
         ) -> Optional[str]:
+            # pylint: disable=too-many-return-statements,too-many-branches
+            # pylint: disable=too-many-locals,too-many-statements
             nonlocal last_instance_id, entry_has_content, pending_label_tokens
-            nonlocal numbers_the_entries_already_carry
+            nonlocal numbers_the_entries_already_carry, entry_of_the_token_before
+            nonlocal entry_awaits_its_reference, line_before, current_line
             token = md.layout_token
             line = md.layout_line
             if line is None or token is None:
                 return None
+            entry_before = entry_of_the_token_before
+            entry_of_the_token_before = annotated.token_label_by_id.get(id(token))
+            if line is not current_line:
+                line_before = current_line
+                current_line = line
             # The list's own heading belongs to no reference. The first one falls
             # outside every entry because none is open yet; a second list's arrives
             # while one is, and would otherwise end the reference above it.
@@ -1604,6 +1671,15 @@ class ReferenceSegmenterModelTrainingDataGenerator(AbstractDocumentModelTraining
                 pending_label_tokens -= 1
                 entry_has_content = True
                 return '<label>'
+            # An entry opened on a number of its own keeps the lines below it until
+            # one carries a reference, which is the reference that number numbers.
+            # The next number the list prints ends the wait instead.
+            if entry_awaits_its_reference and is_line_start:
+                if get_printed_label_number(line) is not None:
+                    entry_awaits_its_reference = False
+                elif line_instance_id is not None:
+                    entry_awaits_its_reference = False
+                    last_instance_id = line_instance_id
             # A reference list is read line by line, so an entry begins where its line
             # begins.  Opening it at the first token the aligner happened to mark cuts
             # whatever the page prints before that token onto the entry before it --
@@ -1641,6 +1717,7 @@ class ReferenceSegmenterModelTrainingDataGenerator(AbstractDocumentModelTraining
                 if (
                     owner_instance_id is not None
                     and owner_instance_id not in absorbed_instance_ids
+                    and not _carries_on_a_value_from_the_line_above(entry, entry_before)
                 ):
                     last_instance_id = owner_instance_id
                     entry_has_content = False
@@ -1663,6 +1740,7 @@ class ReferenceSegmenterModelTrainingDataGenerator(AbstractDocumentModelTraining
                 )
             ):
                 entry_has_content = False
+                entry_awaits_its_reference = the_number_has_the_line_to_itself(line)
                 return _open_entry(line, False)
             if entry and entry[0] == JatsFieldNames.REFERENCE:
                 cur_instance_id = entry[2]
@@ -1703,6 +1781,11 @@ class ReferenceSegmenterModelTrainingDataGenerator(AbstractDocumentModelTraining
             # tokens.  A line with none (e.g. a "DOI:" prefix before the URL) continues
             # the current bibl rather than breaking out to listBibl level.
             if last_instance_id is None:
+                return None
+            # A row the page gives to a mark on its own carries none of the
+            # reference above it: the entry has ended and this stands after it.
+            if holds_no_word(line) and is_set_below(line, line_before):
+                entry_has_content = False
                 return None
             entry_has_content = True
             return '<reference>'
