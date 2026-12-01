@@ -21,9 +21,9 @@ class JatsAnnotatedLayoutDocument:
     # How many references the deposit states, matched or not.  What tells the
     # number a list prints in front of an entry from a year or a page range.
     declared_reference_count: int = 0
-    # The references the first pass placed nowhere, in the order the deposit
-    # states them, for the second pass to look for once the region exists.
-    unmatched_reference_texts: List[str] = field(default_factory=list)
+    # The references the first pass placed nowhere, each with the instance it
+    # owns, for the second pass to look for once the region exists.
+    unmatched_reference_texts: List[Tuple[int, str]] = field(default_factory=list)
 
     def get_token_field(self, token: LayoutToken) -> Optional[str]:
         entry = self.token_label_by_id.get(id(token))
