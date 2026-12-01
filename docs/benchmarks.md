@@ -61,6 +61,8 @@ A field's scoring type says how a side holding more than one value resolves it:
 | `partial_ulist` | optimally, padding the shorter side | may differ |
 | `best_match` | the best gold/predicted pair anywhere in either list | may differ |
 | `linked` | `affiliation_linked` only, see `benchmarks/affiliation_linking.py` | — |
+| `count` | none: compares how many values each side holds | may differ |
+| `count_exact` | none: whether the two sides hold as many values | may differ |
 
 `partial_*` scores each item rather than the list, so half a list can score well
 while the other half scores badly. `expected` and `actual` name the mapping entry
@@ -100,6 +102,12 @@ cited whole, which JATS gives as its `source` and TEI as a `title[@level="m"]`. 
 journal's name is not read on either side. Publishers tag a book's title either way,
 as an `article-title` or as a `source`, and the field scores it the same whichever
 they chose.
+
+Three fields say whether the reference list was divided into the right references, apart from what each reference says. `reference_count` scores the number of references: the smaller of the two counts is matched, the excess is false positives and the shortfall false negatives. `reference_count_exact` scores each document as one value, right where the counts agree, so its F1 is the share of documents whose parser found as many references as the gold has. The first weighs every reference and the second every document. A document with one reference merged and another split has the right count, so both score it as right.
+
+`reference_text` compares one string per reference, in any order: in TEI the `raw_reference`, and in JATS the `mixed-citation` where a `<ref>` has one and otherwise the text of the `<ref>`. A deposit giving a `mixed-citation` beside an `element-citation` states the reference twice, and only the first is what the page sets. Neither side carries the label. Where a deposit gives the fields of a reference but not the string the page sets, as `scielo_mx` and `scielo_preprints-jats` do, the gold text is those fields in the order the deposit lists them, and a correctly divided reference can still fall below the 0.8 threshold. On those two corpora the field measures how the deposit is written as well as how the list was divided.
+
+`reference_title_any_order` is `reference_title` scored in any order. The ordered field scores one reference missed near the top of a list as every title below it misplaced; this one does not, so the two apart separate extracting titles from dividing the list.
 
 Precision and recall sit behind every F1 in the full report, as a second table
 under each corpus. A posted comment carries the F1 table alone.

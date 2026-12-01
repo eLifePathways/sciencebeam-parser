@@ -1193,6 +1193,73 @@ class TestScoringAJatsPredictionCarryingVariants:
         assert scores["abstract_any_language"] == 1.0
 
 
+REFERENCE_ONE = "Quill A. Tidal rhythms in imaginary estuaries. J Invented Sci. 2001;3:1-9."
+REFERENCE_TWO = (
+    "Harrow B, Lantern C. Foraging by moonlight in an invented marsh. Fict Ecol. 2004;7:10-19."
+)
+REFERENCE_THREE = (
+    "Mossgrove D. A field guide to unreal wading birds. Nowhere: Imaginary Press; 2010."
+)
+
+REFERENCE_LIST_GOLD_JATS = f"""<article><back><ref-list>
+<ref><label>1</label><mixed-citation>{REFERENCE_ONE}</mixed-citation>
+<element-citation><person-group><name><surname>Quill</surname></name></person-group>
+<article-title>Tidal rhythms in imaginary estuaries</article-title></element-citation></ref>
+<ref><label>2</label><mixed-citation>{REFERENCE_TWO}</mixed-citation></ref>
+<ref><label>3</label><mixed-citation>{REFERENCE_THREE}</mixed-citation></ref>
+</ref-list></back></article>""".encode()
+
+
+def _tei_references(*raw_references: str) -> bytes:
+    bibl = "".join(
+        f'<biblStruct><note type="raw_reference">{raw}</note></biblStruct>'
+        for raw in raw_references
+    )
+    return (
+        '<TEI xmlns="http://www.tei-c.org/ns/1.0"><text><back><div><listBibl>'
+        f"{bibl}</listBibl></div></back></text></TEI>"
+    ).encode()
+
+
+class TestScoringTheDivisionOfTheReferenceList:
+    """What the shipped configuration makes of a reference list cut into the wrong
+    references."""
+
+    def _scores(self, predicted: bytes) -> dict:
+        with open("benchmarks/eval.yml", encoding="utf-8") as config_file:
+            config = yaml.safe_load(config_file)
+        per_field = config["scoring"]["per_field"]
+        fields = ["reference_count", "reference_count_exact", "reference_text"]
+        doc_scores = _score_pair(
+            REFERENCE_LIST_GOLD_JATS, predicted, fields, ["exact", "levenshtein"],
+            prepare_judge(),
+            scoring_types_by_field_map={f: [per_field[f]["type"]] for f in fields},
+            field_sources=_build_field_sources(fields, per_field),
+        )
+        return {
+            (score["field_name"], score["scoring_method"]): (
+                score["match_score"]["true_positive"],
+                score["match_score"]["false_positive"],
+                score["match_score"]["false_negative"],
+            )
+            for score in doc_scores
+        }
+
+    def test_should_match_a_reference_given_twice_in_the_gold_and_in_another_order(self):
+        scores = self._scores(_tei_references(REFERENCE_THREE, REFERENCE_TWO, REFERENCE_ONE))
+        assert scores[("reference_text", "levenshtein")] == (3, 0, 0)
+        assert scores[("reference_count", "exact")] == (3, 0, 0)
+        assert scores[("reference_count_exact", "exact")] == (1, 0, 0)
+
+    def test_should_count_two_references_run_together_as_one_missed(self):
+        scores = self._scores(
+            _tei_references(REFERENCE_ONE, f"{REFERENCE_TWO} {REFERENCE_THREE}")
+        )
+        assert scores[("reference_count", "exact")] == (2, 0, 1)
+        assert scores[("reference_count_exact", "exact")] == (0, 1, 1)
+        assert scores[("reference_text", "levenshtein")] == (1, 1, 1)
+
+
 class TestSingleVariantReportBudget:
     CORPORA = [f"corpus_{i}" for i in range(8)]
 
