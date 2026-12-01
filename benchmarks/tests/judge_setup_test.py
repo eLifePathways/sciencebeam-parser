@@ -132,6 +132,9 @@ REFERENCES_JATS = b"""<article><back><ref-list>
     <source>Fern Journal</source>
   </element-citation></ref>
   <ref><mixed-citation>Fernley A. <source>Bracken counts</source>. 2001.</mixed-citation></ref>
+  <ref><element-citation publication-type="data">
+    <data-title>Fern survey records</data-title><source>Example Repository</source>
+  </element-citation></ref>
 </ref-list></back></article>"""
 
 REFERENCES_TEI = b"""<TEI xmlns="http://www.tei-c.org/ns/1.0"><text><back><listBibl>
@@ -143,10 +146,13 @@ REFERENCES_TEI = b"""<TEI xmlns="http://www.tei-c.org/ns/1.0"><text><back><listB
     </biblStruct>
   <biblStruct><monogr><title level="j">Fern Journal</title></monogr></biblStruct>
   <biblStruct><monogr><title level="m">Bracken counts</title></monogr></biblStruct>
+  <biblStruct><monogr><title level="m" type="main">Fern survey records</title>
+    <imprint><publisher>Example Repository</publisher></imprint></monogr></biblStruct>
 </listBibl></back></text></TEI>"""
 
 REFERENCE_TITLES = [
-    "Ferns of the north", "Mosses", "A field guide to lichens", "", "Bracken counts"
+    "Ferns of the north", "Mosses", "A field guide to lichens", "", "Bracken counts",
+    "Fern survey records",
 ]
 
 
