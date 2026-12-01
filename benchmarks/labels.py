@@ -50,7 +50,11 @@ FIELD_LABELS: Dict[str, str] = {
     "figure_label_captions": "Figure labels and captions",
     "acknowledgement": "Acknowledgement",
     "first_reference_text": "First reference",
+    "reference_count": "Reference count",
+    "reference_count_exact": "Reference count (documents agreeing)",
+    "reference_text": "Reference text (any order)",
     "reference_title": "Reference titles",
+    "reference_title_any_order": "Reference titles (any order)",
     "reference_doi": "Reference DOIs",
 }
 

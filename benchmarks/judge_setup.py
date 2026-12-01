@@ -19,10 +19,17 @@ from benchmarks.best_match_scoring import (
     BEST_MATCH_SCORING_TYPE_NAME,
     BEST_MATCH_SCORING_TYPE,
 )
+from benchmarks.count_scoring import (
+    COUNT_EXACT_SCORING_TYPE,
+    COUNT_EXACT_SCORING_TYPE_NAME,
+    COUNT_SCORING_TYPE,
+    COUNT_SCORING_TYPE_NAME,
+)
 from benchmarks.matched_property_scoring import (
     MATCHED_PROPERTY_SCORING_TYPE_NAME,
     MATCHED_PROPERTY_SCORING_TYPE,
 )
+from benchmarks.reference_xpath import register_reference_functions
 from benchmarks.token_set_scoring import (
     TOKEN_SET_EDIT_SIM_METHOD_NAME,
     TOKEN_SET_EDIT_SIM_SCORING_METHOD,
@@ -37,9 +44,12 @@ def prepare_judge() -> Dict[str, Dict[str, str]]:
     register_functions()
     register_variant_functions()
     register_affiliation_functions()
+    register_reference_functions()
     SCORING_METHODS_MAP[TOKEN_SET_EDIT_SIM_METHOD_NAME] = TOKEN_SET_EDIT_SIM_SCORING_METHOD
     SCORING_TYPE_MAP[BEST_MATCH_SCORING_TYPE_NAME] = BEST_MATCH_SCORING_TYPE
     SCORING_TYPE_MAP[MATCHED_PROPERTY_SCORING_TYPE_NAME] = MATCHED_PROPERTY_SCORING_TYPE
+    SCORING_TYPE_MAP[COUNT_SCORING_TYPE_NAME] = COUNT_SCORING_TYPE
+    SCORING_TYPE_MAP[COUNT_EXACT_SCORING_TYPE_NAME] = COUNT_EXACT_SCORING_TYPE
     xml_mapping = parse_xml_mapping(DEFAULT_XML_MAPPING_PATH)
     for section, entries in parse_xml_mapping(XML_MAPPING_OVERRIDE_PATH).items():
         xml_mapping.setdefault(section, {}).update(entries)

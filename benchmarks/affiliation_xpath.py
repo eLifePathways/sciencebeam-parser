@@ -25,7 +25,7 @@ ORIGINAL_INSTITUTION = 'institution[@content-type="original"]'
 RAW_AFFILIATION = './note[@type="raw_affiliation"]'
 
 
-def _without_labels(node: ET.ElementBase) -> ET.ElementBase:
+def without_labels(node: ET.ElementBase) -> ET.ElementBase:
     node = copy.deepcopy(node)
     for label in node.findall(LABEL):
         previous = label.getprevious()
@@ -39,7 +39,7 @@ def _without_labels(node: ET.ElementBase) -> ET.ElementBase:
 
 
 def _text_without_label(node: ET.ElementBase) -> str:
-    return get_normalized_text_content(_without_labels(node))
+    return get_normalized_text_content(without_labels(node))
 
 
 def jats_aff_raw_text(aff: ET.ElementBase) -> str:
