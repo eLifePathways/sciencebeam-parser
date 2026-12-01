@@ -219,7 +219,8 @@ _REFERENCE_SUB_FIELDS = [
     (JatsSubFieldNames.REFERENCE_PMID,            './/pub-id[@pub-id-type="pmid"]'),
     (JatsSubFieldNames.REFERENCE_PMCID,           './/pub-id[@pub-id-type="pmcid"]'),
     (JatsSubFieldNames.REFERENCE_WEB,
-     './/ext-link[@ext-link-type="uri"][starts-with(normalize-space(.), "http")]'),
+     './/ext-link[@ext-link-type="uri"]'
+     '[contains(., "://") or starts-with(normalize-space(.), "www.")]'),
 ]
 
 # Sub-field XPaths for affiliations (relative to each aff element)

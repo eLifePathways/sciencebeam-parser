@@ -3978,3 +3978,86 @@ class TestTheBoxARevisedArticleSaysWhatChangedIn:
             line for line in self._named_lines(JatsFieldNames.ARTICLE_NOTES)
             if line.startswith('Amendments')
         ]
+
+
+class TestIdentifiersAReferenceSets:
+    def _align(self, line: str, *sub_field_values: JatsFieldValue):
+        doc = _make_doc(line)
+        annotated = LayoutDocumentJatsAligner().align(
+            doc, [_fv(line, JatsFieldNames.REFERENCE), *sub_field_values]
+        )
+        return {
+            token.text: annotated.get_token_sub_field(token)
+            for token in doc.iter_all_tokens()
+        }
+
+    def _title(self):
+        return _fv('Ferns of the north', JatsFieldNames.REFERENCE,
+                   JatsSubFieldNames.REFERENCE_ARTICLE_TITLE)
+
+    def test_labels_a_doi_the_deposit_omits(self):
+        by_text = self._align('Ferns of the north. Fern J. doi:10.1234/fern.5', self._title())
+        assert by_text['1234'] == JatsSubFieldNames.REFERENCE_DOI
+        assert by_text['doi'] == JatsSubFieldNames.REFERENCE_DOI
+
+    def test_labels_a_doi_link_as_a_web_address_even_where_the_deposit_gives_the_doi(self):
+        by_text = self._align(
+            'Ferns of the north. Fern J. https://doi.org/10.1234/fern.5',
+            self._title(),
+            _fv('10.1234/fern.5', JatsFieldNames.REFERENCE, JatsSubFieldNames.REFERENCE_DOI),
+        )
+        assert by_text['https'] == JatsSubFieldNames.REFERENCE_WEB
+        assert by_text['1234'] == JatsSubFieldNames.REFERENCE_WEB
+
+    def test_labels_an_arxiv_id_and_an_issn(self):
+        by_text = self._align(
+            'Ferns of the north. arXiv:2101.01234. ISSN: 1234-567X', self._title()
+        )
+        assert by_text['arXiv'] == JatsSubFieldNames.REFERENCE_ARXIV
+        assert by_text['ISSN'] == JatsSubFieldNames.REFERENCE_ISSN
+
+    def test_gives_a_doi_the_deposit_gives_the_prefix_it_is_set_with(self):
+        by_text = self._align(
+            'Ferns of the north. Fern J. doi: 10.1234/fern.5', self._title(),
+            _fv('10.1234/fern.5', JatsFieldNames.REFERENCE, JatsSubFieldNames.REFERENCE_DOI),
+        )
+        assert by_text['1234'] == JatsSubFieldNames.REFERENCE_DOI
+        assert by_text['doi'] == JatsSubFieldNames.REFERENCE_DOI
+
+    def test_labels_a_doi_link_on_the_line_after_the_reference(self):
+        doc = _make_doc('Ferns of the north. Fern J.', 'https://doi.org/10.1234/fern.5')
+        annotated = LayoutDocumentJatsAligner().align(doc, [
+            _fv('Ferns of the north. Fern J.', JatsFieldNames.REFERENCE),
+            self._title(),
+        ])
+        by_text = {
+            token.text: annotated.get_token_sub_field(token) for token in doc.iter_all_tokens()
+        }
+        assert by_text['https'] == JatsSubFieldNames.REFERENCE_WEB
+
+    def test_labels_a_doi_link_the_line_breaks_as_one_web_address(self):
+        doc = _make_doc('Ferns of the north. Fern J. https://doi.org/10.1234/S0140-', '6736(20)30.')
+        annotated = LayoutDocumentJatsAligner().align(doc, [
+            _fv('Ferns of the north. Fern J. https://doi.org/10.1234/S0140- 6736(20)30.',
+                JatsFieldNames.REFERENCE),
+            self._title(),
+            _fv('10.1234/S0140-6736(20)30', JatsFieldNames.REFERENCE,
+                JatsSubFieldNames.REFERENCE_DOI),
+        ])
+        labels = {annotated.get_token_sub_field(token) for token in doc.iter_all_tokens()
+                  if token.text in {'https', '6736', '30'}}
+        assert labels == {JatsSubFieldNames.REFERENCE_WEB}
+
+    def test_continues_a_doi_the_deposit_omits_onto_the_next_line(self):
+        doc = _make_doc('Ferns of the north. doi:10.1234/fern-', 'count.5')
+        annotated = LayoutDocumentJatsAligner().align(doc, [
+            _fv('Ferns of the north. doi:10.1234/fern- count.5', JatsFieldNames.REFERENCE),
+            self._title(),
+        ])
+        labels = {annotated.get_token_sub_field(token) for token in doc.iter_all_tokens()
+                  if token.text in {'doi', 'count'}}
+        assert labels == {JatsSubFieldNames.REFERENCE_DOI}
+
+    def test_finds_no_doi_inside_a_longer_number(self):
+        by_text = self._align('Ferns of the north. https://doi.org/110.1234/fern.5', self._title())
+        assert by_text['1234'] is None

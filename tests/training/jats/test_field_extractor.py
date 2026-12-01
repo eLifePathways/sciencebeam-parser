@@ -1550,3 +1550,19 @@ class TestReferenceOrganisationAuthor:
             '<collab>Example Fern Society</collab></person-group>'
             '<source>A field guide to lichens</source></element-citation>'
         )
+
+
+class TestReferenceWeb:
+    def test_takes_a_link_set_without_its_scheme_or_with_it_misspelt(self):
+        assert _sub_field_by_text(
+            '<element-citation xmlns:xlink="http://www.w3.org/1999/xlink" publication-type="web">'
+            '<source>Fern counts</source><comment>'
+            '<ext-link ext-link-type="uri" xlink:href="http://www.example.org">'
+            'www.example.org</ext-link> '
+            '<ext-link ext-link-type="uri" xlink:href="https://example.org/ferns">'
+            'ttps://example.org/ferns</ext-link></comment></element-citation>'
+        ) == {
+            'Fern counts': JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+            'www.example.org': JatsSubFieldNames.REFERENCE_WEB,
+            'ttps://example.org/ferns': JatsSubFieldNames.REFERENCE_WEB,
+        }

@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import (
-    Dict, FrozenSet, Iterator, List, NamedTuple, Optional, Protocol, Sequence, Set,
+    Dict, FrozenSet, Iterable, Iterator, List, NamedTuple, Optional, Protocol, Sequence, Set,
     Tuple
 )
 
@@ -3415,6 +3415,139 @@ def _label_tokens_for_blocks(  # pylint: disable=too-many-arguments
             annotated.set_token_label(token, field_name, sub_field_name, instance_id)
 
 
+# How GROBID's citation corpus writes an identifier the page sets: a doi.org link
+# as a web address, a bare DOI, an arXiv id or an ISSN with the prefix it carries.
+_PRINTED_IDENTIFIER_RES: Sequence[Tuple[str, 're.Pattern[str]']] = (
+    (JatsSubFieldNames.REFERENCE_WEB,
+     re.compile(r'https?://(?:dx\.)?doi\.org/10\.\d{4,9}/\S+', re.IGNORECASE)),
+    (JatsSubFieldNames.REFERENCE_DOI,
+     re.compile(r'(?<![\w.])(?:doi:\s*)?10\.\d{4,9}/\S+', re.IGNORECASE)),
+    (JatsSubFieldNames.REFERENCE_ARXIV, re.compile(r'arXiv:\s*\S+', re.IGNORECASE)),
+    (JatsSubFieldNames.REFERENCE_ISSN, re.compile(r'ISSN:?\s*\d{4}-\d{3}[\dX]', re.IGNORECASE)),
+)
+# What a deposit's DOI is set behind on the page, which GROBID labels with it.
+_DOI_LINK_RE = re.compile(r'<?https?://(?:dx\.)?doi\.org/', re.IGNORECASE)
+_DOI_PREFIX_RE = re.compile(r'doi:', re.IGNORECASE)
+_IDENTIFIER_TRAILING_PUNCTUATION = '.,;:)]>'
+# A line ends inside an identifier where it breaks it after one of these.
+_IDENTIFIER_CONTINUING_CHARACTERS = '-./_'
+
+
+def _iter_reference_tokens_with_what_follows(
+    annotated: JatsAnnotatedLayoutDocument,
+) -> Iterable[Tuple[int, List[LayoutToken]]]:
+    """Each reference's tokens, with the unlabelled ones after it on the same page,
+    which is where a link or DOI the deposit does not give is set."""
+    tokens_by_instance: Dict[int, List[LayoutToken]] = {}
+    for page in annotated.layout_document.pages:
+        instance: Optional[int] = None
+        for block in page.blocks:
+            for token in block.iter_all_tokens():
+                entry = annotated.token_label_by_id.get(id(token))
+                if entry is not None:
+                    is_reference = entry[0] == JatsFieldNames.REFERENCE and bool(entry[2])
+                    instance = entry[2] if is_reference else None
+                if instance is not None:
+                    tokens_by_instance.setdefault(instance, []).append(token)
+    return tokens_by_instance.items()
+
+
+def _label_the_identifiers_a_reference_sets(
+    annotated: JatsAnnotatedLayoutDocument,
+) -> None:
+    """Label a DOI, arXiv id or ISSN a reference sets as GROBID does, including one
+    no deposit value claimed."""
+    line_end_ids = {
+        id(line.tokens[-1])
+        for line in annotated.layout_document.iter_all_lines() if line.tokens
+    }
+    for instance, reference_tokens in _iter_reference_tokens_with_what_follows(annotated):
+        _extend_the_deposits_dois_over_what_they_are_set_behind(
+            annotated, instance, reference_tokens
+        )
+        for sub_field_name, matched in _iter_identifiers_set_in(
+            reference_tokens, line_end_ids
+        ):
+            if all(annotated.get_token_sub_field(token) is None for token in matched):
+                for token in matched:
+                    annotated.set_token_label(
+                        token, JatsFieldNames.REFERENCE, sub_field_name, instance
+                    )
+
+
+def _extend_the_deposits_dois_over_what_they_are_set_behind(
+    annotated: JatsAnnotatedLayoutDocument,
+    instance: int,
+    reference_tokens: List[LayoutToken],
+) -> None:
+    """A deposit DOI set in a doi.org link is that link, as a web address; one set
+    after "doi:" keeps it."""
+    sub_fields = [annotated.get_token_sub_field(token) for token in reference_tokens]
+    for index, sub_field in enumerate(sub_fields):
+        if sub_field != JatsSubFieldNames.REFERENCE_DOI or (
+            index > 0 and sub_fields[index - 1] == JatsSubFieldNames.REFERENCE_DOI
+        ):
+            continue
+        end = index
+        while end < len(sub_fields) and sub_fields[end] == JatsSubFieldNames.REFERENCE_DOI:
+            end += 1
+        set_behind = _start_of_what_a_doi_is_set_behind(reference_tokens, sub_fields, index)
+        if set_behind is None:
+            continue
+        sub_field_name, start = set_behind
+        for token in reference_tokens[start:end]:
+            annotated.set_token_label(token, JatsFieldNames.REFERENCE, sub_field_name, instance)
+
+
+def _start_of_what_a_doi_is_set_behind(
+    reference_tokens: List[LayoutToken],
+    sub_fields: List[Optional[str]],
+    doi_index: int,
+) -> Optional[Tuple[str, int]]:
+    """Where the doi.org link or "doi:" a DOI is set behind starts, if it is."""
+    before = ''
+    for start in range(doi_index - 1, max(-1, doi_index - 12), -1):
+        if sub_fields[start] is not None:
+            return None
+        before = reference_tokens[start].text + before
+        if _DOI_LINK_RE.fullmatch(before):
+            return JatsSubFieldNames.REFERENCE_WEB, start
+        if _DOI_PREFIX_RE.fullmatch(before):
+            return JatsSubFieldNames.REFERENCE_DOI, start
+    return None
+
+
+def _iter_identifiers_set_in(
+    reference_tokens: List[LayoutToken],
+    line_end_ids: Set[int],
+) -> Iterator[Tuple[str, List[LayoutToken]]]:
+    """Each identifier the tokens set, with the tokens that set it."""
+    text = ''
+    offsets: List[Tuple[int, int]] = []
+    for token in reference_tokens:
+        offsets.append((len(text), len(text) + len(token.text)))
+        breaks_inside = (
+            id(token) in line_end_ids
+            and token.text[-1:] in _IDENTIFIER_CONTINUING_CHARACTERS
+        )
+        text += token.text + ('' if breaks_inside else token.whitespace or '')
+    claimed: List[Tuple[int, int]] = []
+    for sub_field_name, pattern in _PRINTED_IDENTIFIER_RES:
+        for match in pattern.finditer(text):
+            start = match.start()
+            end = start + len(match.group(0).rstrip(_IDENTIFIER_TRAILING_PUNCTUATION))
+            if any(start < c_end and c_start < end for c_start, c_end in claimed):
+                continue
+            claimed.append((start, end))
+            matched = [
+                token for token, (t_start, t_end) in zip(reference_tokens, offsets)
+                if t_start < end and start < t_end
+                and not text[t_start:max(t_start, start)].strip('<(["\'')
+            ]
+            if matched:
+                yield sub_field_name, matched
+
+
 def _fill_sub_field_gaps(
     annotated: JatsAnnotatedLayoutDocument,
     tokens: List[LayoutToken],
@@ -4518,6 +4651,8 @@ class LayoutDocumentJatsAligner:
             JatsFieldNames.ABSTRACT, JatsSubFieldNames.ABSTRACT_TITLE,
             separators=_HEADING_SEPARATORS,
         )
+
+        _label_the_identifiers_a_reference_sets(annotated)
 
         # Last of all, because it labels only what nothing has claimed: every
         # other pass has to have finished claiming before it can know that.
