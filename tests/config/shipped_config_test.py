@@ -435,7 +435,7 @@ class TestShippedDelftHubProfile:
 # Trained here on input written at the `grobid` flavour
 GROBID_FEATURES_TRAINED_HERE = (
     ('reference_segmenter', '_grobid_090_grobid_only'),
-    ('citation', '/2026-11-26_CustomBidLSTM_CRF_grobid_090_scielo_preprints_ore'),
+    ('citation', '/2026-12-01_CustomBidLSTM_CRF_grobid_090_scielo_preprints_ore_flex'),
 )
 
 
