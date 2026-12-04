@@ -5,19 +5,22 @@ import logging
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 import yaml
 
-from benchmarks.comparison_config import parse_comparison
+from benchmarks.comparison_config import baseline_index, parse_comparison
 from benchmarks.fetch import get_corpus_variants
 from benchmarks.predictions_store import LocalPredictionsStore
 from benchmarks.run import (
     _baseline_env_vars,
+    _comparison_baseline,
     _comparison_only_variants,
     _coverage,
     _run_baseline,
     _make_label,
     _same_profile_main_baseline,
     _tool_docker_config,
+    _write_posted_report,
     run_benchmark,
     run_stored_comparison,
 )
@@ -354,6 +357,46 @@ class TestRunBenchmark:
     @patch("benchmarks.run._docker_start")
     @patch("benchmarks.run._wait_healthy")
     @patch("benchmarks.run.run_compare")
+    @patch("benchmarks.run.convert_predictions_to_jats")
+    @patch("benchmarks.run.run_score")
+    @patch("benchmarks.run.run_predict")
+    @patch("benchmarks.run.fetch_gold")
+    def test_scores_the_run_under_test_on_its_converted_jats(
+        self, mock_gold, _mock_predict, mock_score, mock_convert, _mock_compare,
+        _mock_wait, _mock_start, _mock_stop, tmp_path: Path,
+    ):
+        mock_gold.return_value = self.gold_records()
+        runs_dir = tmp_path / "runs"
+        store = LocalPredictionsStore(runs_dir)
+
+        def fake_score(_cfg, run_dir, *_a, **_kw):
+            self.make_summary(run_dir)
+
+        mock_score.side_effect = fake_score
+
+        run_benchmark(_CONFIG, "smoke", "train", tmp_path / "data", runs_dir, store,
+                      parser_url="http://localhost:8080", parser_image="my-image:v1",
+                      prediction_format="jats")
+
+        primary_run_dir = runs_dir / "train"
+        assert mock_convert.call_args.args[0] == primary_run_dir / "predictions"
+        formats_by_run_dir = {
+            call.args[1]: call.kwargs.get("prediction_format")
+            for call in mock_score.call_args_list
+        }
+        assert formats_by_run_dir.pop(primary_run_dir) == "jats"
+        assert set(formats_by_run_dir.values()) == {None}
+
+    def test_refuses_to_push_main_scored_on_jats(self, tmp_path: Path):
+        with pytest.raises(ValueError, match="TEI"):
+            run_benchmark(_CONFIG, "smoke", "train", tmp_path / "data", tmp_path / "runs",
+                          LocalPredictionsStore(tmp_path / "runs"),
+                          push_current=True, prediction_format="jats")
+
+    @patch("benchmarks.run._docker_stop")
+    @patch("benchmarks.run._docker_start")
+    @patch("benchmarks.run._wait_healthy")
+    @patch("benchmarks.run.run_compare")
     @patch("benchmarks.run.run_score")
     @patch("benchmarks.run.run_predict")
     @patch("benchmarks.run.fetch_gold")
@@ -587,9 +630,9 @@ class TestSameProfileMainBaseline:
     def test_should_match_a_profile_name_literally(self):
         """The store files a run under the name it was given, so an alias of the
         declared profile is a different set of predictions."""
-        assert _same_profile_main_baseline(self._CONFIG, "grobid_crf_0_9_0") == {
+        assert _same_profile_main_baseline(self._CONFIG, "grobid_crf_pinned") == {
             "tool": "sciencebeam-parser", "version": "main",
-            "profile": "grobid_crf_0_9_0", "generate": False,
+            "profile": "grobid_crf_pinned", "generate": False,
         }
 
 
@@ -813,3 +856,95 @@ class TestRunStoredComparison:
         )
 
         assert mock_compare.call_args[0][1] == runs_dir / "train/comparison-stored.md"
+
+
+def _summary_file(path: Path, f1: float) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "fields": ["title"],
+        "field_measures": {"title": ["levenshtein"]},
+        "field_scoring_types": {"title": "string"},
+        "corpora": {"biorxiv": {"n": 5, "aggregated": [{
+            "scoring_type": "string",
+            "scoring_method": "levenshtein",
+            "summary_scores": {"by-field": {"title": {"scores": {"f1": f1}}}},
+        }]}},
+    }))
+    return path
+
+
+class TestWritePostedReport:
+    def _paths(self, tmp_path: Path):
+        return [
+            ("base", _summary_file(tmp_path / "base" / "summary.json", 0.5)),
+            ("head", _summary_file(tmp_path / "head" / "summary.json", 0.9)),
+        ]
+
+    def test_writes_the_comment_report_beside_the_full_one(self, tmp_path: Path):
+        run_dir = tmp_path / "head"
+        _write_posted_report(self._paths(tmp_path), run_dir, None)
+        assert (run_dir / "comparison.md").exists()
+        assert (run_dir / "comparison-comment.md").exists()
+
+    def test_appends_the_missing_main_note_to_both(self, tmp_path: Path):
+        run_dir = tmp_path / "head"
+        _write_posted_report(self._paths(tmp_path), run_dir, "recommended")
+        for name in ("comparison.md", "comparison-comment.md"):
+            assert "has no stored predictions" in (run_dir / name).read_text()
+
+
+class TestMovementBaseline:
+    def _config(self) -> dict:
+        return {
+            **_CONFIG,
+            "baselines": [
+                {"tool": "grobid", "version": "0.9.1-crf", "profile": "default"},
+                {"tool": "sciencebeam-parser", "version": "main",
+                 "profile": "recommended", "generate": False},
+            ],
+        }
+
+    def test_the_main_column_is_what_movement_is_measured_against(self):
+        config = self._config()
+        indices = [
+            index for index, baseline in enumerate(config["baselines"])
+            if (baseline["tool"], baseline["version"]) == ("sciencebeam-parser", "main")
+        ]
+        assert indices == [1]
+
+    def test_a_comparison_declares_its_own(self):
+        config = parse_comparison(yaml.safe_load("""
+variants:
+  - {label: grobid, tool: grobid, version: 0.9.1-crf}
+  - {label: main, tool: sciencebeam-parser, version: main, baseline: true}
+  - {label: head, current: true}
+"""), "movement")
+        assert baseline_index(config) == 1
+
+    def test_a_comparison_without_one_names_no_column(self):
+        config = parse_comparison(yaml.safe_load(_COMPARISON_YAML), "none")
+        assert baseline_index(config) is None
+
+
+class TestComparisonBaseline:
+    def test_takes_what_the_comparison_declares(self):
+        config = parse_comparison(yaml.safe_load("""
+variants:
+  - {label: grobid, tool: grobid, version: 0.9.1-crf}
+  - {label: main, tool: sciencebeam-parser, version: main, baseline: true}
+  - {label: head, current: true}
+"""), "declared")
+        assert _comparison_baseline(config) == 1
+
+    def test_takes_the_only_candidate_of_a_pair(self):
+        config = parse_comparison(yaml.safe_load(_COMPARISON_YAML), "pair")
+        assert _comparison_baseline(config) == 0
+
+    def test_names_none_where_three_variants_declare_none(self):
+        config = parse_comparison(yaml.safe_load("""
+variants:
+  - {label: grobid, tool: grobid, version: 0.9.1-crf}
+  - {label: main, tool: sciencebeam-parser, version: main}
+  - {label: head, current: true}
+"""), "undeclared")
+        assert _comparison_baseline(config) is None

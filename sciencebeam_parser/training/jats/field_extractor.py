@@ -18,6 +18,8 @@ from sciencebeam_parser.training.jats.back_matter import (
     get_fn_kind,
     is_bold_heading,
     match_fn_keywords,
+    match_fn_kinds,
+    match_notice_title,
     statement_text,
 )
 from sciencebeam_parser.training.jats.field_vocab import (
@@ -97,7 +99,15 @@ def _reference_parent_text(ref_el: etree._Element) -> str:
     threshold and causing the entire reference to go unmatched.  DOI text is
     also excluded here — it is handled by the dedicated REFERENCE_DOI
     sub-field match, so the parent only needs the bibliographic prose.
+
+    A deposit that carries both a `<mixed-citation>` and an `<element-citation>`
+    states the same reference twice, once as the page sets it and once tagged
+    part by part.  The printed form is the one the page can match, and taking
+    both doubles the needle against the text it is looked for in.
     """
+    mixed = ref_el.find('.//mixed-citation')
+    if mixed is not None and ref_el.find('.//element-citation') is not None:
+        ref_el = mixed
     parts: List[str] = []
     for child in ref_el.iter():
         tag = child.tag
@@ -123,6 +133,11 @@ _LEADING_SEPARATORS = '-\u2013\u2014.,;:'
 _NAME_SUB_FIELDS: FrozenSet[str] = frozenset({
     JatsSubFieldNames.REFERENCE_ARTICLE_TITLE,
     JatsSubFieldNames.REFERENCE_SOURCE,
+    JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+    JatsSubFieldNames.REFERENCE_REPOSITORY,
+    JatsSubFieldNames.REFERENCE_COLLABORATION,
+    JatsSubFieldNames.REFERENCE_ORGANISATION,
+    JatsSubFieldNames.REFERENCE_SERIES,
     JatsSubFieldNames.REFERENCE_PUBLISHER_NAME,
     JatsSubFieldNames.REFERENCE_PUBLISHER_LOC,
 })
@@ -153,7 +168,7 @@ def _iter_sub_field_values(
         for child in parent_el.xpath(xpath):
             text = element_text(child)
             if sub_field_name in _NAME_SUB_FIELDS:
-                text = _without_leading_separator(text)
+                text = _MEDIUM_MARKER.sub('', _without_leading_separator(text))
             if text:
                 yield JatsFieldValue(
                     text=text,
@@ -162,11 +177,37 @@ def _iter_sub_field_values(
                 )
 
 
+_IN_A_DATASET = 'ancestor::ref//data-title'
+# A reference with no publication-type and a title of its own is most likely a
+# journal article.
+_OUTSIDE_A_JOURNAL = (
+    'not(ancestor::*[@publication-type="journal"])'
+    ' and (ancestor::*[@publication-type]'
+    ' or not(ancestor::ref//*[self::article-title or self::chapter-title]))'
+)
+_AUTHOR_COLLAB = './/collab[not(ancestor::person-group[@person-group-type!="author"])]'
+# An organisation credited as author issued the work, as GROBID's guideline reads it,
+# unless the deposit says it is a group of researchers.
+COLLABORATION_COLLAB_TYPE = 'collaboration'
+
+# SciELO sets a web resource's medium after its title or its author, and the deposit keeps it there.
+_MEDIUM_MARKER = re.compile(r'\s*\[(?:internet|online|en l[ií]nea)\]\s*$', re.IGNORECASE)
+
 # Sub-field XPaths for references (relative to each <ref> element)
 _REFERENCE_SUB_FIELDS = [
     (JatsSubFieldNames.REFERENCE_LABEL,           './label'),
-    (JatsSubFieldNames.REFERENCE_ARTICLE_TITLE,   './/article-title | .//chapter-title'),
-    (JatsSubFieldNames.REFERENCE_SOURCE,          './/source'),
+    (JatsSubFieldNames.REFERENCE_ARTICLE_TITLE,
+     './/article-title | .//chapter-title | .//data-title'),
+    (JatsSubFieldNames.REFERENCE_REPOSITORY,      f'.//source[{_IN_A_DATASET}]'),
+    (JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+     f'.//source[not({_IN_A_DATASET})][{_OUTSIDE_A_JOURNAL}]'),
+    (JatsSubFieldNames.REFERENCE_SOURCE,
+     f'.//source[not({_IN_A_DATASET})][not({_OUTSIDE_A_JOURNAL})]'),
+    (JatsSubFieldNames.REFERENCE_COLLABORATION,
+     f'{_AUTHOR_COLLAB}[@collab-type="{COLLABORATION_COLLAB_TYPE}"]'),
+    (JatsSubFieldNames.REFERENCE_ORGANISATION,
+     f'{_AUTHOR_COLLAB}[not(@collab-type="{COLLABORATION_COLLAB_TYPE}")]'),
+    (JatsSubFieldNames.REFERENCE_SERIES,          './/series'),
     (JatsSubFieldNames.REFERENCE_YEAR,            './/year'),
     (JatsSubFieldNames.REFERENCE_VOLUME,          './/volume'),
     (JatsSubFieldNames.REFERENCE_ISSUE,           './/issue'),
@@ -178,7 +219,8 @@ _REFERENCE_SUB_FIELDS = [
     (JatsSubFieldNames.REFERENCE_PMID,            './/pub-id[@pub-id-type="pmid"]'),
     (JatsSubFieldNames.REFERENCE_PMCID,           './/pub-id[@pub-id-type="pmcid"]'),
     (JatsSubFieldNames.REFERENCE_WEB,
-     './/ext-link[@ext-link-type="uri"][starts-with(normalize-space(.), "http")]'),
+     './/ext-link[@ext-link-type="uri"]'
+     '[contains(., "://") or starts-with(normalize-space(.), "www.")]'),
 ]
 
 # Sub-field XPaths for affiliations (relative to each aff element)
@@ -369,12 +411,16 @@ def _ack_kind(ack: etree._Element, el: etree._Element) -> str:
     and lets each section's title say which it is, so the block's own title
     answers for none of them and may not be there at all.  The nearest title
     above the paragraph is the one that names it.
+
+    A title naming several -- "Acknowledgement, financial support and full
+    disclosure" -- names none of them in particular, and the element it heads
+    is an acknowledgement block.
     """
     for parent in [el] + list(el.iterancestors()):
         title_el = parent.find('title') if parent is not el else None
-        kind = match_fn_keywords(element_text(title_el)) if title_el is not None else None
-        if kind:
-            return kind
+        kinds = match_fn_kinds(element_text(title_el)) if title_el is not None else set()
+        if len(kinds) == 1:
+            return next(iter(kinds))
         if parent is ack:
             break
     return 'acknowledgement'
@@ -531,6 +577,297 @@ def _iter_corresp_values(corresp: etree._Element) -> Iterator[JatsFieldValue]:
         text = element_text(el)
         if text:
             yield JatsFieldValue(text=text, field_name=field_name)
+
+
+# A resolver URL the deposit writes into a note's prose.  Long enough that a
+# segment either side of it still says what it is.
+_NOTE_PROSE_MIN_LENGTH = 20
+_RESOLVER_URL_PATTERN = re.compile(r'https?://\S+')
+
+
+def _iter_note_prose(text: str) -> Iterator[str]:
+    """The note's prose, broken where the deposit wrote a resolver URL into it.
+
+    An editorial-responsibility note names each editor and follows the name with
+    an ORCID URL the page does not print, so the note as deposited is never
+    found on the page.  Each side of the URL is, and a page that does print the
+    URL has the segments either side of it just the same.
+
+    What is left between two of them is punctuation rather than prose, and is
+    dropped: a value of one character is found everywhere and says nothing.
+    """
+    segments = [
+        part.strip() for part in _RESOLVER_URL_PATTERN.split(text)
+        if len(part.strip()) >= _NOTE_PROSE_MIN_LENGTH
+    ]
+    if len(segments) < 2:
+        yield text
+        return
+    yield from segments
+
+
+# How much of a table laid out as a declaration says which declaration it is.
+# Its own name opens it, where a numbered table opens with "Table 1".
+_DECLARATION_HEADING_LENGTH = 60
+
+
+def _declaration_fields_for_caption(
+    caption: str,
+) -> Optional[Tuple[str, str]]:
+    """The fields a table carries where its caption names a declaration.
+
+    A journal lays a declaration out as a table -- a grid of authors against
+    what each did, a list of abbreviations -- and the caption is what says so.
+    GROBID files both under the declaration rather than under the float: 296 of
+    its contribution sections open with a heading of that kind, and an
+    abbreviations block sits in `<div type="annex">` 22 times against 1 in body.
+    """
+    if not caption:
+        return None
+    heading = caption[:_DECLARATION_HEADING_LENGTH]
+    kind = match_fn_keywords(heading)
+    if kind in TITLE_FIELD_BY_KIND and kind in PARAGRAPH_FIELD_BY_KIND:
+        return TITLE_FIELD_BY_KIND[kind], PARAGRAPH_FIELD_BY_KIND[kind]
+    if match_notice_title(heading):
+        return (
+            JatsFieldNames.BACK_SECTION_TITLE,
+            JatsFieldNames.BACK_SECTION_PARAGRAPH,
+        )
+    return None
+
+
+def _iter_table_values(
+    el: etree._Element, position: Dict[etree._Element, int]
+) -> List[Tuple[int, JatsFieldValue]]:
+    """A table's caption, and the note the page sets under its rows.
+
+    The note is a value of its own because the page prints it below the table
+    rather than beside the caption.  Only where the caption took the element's
+    text in part: otherwise the note is already in there.
+    """
+    children = el.xpath('./label') + el.xpath('./caption')
+    text = (element_text(el) if not children
+            else ' '.join(element_text(c) for c in children if element_text(c)))
+    entries: List[Tuple[int, JatsFieldValue]] = []
+    # Only a table with neither a label nor a caption: a publisher lays a
+    # declaration out as a table and numbers it among nothing, where every
+    # table of the article proper carries its "Table 1" and the caption under
+    # it, which may mention a declaration without being one.
+    declared = None if children else _declaration_fields_for_caption(text)
+    if declared is not None:
+        title_field, paragraph_field = declared
+        entries.append((position[el], JatsFieldValue(
+            text=text, field_name=title_field)))
+        for p_el in el.xpath('.//td | .//p'):
+            p_text = element_text(p_el)
+            if p_text:
+                entries.append((position[p_el], JatsFieldValue(
+                    text=p_text, field_name=paragraph_field)))
+        return entries
+    if text:
+        entries.append((position[el], JatsFieldValue(
+            text=text, field_name=JatsFieldNames.BODY_TABLE)))
+    if not children:
+        return entries
+    for foot in el.xpath('./table-wrap-foot'):
+        foot_text = element_text(foot)
+        if foot_text:
+            entries.append((position[foot], JatsFieldValue(
+                text=foot_text, field_name=JatsFieldNames.BODY_TABLE)))
+    return entries
+
+
+# What a translated article's own parts are, read in the order the sub-article
+# sets them.  The front stub carries the title and the abstract, the body the
+# argument, and the back the reference list the translation repeats and the
+# notes the translator writes under it.
+#
+# The keyword list whole rather than one value per keyword: a keyword is two or
+# three words the argument uses again -- "access to renal" -- and on its own it
+# claims a body line on whatever page it lands on, where the list as printed is
+# long enough to be found where it is.
+_TRANSLATION_FIELD_BY_XPATH = (
+    ('front-stub//title-group//article-title', JatsFieldNames.TITLE),
+    ('front-stub//abstract//p', JatsFieldNames.ABSTRACT),
+    ('front-stub//kwd-group', JatsFieldNames.KEYWORDS),
+    ('body//sec/title', JatsFieldNames.BODY_SECTION_TITLE),
+    ('body//p', JatsFieldNames.BODY_SECTION_PARAGRAPH),
+    ('back//ref-list/title', JatsFieldNames.REFERENCE_LIST_TITLE),
+    ('back//fn', JatsFieldNames.BACK_FOOTNOTE),
+)
+
+
+def _iter_translation_values(
+    sub_article: etree._Element, position: Dict[etree._Element, int]
+) -> List[Tuple[int, JatsFieldValue]]:
+    """A translated article's content, under the fields the article's own has."""
+    entries: List[Tuple[int, JatsFieldValue]] = []
+    for xpath, field_name in _TRANSLATION_FIELD_BY_XPATH:
+        for el in sub_article.xpath(xpath):
+            text = element_text(el)
+            if text:
+                entries.append(
+                    (position[el], JatsFieldValue(text=text, field_name=field_name))
+                )
+    for ref_el in sub_article.xpath('back/ref-list/ref'):
+        text = _reference_parent_text(ref_el)
+        if text:
+            entries.append((position[ref_el], JatsFieldValue(
+                text=text, field_name=JatsFieldNames.REFERENCE)))
+    # The declarations the translation makes in its own language.  A journal
+    # that prints the translation alone prints these and not the article's, and
+    # the article's are what the aligner was being given.
+    for el in sub_article.xpath('front-stub/author-notes/fn'):
+        text = element_text(el)
+        if not text:
+            continue
+        note_field = NOTE_PARAGRAPH_FIELD_BY_KIND.get(get_fn_kind(el) or '')
+        if note_field is None:
+            for prose in _iter_note_prose(text):
+                entries.append((position[el], JatsFieldValue(
+                    text=prose, field_name=JatsFieldNames.AUTHOR_NOTES)))
+            continue
+        statement = statement_text(el)
+        if statement:
+            entries.append(
+                (position[el], JatsFieldValue(text=statement, field_name=note_field))
+            )
+    return entries
+
+
+# The month names a journal sets a date in, beside the English ones `strftime`
+# gives.  These publishers print the history in their own language.
+_MONTH_NAMES_BY_LANGUAGE = {
+    'pt': ('janeiro', 'fevereiro', 'mar\u00e7o', 'abril', 'maio', 'junho',
+           'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'),
+    'es': ('enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio',
+           'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'),
+}
+
+
+def _iter_printed_date_forms(day: int, month: int, year: int) -> Iterator[str]:
+    """A date in the forms a journal prints it, one value per form.
+
+    Five documents of one corpus print their submission history five ways --
+    "May 12, 2020", "March 7th, 2018", "Novembro 16, 2020", "25/06/2015",
+    "02/08/2024" -- so the date is offered in each rather than in the one the
+    publication date happens to use.
+    """
+    printed = date(year, month, day)
+    yield printed.strftime('%d/%m/%Y')
+    yield printed.strftime('%d %b %Y')
+    english = printed.strftime('%B')
+    yield f'{english} {day}, {year}'
+    yield f'{english} {day}'
+    for names in _MONTH_NAMES_BY_LANGUAGE.values():
+        name = names[month - 1]
+        yield f'{name.capitalize()} {day}, {year}'
+        yield f'{day} de {name} de {year}'
+
+
+# What the deposit declares above the body, for the body that prints it again.
+_FRONT_MATTER_REPEAT_PATHS = (
+    './/article-title', './/subtitle', './/trans-title',
+    './/aff', './/abstract//p', './/trans-abstract//p',
+)
+
+# Shorter than this and a line the body shares with the front matter is a
+# phrase both happen to use.
+_FRONT_MATTER_REPEAT_MIN_LENGTH = 20
+
+# How much of the body paragraph a declared value has to be for the paragraph
+# to be that value printed again, rather than a section that quotes it.
+_FRONT_MATTER_REPEAT_MIN_RATIO = 0.6
+
+# How nearly the two have to say the same thing for one to be the title.
+_TITLE_REPEAT_MIN_RATIO = 0.9
+
+# Where the repeated title stands, and how far the title page can run: a body
+# that prints the title again further in is citing it, not opening with it.
+_REPEATED_TITLE_MAX_INDEX = 5
+_TITLE_PAGE_MAX_PARAGRAPHS = 20
+
+
+def _for_comparison(text: str) -> str:
+    return ' '.join(text.lower().split())
+
+
+def _is_one_inside_the_other(one: str, other: str, min_ratio: float) -> bool:
+    if one not in other and other not in one:
+        return False
+    shorter, longer = sorted((len(one), len(other)))
+    return shorter >= longer * min_ratio
+
+
+def _get_front_matter_texts(root: etree._Element) -> List[str]:
+    """What the deposit declares above the body, ready to be compared against."""
+    front = root.find('front')
+    if front is None:
+        return []
+    texts = []
+    for path in _FRONT_MATTER_REPEAT_PATHS:
+        for el in front.xpath(path):
+            text = _for_comparison(element_text(el))
+            if len(text) >= _FRONT_MATTER_REPEAT_MIN_LENGTH:
+                texts.append(text)
+    return texts
+
+
+def _repeats_the_front_matter(text: str, front_texts: Sequence[str]) -> bool:
+    """Whether the paragraph prints again something the deposit declares."""
+    normalised = _for_comparison(text)
+    if len(normalised) < _FRONT_MATTER_REPEAT_MIN_LENGTH:
+        return False
+    return any(
+        # A paragraph inside a declared value is part of it: the deposit
+        # carries the abstract whole and the body sets it out in paragraphs.
+        normalised in front_text
+        or _is_one_inside_the_other(
+            normalised, front_text, _FRONT_MATTER_REPEAT_MIN_RATIO
+        )
+        for front_text in front_texts
+    )
+
+
+def _get_title_page_repeated_in_the_body(
+    root: etree._Element, paragraphs: Sequence[etree._Element]
+) -> Set[etree._Element]:
+    """The paragraphs at the head of the body that set the title page again.
+
+    An older deposit carries the title page inside `<body>` as well as in
+    `<front>`: the kind of article, the title, the byline, the affiliation and
+    the abstract are each a paragraph of the body.  The page prints them once,
+    so the body wins those lines from the front matter and the article is left
+    without a front matter at all.
+
+    The title standing at the head of the body is what says a deposit does
+    this.  From there, everything down to the last paragraph that repeats a
+    declared value belongs to the title page, including the lines between them
+    that the two places word differently -- a byline that reverses the names,
+    an affiliation that drops its country.
+    """
+    titles = root.xpath('front//article-title')
+    title = _for_comparison(element_text(titles[0])) if titles else ''
+    if len(title) < _FRONT_MATTER_REPEAT_MIN_LENGTH:
+        return set()
+    opens = next(
+        (
+            index
+            for index, el in enumerate(paragraphs[:_REPEATED_TITLE_MAX_INDEX])
+            if _is_one_inside_the_other(
+                _for_comparison(element_text(el)), title, _TITLE_REPEAT_MIN_RATIO
+            )
+        ),
+        None,
+    )
+    if opens is None:
+        return set()
+    front_texts = _get_front_matter_texts(root)
+    closes = opens
+    for index, el in enumerate(paragraphs[:_TITLE_PAGE_MAX_PARAGRAPHS]):
+        if index > closes and _repeats_the_front_matter(element_text(el), front_texts):
+            closes = index
+    return set(paragraphs[:closes + 1])
 
 
 class JatsFieldExtractor:
@@ -795,6 +1132,32 @@ class JatsFieldExtractor:
                 exact_only=True,
             )
 
+    def _iter_history_values(self, root: etree._Element) -> Iterator[JatsFieldValue]:
+        """When the journal received and accepted the article, as the page says.
+
+        The JATS carries the day, the month and the year apart and says nothing
+        about how they are set, so each date is offered in the forms a journal
+        prints: whichever the page uses is the one that matches.
+        """
+        for el in root.xpath('front/article-meta/history/date'):
+            day, month, year = (
+                (el.findtext('day') or '').strip(),
+                (el.findtext('month') or '').strip(),
+                (el.findtext('year') or '').strip(),
+            )
+            if not (day and month and year):
+                continue
+            try:
+                forms = list(_iter_printed_date_forms(int(day), int(month), int(year)))
+            except ValueError:
+                continue
+            for text in forms:
+                yield JatsFieldValue(
+                    text=text,
+                    field_name=JatsFieldNames.HISTORY_DATE,
+                    exact_only=True,
+                )
+
     def _iter_front_identifier_values(self, root: etree._Element) -> Iterator[JatsFieldValue]:
         """The article's own DOI, as the page prints it.
 
@@ -861,9 +1224,10 @@ class JatsFieldExtractor:
                     )
                     yield from _iter_corresp_values(el)
                 else:
-                    yield JatsFieldValue(
-                        text=text, field_name=JatsFieldNames.AUTHOR_NOTES
-                    )
+                    for prose in _iter_note_prose(text):
+                        yield JatsFieldValue(
+                            text=prose, field_name=JatsFieldNames.AUTHOR_NOTES
+                        )
                 continue
             statement = statement_text(el)
             if statement:
@@ -951,6 +1315,7 @@ class JatsFieldExtractor:
         yield from self._iter_front_identifier_values(root)
 
         yield from self._iter_publication_date_values(root)
+        yield from self._iter_history_values(root)
 
         yield from self._iter_front_notes_values(root)
 
@@ -982,9 +1347,13 @@ class JatsFieldExtractor:
                         el, JatsFieldNames.BODY_SECTION_TITLE
                     ))))
 
-        for el in body.xpath('.//p[not(ancestor::fig) and not(ancestor::table-wrap)]'):
+        paragraphs = body.xpath(
+            './/p[not(ancestor::fig) and not(ancestor::table-wrap)]'
+        )
+        title_page = _get_title_page_repeated_in_the_body(root, paragraphs)
+        for el in paragraphs:
             text = element_text(el)
-            if text:
+            if text and el not in title_page:
                 entries.append((position[el], JatsFieldValue(
                     text=text,
                     field_name=labelled.paragraph_field(
@@ -1000,12 +1369,7 @@ class JatsFieldExtractor:
                     text=text, field_name=JatsFieldNames.BODY_FIGURE)))
 
         for el in body.xpath('.//table-wrap'):
-            children = el.xpath('./label') + el.xpath('./caption')
-            text = (element_text(el) if not children
-                    else ' '.join(element_text(c) for c in children if element_text(c)))
-            if text:
-                entries.append((position[el], JatsFieldValue(
-                    text=text, field_name=JatsFieldNames.BODY_TABLE)))
+            entries.extend(_iter_table_values(el, position))
 
         for _, fv in sorted(entries):
             yield fv
@@ -1161,17 +1525,24 @@ class JatsFieldExtractor:
     # ── Sub-articles (ORE peer-review reports, etc.) ──────────────────────────
 
     def _iter_sub_article_values(self, root: etree._Element) -> Iterator[JatsFieldValue]:
-        """Yield paragraph/title text from <sub-article> elements as SUB_ARTICLE values.
+        """Yield the content of each `<sub-article>` under the field it is.
 
-        ORE papers embed peer-review reports as sub-articles.  Extracting their
-        content in document order lets the aligner map those PDF pages to the
-        SUB_ARTICLE field, which the segmentation model labels as <other> rather
-        than <body>.
+        A peer-review report is the SUB_ARTICLE field, which segmentation labels
+        `<review>`: ORE files each report as a sub-article, and taking its
+        content in document order maps those pages to the region.
+
+        A translation is not.  It is the article again in another language, and
+        a journal prints both in one PDF, so its title, its argument and its
+        reference list are the article's own fields -- labelling them `<review>`
+        teaches a model that a translated article is peer review.
         """
         position: Dict[etree._Element, int] = {el: i for i, el in enumerate(root.iter())}
         entries: List[Tuple[int, JatsFieldValue]] = []
 
         for sub_article in root.xpath('.//sub-article'):
+            if sub_article.get('article-type') == 'translation':
+                entries.extend(_iter_translation_values(sub_article, position))
+                continue
             for el in sub_article.xpath('.//title | .//p'):
                 text = element_text(el)
                 if text:

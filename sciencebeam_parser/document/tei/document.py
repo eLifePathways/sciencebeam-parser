@@ -116,6 +116,10 @@ class TeiDocument(TeiElementWrapper):  # pylint: disable=too-many-public-methods
             title_elem
         )
 
+    def set_text_language(self, language: str):
+        """Declares the language the document's text is written in."""
+        self.get_or_create_element_at(['text']).attrib[XML_NS_PREFIX + 'lang'] = language
+
     def set_attribution(self, attribution: DocumentAttribution):
         encoding_desc = get_or_create_element_after(
             self.get_or_create_element_at(['teiHeader']),
@@ -129,23 +133,26 @@ class TeiDocument(TeiElementWrapper):  # pylint: disable=too-many-public-methods
     def get_abstract(self) -> str:
         return '\n'.join(get_tei_xpath_text_content_list(
             self.root,
-            '(//tei:abstract)[1]/tei:p',
+            '(//tei:abstract)[1]/tei:div/tei:p',
         ))
 
     def set_abstract(self, abstract: str):
         self.set_child_element_at(
             ['teiHeader', 'profileDesc', 'abstract'],
-            TEI_E('p', abstract)
+            TEI_E('div', TEI_E('p', abstract))
         )
 
     def add_abstract_layout_block(
         self,
         abstract_block: LayoutBlock,
-        language: Optional[str] = None
+        language: Optional[str] = None,
+        heading_block: Optional[LayoutBlock] = None
     ):
-        abstract_element = TEI_E(
-            'abstract', TEI_E('p', *iter_layout_block_tei_children(abstract_block))
-        )
+        children = []
+        if heading_block is not None:
+            children.append(TEI_E('head', *iter_layout_block_tei_children(heading_block)))
+        children.append(TEI_E('p', *iter_layout_block_tei_children(abstract_block)))
+        abstract_element = TEI_E('abstract', TEI_E('div', *children))
         if language:
             abstract_element.attrib[XML_NS_PREFIX + 'lang'] = language
         self.get_or_create_element_at(['teiHeader', 'profileDesc']).append(abstract_element)

@@ -15,10 +15,13 @@ import {
   getFirstChildElement,
   getFirstDescendantElement,
   getInlineRuns,
+  getLanguage,
+  getLanguageValue,
   getTextContent,
   getValue,
   getValuesWithLanguage,
-  parseXmlNode
+  parseXmlNode,
+  withRuns
 } from './xml-nodes.js';
 import { renderArticleViewModel } from './article-view.js';
 
@@ -55,6 +58,18 @@ function getTeiInline(node) {
   return null;
 }
 
+function withTeiRuns(value, element) {
+  return withRuns(value, element, getTeiInline);
+}
+
+function getFormattedValue(node, name) {
+  return withTeiRuns(getValue(node, name), getFirstChildElement(node, name));
+}
+
+function getFormattedNodeValue(node, label) {
+  return withTeiRuns(getNodeValue(node, label), node);
+}
+
 function getElementId(node) {
   return getAttribute(node, 'xml:id') || getAttribute(node, 'id');
 }
@@ -87,7 +102,7 @@ function getFigure(node) {
     path: node.path,
     id: getElementId(node),
     heading: getValue(node, 'label'),
-    title: getValue(node, 'head'),
+    title: getFormattedValue(node, 'head'),
     paragraphs: getChildElements(node, 'figDesc').map(getParagraph),
     rows: [],
     graphics: getChildElements(node, 'graphic').map((graphic) => ({
@@ -112,13 +127,20 @@ function getDivisionBlocks(node) {
   return blocks;
 }
 
+function getSectionNumber(node) {
+  const head = getFirstChildElement(node, 'head');
+  const number = head ? (getAttribute(head, 'n') || '').trim() : '';
+  return number ? { label: '@n', text: number, path: head.path } : null;
+}
+
 function getDivision(node) {
   return {
     type: 'section',
     label: node.name,
     path: node.path,
     id: getElementId(node),
-    title: getValue(node, 'head'),
+    heading: getSectionNumber(node),
+    title: getFormattedValue(node, 'head'),
     blocks: getDivisionBlocks(node)
   };
 }
@@ -144,11 +166,18 @@ function getAffiliationParts(affiliation) {
   ));
 }
 
+function getAffiliationLabel(affiliation) {
+  const raw = getChildElements(affiliation, 'note')
+    .find((note) => getAttribute(note, 'type') === 'raw_affiliation');
+  return raw ? getValue(raw, 'label') : null;
+}
+
 function getAffiliation(node) {
   return {
     label: node.name,
     path: node.path,
     id: getAttribute(node, 'key'),
+    heading: getAffiliationLabel(node),
     parts: getAffiliationParts(node)
   };
 }
@@ -190,6 +219,21 @@ function getReferencePages(imprint) {
   };
 }
 
+/* A printed URL, and where it points without the brackets or breaks around it. */
+function getUrl(node) {
+  const value = getNodeValue(node, 'ref');
+  return value ? { ...value, href: value.text.replace(/[<>\s]/g, '') } : null;
+}
+
+/* A title at a level; a monograph's own title is its main one, a book title is not. */
+function getReferenceTitle(parent, level, isMain) {
+  return (parent ? getChildElements(parent, 'title') : []).find(
+    (title) => getAttribute(title, 'level') === level && (
+      isMain === undefined || (getAttribute(title, 'type') === 'main') === isMain
+    )
+  ) || null;
+}
+
 function getReference(node) {
   const analytic = getFirstChildElement(node, 'analytic');
   const monogr = getFirstChildElement(node, 'monogr');
@@ -204,19 +248,19 @@ function getReference(node) {
     label: node.name,
     path: node.path,
     id: getElementId(node),
+    heading: getNodeValue(getChildByAttribute(node, 'note', 'type', 'label'), 'note'),
     authors: getAuthorElements(authorParent || node).map(getPersonNameParts),
-    articleTitle: analytic
-      ? getNodeValue(
-        getChildByAttribute(analytic, 'title', 'level', 'a'), 'title'
-      )
-      : null,
-    source: monogr
-      ? getNodeValue(getChildByAttribute(monogr, 'title', 'level', 'j'), 'title')
-      : null,
+    articleTitle: getFormattedNodeValue(
+      getReferenceTitle(analytic, 'a') || getReferenceTitle(monogr, 'm', true), 'title'
+    ),
+    source: getFormattedNodeValue(
+      getReferenceTitle(monogr, 'j') || getReferenceTitle(monogr, 'm', false), 'title'
+    ),
     year: imprint
       ? getNodeValue(getFirstChildElement(imprint, 'date'), 'date')
       : null,
     doi: getNodeValue(doi, 'idno'),
+    url: getUrl(getChildByAttribute(node, 'ref', 'type', 'url')),
     ...getReferencePages(imprint || node)
   };
   REFERENCE_SCOPES.forEach(([key, unit]) => {
@@ -235,6 +279,22 @@ function getBackDivision(back, type) {
   ) || null;
 }
 
+/* An abstract carries its heading as the head of the div holding its paragraphs,
+ * which is the shape Grobid writes. */
+function getAbstract(abstract) {
+  const division = getFirstChildElement(abstract, 'div') || abstract;
+  const head = getFirstChildElement(division, 'head');
+  const language = getLanguage(abstract);
+  const value = {
+    label: abstract.name,
+    path: abstract.path,
+    title: withTeiRuns(getNodeValue(head), head),
+    paragraphs: getChildElements(division, 'p').map(getParagraph)
+  };
+  return language ? { ...value, language } : value;
+}
+
+
 export function getTeiArticleViewModel(article) {
   if (!article.path) {
     article.path = `/${article.name}`;
@@ -248,8 +308,8 @@ export function getTeiArticleViewModel(article) {
   const text = getFirstChildElement(article, 'text');
   const body = text ? getFirstChildElement(text, 'body') : null;
   const back = text ? getFirstChildElement(text, 'back') : null;
-  const abstract = header
-    ? getFirstDescendantElement(header, 'abstract')
+  const profileDesc = header
+    ? getFirstDescendantElement(header, 'profileDesc')
     : null;
   const journalTitle = header
     ? getChildByAttribute(
@@ -266,7 +326,13 @@ export function getTeiArticleViewModel(article) {
     ? getFirstDescendantElement(references, 'listBibl')
     : null;
   return {
-    titles: titleStmt ? getValuesWithLanguage(titleStmt, 'title') : [],
+    titles: titleStmt
+      ? getValuesWithLanguage(titleStmt, 'title').map((value) => withTeiRuns(
+        value,
+        getChildElements(titleStmt, 'title').find((title) => title.path === value.path)
+      ))
+      : [],
+    language: getLanguageValue(text),
     journal: getNodeValue(journalTitle, 'title'),
     authorGroup: analytic
       ? { label: analytic.name, path: analytic.path }
@@ -275,13 +341,8 @@ export function getTeiArticleViewModel(article) {
     affiliations: authors.flatMap(
       (author) => getChildElements(author, 'affiliation').map(getAffiliation)
     ),
-    abstracts: abstract
-      ? [{
-        label: abstract.name,
-        path: abstract.path,
-        title: null,
-        paragraphs: getChildElements(abstract, 'p').map(getParagraph)
-      }]
+    abstracts: profileDesc
+      ? getChildElements(profileDesc, 'abstract').map(getAbstract)
       : [],
     sections: body ? getDivisionBlocks(body) : [],
     acknowledgements: acknowledgement

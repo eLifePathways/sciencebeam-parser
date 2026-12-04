@@ -20,8 +20,10 @@ import {
   getTextContent,
   getValue,
   getLanguage,
+  getLanguageValue,
   getValuesWithLanguage,
-  parseXmlNode
+  parseXmlNode,
+  withRuns
 } from './xml-nodes.js';
 import { renderArticleViewModel } from './article-view.js';
 
@@ -31,6 +33,8 @@ const AFFILIATION_PARTS = [
   ['institution', 'orgname'],
   ['addr-line', null],
   ['city', null],
+  ['state', null],
+  ['postal-code', null],
   ['country', null]
 ];
 
@@ -44,7 +48,12 @@ const REFERENCE_FIELDS = [
   ['lastPage', 'lpage']
 ];
 
-const JATS_RUN_STYLES = { b: { bold: true }, i: { italic: true } };
+const JATS_RUN_STYLES = {
+  bold: { bold: true },
+  italic: { italic: true },
+  sub: { subscript: true },
+  sup: { superscript: true }
+};
 
 function getJatsInline(node) {
   if (JATS_RUN_STYLES[node.name]) {
@@ -54,6 +63,14 @@ function getJatsInline(node) {
     return { leaf: { reference: getAttribute(node, 'rid') } };
   }
   return null;
+}
+
+function withJatsRuns(value, element) {
+  return withRuns(value, element, getJatsInline);
+}
+
+function getFormattedValue(node, name) {
+  return withJatsRuns(getValue(node, name), getFirstChildElement(node, name));
 }
 
 function getParagraph(node) {
@@ -68,7 +85,8 @@ function getCaption(node) {
     label: node.name,
     path: node.path,
     heading: getValue(node, 'label'),
-    title: caption ? getValue(caption, 'title') : null,
+    caption: caption ? { label: caption.name, path: caption.path } : null,
+    title: caption ? getFormattedValue(caption, 'title') : null,
     paragraphs: caption ? getChildElements(caption, 'p').map(getParagraph) : []
   };
 }
@@ -126,7 +144,8 @@ function getSection(node) {
     label: node.name,
     path: node.path,
     id: getAttribute(node, 'id'),
-    title: getValue(node, 'title'),
+    heading: getValue(node, 'label'),
+    title: getFormattedValue(node, 'title'),
     blocks: getSectionBlocks(node)
   };
 }
@@ -166,50 +185,133 @@ function getAuthors(articleMeta) {
   }));
 }
 
+function getAffiliationPart(child) {
+  return {
+    label: getAttribute(child, 'content-type') || child.name,
+    path: child.path,
+    text: getTextContent(child).trim()
+  };
+}
+
+function getAffiliationParts(aff) {
+  return AFFILIATION_PARTS.flatMap(([name, contentType]) => getChildElements(aff, name)
+    .filter(
+      (child) => !contentType
+        || getAttribute(child, 'content-type') === contentType
+    )
+    .map(getAffiliationPart)
+    .filter((part) => part.text));
+}
+
+function isPrintedText(aff) {
+  return (aff.children || []).some(
+    (child) => typeof child === 'string' && /[^\s,]/.test(child)
+  );
+}
+
+/* The affiliation as the page printed it, where the document carries that. */
+function getAffiliationContent(aff) {
+  if (!isPrintedText(aff)) {
+    return null;
+  }
+  const content = [];
+  (aff.children || []).forEach((child) => {
+    if (typeof child === 'string') {
+      content.push({ text: child });
+    } else if (child.name !== 'label') {
+      content.push(getAffiliationPart(child));
+    }
+  });
+  return content;
+}
+
 function getAffiliations(articleMeta) {
-  return getChildElements(articleMeta, 'aff').map((aff) => ({
+  const contribGroup = getFirstChildElement(articleMeta, 'contrib-group');
+  return getChildElements(contribGroup, 'aff').map((aff) => ({
     label: aff.name,
     path: aff.path,
     id: getAttribute(aff, 'id'),
-    parts: AFFILIATION_PARTS.flatMap(([name, contentType]) => getChildElements(aff, name)
-      .filter(
-        (child) => !contentType
-          || getAttribute(child, 'content-type') === contentType
-      )
-      .map((child) => ({
-        label: contentType || name,
-        path: child.path,
-        text: getTextContent(child).trim()
-      }))
-      .filter((part) => part.text))
+    heading: getValue(aff, 'label'),
+    parts: getAffiliationParts(aff),
+    content: getAffiliationContent(aff)
   }));
 }
 
+/* What a citation tags, where it stands in the citation's text: a name's
+ * parts each stand for themselves. */
+function getCitationContent(node) {
+  return (node.children || []).flatMap((child) => {
+    if (typeof child === 'string') {
+      return [{ text: child }];
+    }
+    if (child.name === 'person-group' || child.name === 'string-name') {
+      return getCitationContent(child);
+    }
+    const value = withJatsRuns(
+      { label: child.name, path: child.path, text: getTextContent(child) }, child
+    );
+    const href = getAttribute(child, 'xlink:href');
+    return [href ? { ...value, href } : value];
+  });
+}
+
 function getReference(node) {
-  const citation = getFirstChildElement(node, 'element-citation')
-    || getFirstChildElement(node, 'mixed-citation');
+  const mixedCitation = getFirstChildElement(node, 'mixed-citation');
+  const citation = getFirstChildElement(node, 'element-citation') || mixedCitation;
   const personGroup = citation
     ? getFirstChildElement(citation, 'person-group')
     : null;
   const pubIds = citation ? getChildElements(citation, 'pub-id') : [];
   const doi = pubIds.find((pubId) => getAttribute(pubId, 'pub-id-type') === 'doi');
+  const url = citation ? getFirstChildElement(citation, 'ext-link') : null;
   const reference = {
     label: node.name,
     path: node.path,
     id: getAttribute(node, 'id'),
-    authors: getChildElements(personGroup, 'name').map((name) => [
+    heading: getValue(node, 'label'),
+    authors: [
+      ...getChildElements(personGroup, 'name'),
+      ...getChildElements(personGroup, 'string-name')
+    ].map((name) => [
       getValue(name, 'given-names'),
       getValue(name, 'surname')
     ].filter((part) => part)),
+    content: mixedCitation ? getCitationContent(mixedCitation) : null,
     doi: doi
       ? { label: 'pub-id', path: doi.path, text: getTextContent(doi).trim() }
+      : null,
+    url: url
+      ? {
+        label: 'ext-link',
+        path: url.path,
+        text: getTextContent(url).trim(),
+        href: getAttribute(url, 'xlink:href')
+      }
       : null
   };
   REFERENCE_FIELDS.forEach(([key, name]) => {
-    reference[key] = citation ? getValue(citation, name) : null;
+    reference[key] = citation ? getFormattedValue(citation, name) : null;
   });
   return reference;
 }
+
+/* A value in the language it declares, or else the one its container declares. */
+function withLanguage(value, ...containers) {
+  const language = [value.language, ...containers.map(getLanguage)].find((each) => each);
+  return language ? { ...value, language } : value;
+}
+
+function getAbstract(abstract, article) {
+  const language = getLanguage(abstract) || getLanguage(article);
+  const value = {
+    label: abstract.name,
+    path: abstract.path,
+    title: getFormattedValue(abstract, 'title'),
+    paragraphs: getDescendantElements(abstract, 'p').map(getParagraph)
+  };
+  return language ? { ...value, language } : value;
+}
+
 
 export function getArticleViewModel(article) {
   if (!article.path) {
@@ -218,7 +320,6 @@ export function getArticleViewModel(article) {
   }
   const front = getFirstChildElement(article, 'front');
   const articleMeta = getFirstChildElement(front, 'article-meta');
-  const titleGroup = getFirstChildElement(articleMeta, 'title-group');
   const body = getFirstChildElement(article, 'body');
   const back = getFirstChildElement(article, 'back');
   const ack = getFirstChildElement(back, 'ack');
@@ -228,14 +329,15 @@ export function getArticleViewModel(article) {
     ? getFirstDescendantElement(front, 'journal-title')
     : null;
   return {
-    titles: titleGroup ? [
-      ...getValuesWithLanguage(titleGroup, 'article-title'),
-      ...getChildElements(titleGroup, 'trans-title-group').flatMap(
-        (group) => getValuesWithLanguage(group, 'trans-title').map(
-          (value) => ({ ...value, language: value.language || getLanguage(group) })
-        )
+    titles: getChildElements(articleMeta, 'title-group').flatMap(
+      (group) => getValuesWithLanguage(group, 'article-title').map(
+        (value) => withLanguage(withJatsRuns(
+          value,
+          getChildElements(group, 'article-title').find((title) => title.path === value.path)
+        ), group, article)
       )
-    ] : [],
+    ),
+    language: getLanguageValue(article),
     journal: journalTitle
       ? {
         label: 'journal-title',
@@ -246,12 +348,9 @@ export function getArticleViewModel(article) {
     authorGroup: getContribGroup(articleMeta),
     authors: getAuthors(articleMeta),
     affiliations: getAffiliations(articleMeta),
-    abstracts: getChildElements(articleMeta, 'abstract').map((abstract) => ({
-      label: abstract.name,
-      path: abstract.path,
-      title: getValue(abstract, 'title'),
-      paragraphs: getDescendantElements(abstract, 'p').map(getParagraph)
-    })),
+    abstracts: getChildElements(articleMeta, 'abstract').map(
+      (abstract) => getAbstract(abstract, article)
+    ),
     sections: getChildElements(body, 'sec').map(getSection),
     acknowledgements: ack ? getSectionBlocks(ack) : [],
     appendices: getChildElements(appGroup, 'app').map(getSection),

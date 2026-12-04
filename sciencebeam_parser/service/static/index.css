@@ -156,6 +156,14 @@ pre {
   font-size: 13px;
 }
 
+.jats-affiliations.jats-printed-labels,
+.jats-references.jats-printed-labels {
+  list-style: none;
+  padding-left: 0;
+}
+
+.jats-generated-label { color: var(--muted); font-weight: normal; }
+
 .jats-abstract { margin-bottom: 8px; }
 
 .jats-figure, .jats-table {

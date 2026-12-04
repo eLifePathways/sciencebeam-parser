@@ -1,7 +1,7 @@
 import logging
 import os
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace as dataclass_replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
@@ -22,12 +22,25 @@ from sciencebeam_parser.app.profiles import (
 from sciencebeam_parser.config.config import AppConfig, get_download_dir
 from sciencebeam_parser.external.pdfalto.wrapper import (
     PdfAltoWrapper,
+    get_annotation_xml_path,
     get_default_pdfalto_binary_path
 )
-from sciencebeam_parser.external.pdfalto.parser import parse_alto_root
+from sciencebeam_parser.external.pdfalto.parser import (
+    get_layout_document_with_links,
+    parse_alto_annotations_root,
+    parse_alto_root
+)
+from sciencebeam_parser.external.pdfium.renderer import (
+    DEFAULT_MAX_RENDER_WORKERS,
+    DEFAULT_RENDER_TIMEOUT,
+    PdfRenderWorkerPool
+)
 from sciencebeam_parser.external.wapiti.wrapper import LazyWapitiBinaryWrapper
 from sciencebeam_parser.lookup.loader import load_lookup_from_config
-from sciencebeam_parser.lookup.phrase_match import load_phrase_match_from_path
+from sciencebeam_parser.lookup.phrase_match import (
+    SequencePhraseMatch,
+    load_phrase_match_from_paths
+)
 from sciencebeam_parser.models.data import AppFeaturesContext
 from sciencebeam_parser.document.layout_document import LayoutDocument
 from sciencebeam_parser.document.semantic_document import (
@@ -37,15 +50,15 @@ from sciencebeam_parser.document.semantic_document import (
 from sciencebeam_parser.document.tei.attribution import DocumentAttribution
 from sciencebeam_parser.document.tei_document import get_tei_for_semantic_document
 from sciencebeam_parser.processors.fulltext.models import FullTextModels
-from sciencebeam_parser.resources.xslt import TEI_TO_JATS_XSLT_FILE
 from sciencebeam_parser.transformers.doc_converter_wrapper import DocConverterWrapper
-from sciencebeam_parser.transformers.xslt import XsltTransformerWrapper
+from sciencebeam_parser.transformers.tei_to_jats import TeiToJatsConverter
 from sciencebeam_parser.utils.download import download_with_zip_path_support
 from sciencebeam_parser.utils.lazy import LazyLoaded
 from sciencebeam_parser.utils.media_types import (
     MediaTypes
 )
 from sciencebeam_parser.utils.telemetry import span
+from sciencebeam_parser.utils.xml_serialization import serialize_xml_to_file
 from sciencebeam_parser.utils.text import normalize_text
 from sciencebeam_parser.utils.tokenizer import get_tokenized_tokens
 from sciencebeam_parser.processors.fulltext.api import (
@@ -100,16 +113,21 @@ def normalize_layout_document(
     )
 
 
+def _load_phrase_match_from_config(
+    lookup_config: Optional[dict],
+    download_manager: DownloadManager
+) -> Optional[SequencePhraseMatch]:
+    paths = (lookup_config or {}).get('paths', [])
+    return load_phrase_match_from_paths([
+        download_manager.download_if_url(path) for path in paths
+    ])
+
+
 def load_app_features_context(
     config: AppConfig,
     download_manager: DownloadManager
 ):
-    location_name_config = config.get('lookup', {}).get('location_name')
-    location_name_path: Optional[str] = None
-    if location_name_config:
-        paths = location_name_config.get('paths', [])
-        if paths:
-            location_name_path = download_manager.download_if_url(paths[0])
+    lookup_config = config.get('lookup', {})
     return AppFeaturesContext(
         country_lookup=load_lookup_from_config(
             config.get('lookup', {}).get('country'),
@@ -127,7 +145,21 @@ def load_app_features_context(
             config.get('lookup', {}).get('common_name'),
             download_manager=download_manager
         ),
-        location_name_phrase_match=load_phrase_match_from_path(location_name_path)
+        location_name_phrase_match=_load_phrase_match_from_config(
+            lookup_config.get('location_name'), download_manager
+        ),
+        journal_name_phrase_match=_load_phrase_match_from_config(
+            lookup_config.get('journal_name'), download_manager
+        ),
+        conference_name_phrase_match=_load_phrase_match_from_config(
+            lookup_config.get('conference_name'), download_manager
+        ),
+        publisher_name_phrase_match=_load_phrase_match_from_config(
+            lookup_config.get('publisher_name'), download_manager
+        ),
+        collaboration_name_phrase_match=_load_phrase_match_from_config(
+            lookup_config.get('collaboration_name'), download_manager
+        )
     )
 
 
@@ -148,7 +180,7 @@ def create_asset_zip_for_semantic_document(
         )
         for semantic_graphic in semantic_graphic_list:
             assert semantic_graphic.relative_path, \
-                "graphic relative_path missing, ensure extract_graphic_assets was enabled"
+                "graphic relative_path missing, ensure extract.graphic_assets was enabled"
             layout_graphic = semantic_graphic.layout_graphic
             assert layout_graphic
             assert layout_graphic.local_file_path
@@ -157,70 +189,6 @@ def create_asset_zip_for_semantic_document(
                 semantic_graphic.relative_path
             )
     LOGGER.debug('response_content (bytes): %d', Path(zip_filename).stat().st_size)
-
-
-def get_xml_tree(xml_root: etree.ElementBase) -> etree._ElementTree:
-    if isinstance(xml_root, etree._ElementTree):  # pylint: disable=protected-access
-        # Note: _XSLTResultTree is extending _ElementTree
-        return xml_root
-    return etree.ElementTree(xml_root)
-
-
-_TEI_BLOCK_ELEMENT_NAMES = frozenset({
-    'TEI', 'teiHeader', 'fileDesc', 'titleStmt', 'publicationStmt',
-    'profileDesc', 'sourceDesc', 'abstract',
-    'text', 'body', 'back', 'front',
-    'div', 'listBibl', 'biblStruct', 'analytic', 'monogr',
-    'figure', 'table', 'row',
-})
-
-
-def _indent_tei_element(
-    element: etree.ElementBase,
-    space: str,
-    level: int
-) -> None:
-    # Only add indentation inside known structural/block TEI elements.
-    # Content elements (title, p, hi, ref, …) are left completely untouched
-    # so their text content can never be corrupted by inserted whitespace.
-    # The tail of a content element is still set by its parent block element,
-    # so it still appears on its own indented line.
-    local_name = etree.QName(element).localname
-    if local_name not in _TEI_BLOCK_ELEMENT_NAMES:
-        return
-    children = list(element)
-    if not children:
-        return
-    indent = '\n' + level * space
-    child_indent = indent + space
-    if not (element.text and element.text.strip()):
-        element.text = child_indent
-    for i, child in enumerate(children):
-        _indent_tei_element(child, space, level + 1)
-        if not (child.tail and child.tail.strip()):
-            child.tail = child_indent if i < len(children) - 1 else indent
-
-
-def _indent_tei(root: etree.ElementBase, space: str = '  ') -> None:
-    _indent_tei_element(root, space=space, level=0)
-
-
-def serialize_xml_to_file(
-    xml_root: etree.ElementBase,
-    filename: str,
-    pretty_print: bool = False
-):
-    # _XSLTResultTree (JATS) is an _ElementTree subclass; skip for those
-    is_element_tree = isinstance(
-        xml_root, etree._ElementTree  # pylint: disable=protected-access
-    )
-    if pretty_print and not is_element_tree:
-        _indent_tei(xml_root)
-    get_xml_tree(xml_root).write(
-        filename,
-        encoding='utf-8',
-        pretty_print=False
-    )
 
 
 @dataclass
@@ -299,6 +267,10 @@ class ScienceBeamBaseParser:
             selectable_profile_names=selectable_profile_names,
             max_models=config.get('max_loaded_models', DEFAULT_MAX_LOADED_MODELS)
         )
+        self.render_worker_pool = PdfRenderWorkerPool(
+            config.get('max_render_workers', DEFAULT_MAX_RENDER_WORKERS),
+            timeout=config.get('render_timeout', DEFAULT_RENDER_TIMEOUT)
+        )
         LOGGER.info(
             'default profile: %r, selectable: %r',
             default_profile_name, self.profile_registry.get_available_profile_names()
@@ -314,11 +286,7 @@ class ScienceBeamBaseParser:
             config,
             download_manager=self.download_manager
         )
-        tei_to_jats_config = config.get('xslt', {}).get('tei_to_jats', {})
-        self.tei_to_jats_xslt_transformer = XsltTransformerWrapper.from_template_file(
-            TEI_TO_JATS_XSLT_FILE,
-            xslt_template_parameters=tei_to_jats_config.get('parameters', {})
-        )
+        self.tei_to_jats_converter = TeiToJatsConverter.from_config(config)
         self.doc_to_pdf_enabled = config.get('doc_to_pdf', {}).get('enabled', True)
         self.doc_to_pdf_convert_parameters = config.get('doc_to_pdf', {}).get('convert', {})
         self.doc_converter_wrapper = DocConverterWrapper(
@@ -426,16 +394,11 @@ class ScienceBeamParserSessionParsedSemanticDocument(_ScienceBeamParserSessionDe
         super().__init__(session=session)
         self.semantic_document = semantic_document
 
-    @property
-    def tei_to_jats_xslt_transformer(self) -> XsltTransformerWrapper:
-        return self.parser.tei_to_jats_xslt_transformer
-
-    def _get_tei_to_jats_xml_root(self, xml_root: etree.ElementBase) -> etree.ElementBase:
+    def _write_jats_for_tei(self, tei_root: etree.ElementBase, filename: str) -> None:
         start = monotonic()
-        xml_root = self.tei_to_jats_xslt_transformer(xml_root)
+        self.parser.tei_to_jats_converter.write_jats(tei_root, filename)
         end = monotonic()
         LOGGER.info('tei to jats, took=%.3fs', end - start)
-        return xml_root
 
     def _serialize_xml_to_file(
         self,
@@ -469,13 +432,14 @@ class ScienceBeamParserSessionParsedSemanticDocument(_ScienceBeamParserSessionDe
             self.semantic_document,
             attribution=self.session.document_attribution
         )
-        xml_root = tei_document.root
-        relative_xml_filename = TEI_XML_ZIP_ENTRY_NAME
         if response_media_type in JATS_MEDIA_TYPES:
-            xml_root = self._get_tei_to_jats_xml_root(xml_root)
             relative_xml_filename = JATS_XML_ZIP_ENTRY_NAME
-        local_xml_filename = os.path.join(self.temp_dir, relative_xml_filename)
-        self._serialize_xml_to_file(xml_root, local_xml_filename)
+            local_xml_filename = os.path.join(self.temp_dir, relative_xml_filename)
+            self._write_jats_for_tei(tei_document.root, local_xml_filename)
+        else:
+            relative_xml_filename = TEI_XML_ZIP_ENTRY_NAME
+            local_xml_filename = os.path.join(self.temp_dir, relative_xml_filename)
+            self._serialize_xml_to_file(tei_document.root, local_xml_filename)
         LOGGER.debug('local_xml_filename: %r', local_xml_filename)
         if response_media_type in ASSET_ZIP_MEDIA_TYPES:
             zip_filename = os.path.join(self.temp_dir, 'results.zip')
@@ -514,7 +478,8 @@ class ScienceBeamParserSessionParsedLayoutDocument(_ScienceBeamParserSessionDeri
     ) -> SemanticDocument:
         context = FullTextProcessorDocumentContext(
             pdf_path=self.pdf_path,
-            temp_dir=self.temp_dir
+            temp_dir=self.temp_dir,
+            render_worker_pool=self.session.parser.render_worker_pool
         )
         semantic_document = (
             fulltext_processor
@@ -549,15 +514,15 @@ class ScienceBeamParserSessionParsedLayoutDocument(_ScienceBeamParserSessionDeri
             return self.pdf_path
         fulltext_processor_config = self.session.fulltext_processor_config
         if response_media_type in ASSET_ZIP_MEDIA_TYPES:
-            fulltext_processor_config = (
-                fulltext_processor_config
-                ._replace(
-                    extract_graphic_assets=True,
-                    extract_graphic_bounding_boxes=True
+            fulltext_processor_config = fulltext_processor_config._replace(
+                extract=dataclass_replace(
+                    fulltext_processor_config.extract,
+                    graphic_assets=True,
+                    graphics=True
                 )
             )
-            assert fulltext_processor_config.extract_graphic_assets, \
-                "extract_graphic_assets required for asset zip"
+            assert fulltext_processor_config.extract.graphic_assets, \
+                "extract.graphic_assets required for asset zip"
         return (
             self.get_parsed_semantic_document(
                 fulltext_processor_config
@@ -651,11 +616,17 @@ class ScienceBeamParserSessionSource(_ScienceBeamParserSessionDerivative):
         self
     ) -> ScienceBeamParserSessionParsedLayoutDocument:
         pdf_path = self.lazy_pdf_path.get()
-        root = etree.parse(self.lazy_alto_xml_path.get())
+        alto_xml_path = self.lazy_alto_xml_path.get()
         layout_document = normalize_layout_document(
-            parse_alto_root(root),
+            parse_alto_root(etree.parse(alto_xml_path)),
             preserve_empty_pages=True
         )
+        annotation_xml_path = get_annotation_xml_path(alto_xml_path)
+        if os.path.exists(annotation_xml_path):
+            layout_document = get_layout_document_with_links(
+                layout_document,
+                parse_alto_annotations_root(etree.parse(annotation_xml_path))
+            )
         return ScienceBeamParserSessionParsedLayoutDocument(
             self.session,
             layout_document=layout_document,

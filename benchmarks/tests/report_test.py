@@ -1,9 +1,13 @@
+# pylint: disable=too-many-lines
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import List, Optional, Tuple
 
 import pytest
 
+from benchmarks.report_movement import default_baseline
 from benchmarks.report import (
     _common_corpora,
     _get_f1,
@@ -11,6 +15,7 @@ from benchmarks.report import (
     _parse_labeled_summary,
     _render_comparison_report,
     _unequal_docs_note,
+    run_compare,
 )
 
 
@@ -296,6 +301,49 @@ class TestRenderComparisonReport:  # pylint: disable=too-many-public-methods
         assert report.count("<details>") == 2
         assert "<summary><b>biorxiv</b>" in report
         assert "<summary><b>ore</b>" in report
+
+
+class TestMissingDocumentsNote:
+    def _report(self, agentic_n: int, budget: Optional[int] = None) -> str:
+        agg = [_agg("string", "levenshtein", {"title": 0.8})]
+        return _render_comparison_report([
+            ("GROBID", _title_summary(0.8, corpora=_multi_corpus(["biorxiv", "ore"], agg, 50))),
+            ("Agentic", _title_summary(0.8, corpora={
+                "biorxiv": {"n": agentic_n, "aggregated": agg},
+                "ore": {"n": 50, "aggregated": agg},
+            })),
+            ("SB (PR)", _title_summary(0.8, corpora=_multi_corpus(["biorxiv", "ore"], agg, 50))),
+        ], budget=budget)
+
+    def test_warns_at_the_top_naming_the_short_column(self):
+        report = self._report(agentic_n=14)
+        warning = report.index("Some columns lack documents")
+        assert warning < report.index("### Overall")
+        assert "> - `biorxiv`: A 14 of 50" in report
+        assert "`ore`:" not in report[warning:report.index("### Overall")]
+
+    def test_the_other_columns_keep_every_document(self, tmp_path: Path):
+        agg = [_agg("string", "levenshtein", {"title": 0.8})]
+        paths = []
+        for label, n in [("GROBID", 50), ("Agentic", 14), ("SB (PR)", 50)]:
+            summary = _title_summary(0.8, corpora={"biorxiv": {"n": n, "aggregated": agg}})
+            summary["scored_documents"] = {"biorxiv": [f"d{i}" for i in range(n)]}
+            path = tmp_path / label / "summary.json"
+            path.parent.mkdir()
+            path.write_text(json.dumps(summary))
+            paths.append((label, path))
+        out = tmp_path / "comparison.md"
+        run_compare(paths, out, comment_out=tmp_path / "comment.md")
+        for report in (out, tmp_path / "comment.md"):
+            text = report.read_text(encoding="utf-8")
+            assert "**G**: 50 docs | **A**: 14 docs | **S**: 50 docs" in text
+            assert "> - `biorxiv`: A 14 of 50" in text
+
+    def test_a_comment_keeps_the_warning(self):
+        assert "Some columns lack documents" in self._report(14, budget=1500)
+
+    def test_silent_when_every_column_has_every_document(self):
+        assert "Some columns lack documents" not in self._report(agentic_n=50)
 
 
 class TestUnequalDocsNote:
@@ -774,3 +822,297 @@ class TestDifferentlyScoredNote:
         after["fields"] = ["abstract", "abstract_legacy"]
         report = _render_comparison_report([("before", before), ("after", after)])
         assert "Scored differently between runs" not in report
+
+
+def _format_summary(prediction_format: Optional[str]) -> dict:
+    summary = _typed_summary("string")
+    if prediction_format:
+        summary["prediction_format"] = prediction_format
+    return summary
+
+
+class TestCrossFormatNote:
+    def test_says_once_that_the_delta_crosses_formats(self):
+        report = _render_comparison_report(
+            [("main", _format_summary("tei")), ("pr", _format_summary("jats"))], baseline=0,
+        )
+        assert report.count("Δ across formats") == 1
+        assert "P is scored on its JATS and M on its TEI" in report
+
+    def test_names_the_format_of_each_column(self):
+        report = _render_comparison_report(
+            [("main", _format_summary("tei")), ("pr", _format_summary("jats"))], baseline=0,
+        )
+        assert "| M | main | TEI |  |" in report
+        assert "| P | pr | JATS | reference (Δ X = this − X) |" in report
+
+    def test_is_silent_where_the_baseline_shares_the_format(self):
+        report = _render_comparison_report(
+            [
+                ("main", _format_summary("tei")),
+                ("agentic", _format_summary("jats")),
+                ("pr", _format_summary("tei")),
+            ],
+            baseline=0,
+        )
+        assert "Δ across formats" not in report
+        assert "| A | agentic | JATS |  |" in report
+
+    def test_is_silent_where_a_format_is_unknown(self):
+        report = _render_comparison_report(
+            [("main", _format_summary(None)), ("pr", _format_summary("jats"))], baseline=0,
+        )
+        assert "Δ across formats" not in report
+        assert "Scored on" not in report
+
+
+def _fields_summary(f1_by_field: dict, corpora_names: list, n: int = 10) -> dict:
+    fields = list(f1_by_field)
+    return _summary(
+        fields=fields,
+        field_measures={field: ["levenshtein"] for field in fields},
+        field_scoring_types={field: "string" for field in fields},
+        corpora={
+            name: {"n": n, "aggregated": [_agg("string", "levenshtein", f1_by_field)]}
+            for name in corpora_names
+        },
+    )
+
+
+def _labeled(*summaries) -> List[Tuple[str, dict]]:
+    return [(chr(ord("A") + i), s) for i, s in enumerate(summaries)]
+
+
+class TestMovedAndUnmoved:
+    def test_leads_with_the_fields_that_moved(self):
+        report = _render_comparison_report(_labeled(
+            _fields_summary({"title": 0.5, "abstract": 0.7}, ["biorxiv", "ore"]),
+            _fields_summary({"title": 0.9, "abstract": 0.7}, ["biorxiv", "ore"]),
+        ), baseline=0)
+        moved = report.split("<summary>Moved")[1].split("</details>")[0]
+        assert "(1 of 2 fields, 1 row)" in moved
+        assert "title" in moved
+        assert "abstract" not in moved
+
+    def test_states_what_did_not_move(self):
+        report = _render_comparison_report(_labeled(
+            _fields_summary({"title": 0.5, "abstract": 0.7}, ["biorxiv", "ore"]),
+            _fields_summary({"title": 0.9, "abstract": 0.7}, ["biorxiv", "ore"]),
+        ), baseline=0)
+        assert (
+            "<summary>Did not move against <b>A</b> (1 of 2 fields, 1 row)</summary>"
+            in report
+        )
+
+    def test_a_field_with_a_moved_method_is_read_in_one_place(self):
+        fields = ["title"]
+        corpora = ["biorxiv", "ore"]
+
+        def summary(exact: float) -> dict:
+            return _summary(
+                fields=fields,
+                field_measures={"title": ["exact", "levenshtein"]},
+                field_scoring_types={"title": "string"},
+                corpora={
+                    name: {"n": 10, "aggregated": [
+                        _agg("string", "exact", {"title": exact}),
+                        _agg("string", "levenshtein", {"title": 0.7}),
+                    ]}
+                    for name in corpora
+                },
+            )
+
+        report = _render_comparison_report(_labeled(summary(0.5), summary(0.9)))
+        overall = report.split("### Overall")[1].split("<details>")[0]
+        assert "title (exact, string)" in overall
+        assert "title (levenshtein, string)" in overall
+        assert "Did not move" not in report
+
+    def test_nothing_moving_leaves_one_table(self):
+        report = _render_comparison_report(_labeled(
+            _fields_summary({"title": 0.5}, ["biorxiv", "ore"]),
+            _fields_summary({"title": 0.5}, ["biorxiv", "ore"]),
+        ))
+        assert "<summary>Did not move" not in report
+        assert "<summary>Moved" not in report
+
+
+class TestCommentBudget:
+    CORPORA = [f"corpus_{i}" for i in range(8)]
+
+    def _report(self, budget=None, location=""):
+        fields = {f"field_{i}": 0.5 for i in range(12)}
+        moved = {**fields, "field_0": 0.9}
+        return _render_comparison_report(
+            _labeled(
+                _fields_summary(fields, self.CORPORA),
+                _fields_summary(moved, self.CORPORA),
+            ),
+            budget=budget, report_location=location,
+        )
+
+    def test_the_full_report_carries_every_corpus(self):
+        report = self._report()
+        for corpus in self.CORPORA:
+            assert f"<b>{corpus}</b>" in report
+
+    def test_the_budgeted_report_stays_within_it(self):
+        assert len(self._report(budget=6000)) <= 6000
+
+    def test_the_budgeted_report_closes_every_section_it_opened(self):
+        report = self._report(budget=6000)
+        assert report.count("<details>") == report.count("</details>")
+
+    def test_the_budgeted_report_names_what_it_dropped(self):
+        report = self._report(budget=6000, location="in the [job summary](http://x/1)")
+        dropped = [c for c in self.CORPORA if f"<b>{c}</b>" not in report]
+        assert dropped
+        assert ", ".join(dropped) in report
+        assert "The full report is in the [job summary](http://x/1)." in report
+
+    def test_a_report_that_fits_says_nothing_about_dropping(self):
+        assert "not in this comment" not in self._report(budget=100000)
+
+
+class TestMovementBaseline:
+    """What movement is measured against, where more than two columns are compared."""
+
+    def _columns(self, *title_f1: float) -> List[Tuple[str, dict]]:
+        return _labeled(*[
+            _fields_summary({"title": f1, "abstract": 0.7}, ["biorxiv", "ore"])
+            for f1 in title_f1
+        ])
+
+    def test_three_columns_without_a_baseline_stay_one_table(self):
+        # Another tool's column differs on nearly every field, which is not what the
+        # run changed, so nothing is split off as moved.
+        report = _render_comparison_report(self._columns(0.1, 0.5, 0.5))
+        assert "<summary>Did not move" not in report
+        assert "<summary>Moved" not in report
+
+    def test_a_declared_baseline_decides_what_moved(self):
+        report = _render_comparison_report(self._columns(0.1, 0.5, 0.9), baseline=1)
+        assert "<summary>Moved against <b>B</b> (1 of 2 fields," in report
+
+    def test_another_tools_column_does_not_make_a_field_move(self):
+        # The first column differs on every field; the run matches its baseline.
+        report = _render_comparison_report(self._columns(0.1, 0.5, 0.5), baseline=1)
+        assert "<summary>Moved" not in report
+        assert "<summary>Did not move against <b>B</b> (2 of 2 fields," in report
+
+    def test_two_columns_are_not_split_without_one_either(self):
+        # The renderer invents no baseline: a benchmark run whose only other column
+        # is another tool's must not have that read as what the run changed.
+        report = _render_comparison_report(self._columns(0.5, 0.9))
+        assert "<summary>Did not move" not in report
+        assert "<summary>Moved" not in report
+
+    def test_the_caller_supplies_the_two_column_default(self):
+        assert default_baseline(2, -1) == 0
+        report = _render_comparison_report(
+            self._columns(0.5, 0.9), baseline=default_baseline(2, -1)
+        )
+        assert "<summary>Moved against <b>A</b> (1 of 2 fields," in report
+
+
+class TestNoBaselineNote:
+    def _columns(self, *title_f1: float) -> List[Tuple[str, dict]]:
+        return _labeled(*[
+            _fields_summary({"title": f1, "abstract": 0.7}, ["biorxiv", "ore"])
+            for f1 in title_f1
+        ])
+
+    def test_says_why_a_comparison_is_one_table(self):
+        report = _render_comparison_report(self._columns(0.5, 0.9))
+        assert "**Not split by what moved**" in report
+
+    def test_says_nothing_where_a_baseline_is_named(self):
+        report = _render_comparison_report(self._columns(0.5, 0.9), baseline=0)
+        assert "Not split by what moved" not in report
+
+    def test_says_nothing_about_a_single_column(self):
+        report = _render_comparison_report(self._columns(0.5))
+        assert "Not split by what moved" not in report
+
+
+class TestEveryFieldOrNoneMoved:
+    """The count is the finding; a bare table reads as the split never having run."""
+
+    def _columns(self, *title_f1: float) -> List[Tuple[str, dict]]:
+        return _labeled(*[
+            _fields_summary({"title": f1, "abstract": 0.7 if f1 == 0.5 else 0.9},
+                            ["biorxiv", "ore"])
+            for f1 in title_f1
+        ])
+
+    def test_opens_the_whole_table_where_every_field_moved(self):
+        report = _render_comparison_report(self._columns(0.5, 0.9), baseline=0)
+        assert "<details open>" in report
+        assert "<summary>Moved against <b>A</b> (2 of 2 fields," in report
+        assert "Did not move" not in report
+
+    def test_collapses_the_whole_table_where_none_did(self):
+        report = _render_comparison_report(self._columns(0.5, 0.5), baseline=0)
+        assert "<summary>Moved" not in report
+        assert (
+            "<summary>Did not move against <b>A</b> (2 of 2 fields, 2 rows)</summary>"
+            in report
+        )
+
+
+class TestPerCorpusMovedOnly:
+    """A comment says where a change landed; the full report keeps both halves."""
+
+    CORPORA = ["biorxiv", "ore"]
+
+    def _report(self, moved: bool = True, baseline=0, **kwargs) -> str:
+        before = {"title": 0.5, "abstract": 0.7}
+        after = {"title": 0.9 if moved else 0.5, "abstract": 0.7}
+        return _render_comparison_report(
+            _labeled(
+                _fields_summary(before, self.CORPORA),
+                _fields_summary(after, self.CORPORA),
+            ),
+            baseline=baseline, **kwargs,
+        )
+
+    def _corpus_section(self, report: str, corpus: str = "biorxiv") -> str:
+        return report.split(f"<b>{corpus}</b>")[1].split("<summary><b>")[0]
+
+    def test_the_full_report_keeps_both_halves(self):
+        section = self._corpus_section(self._report())
+        assert "<summary>Moved against" in section
+        assert "<summary>Did not move against" in section
+
+    def test_a_comment_carries_only_what_moved(self):
+        section = self._corpus_section(self._report(per_corpus_moved_only=True))
+        assert "<summary>Moved against" in section
+        assert "<summary>Did not move against" not in section
+
+    def test_a_comment_says_how_many_it_is_not_showing(self):
+        section = self._corpus_section(self._report(per_corpus_moved_only=True))
+        assert "Not shown: 1 of 2 fields matching **A** here." in section
+
+    def test_a_comment_says_where_the_whole_table_is(self):
+        section = self._corpus_section(self._report(
+            per_corpus_moved_only=True,
+            report_location="in the [job summary](http://x/1)",
+        ))
+        assert "The whole table is in the [job summary](http://x/1)." in section
+
+    def test_a_corpus_where_nothing_moved_is_still_a_section(self):
+        report = self._report(moved=False, per_corpus_moved_only=True)
+        section = self._corpus_section(report)
+        assert "Nothing moved against" in section
+        assert "all 2 fields match it" in section
+
+    def test_the_overall_section_keeps_both_halves(self):
+        report = self._report(per_corpus_moved_only=True)
+        overall = report.split("### Overall")[1].split("<summary><b>")[0]
+        assert "<summary>Moved against" in overall
+        assert "<summary>Did not move against" in overall
+
+    def test_a_comparison_with_no_baseline_is_unchanged(self):
+        with_flag = self._report(baseline=None, per_corpus_moved_only=True)
+        without = self._report(baseline=None)
+        assert with_flag == without

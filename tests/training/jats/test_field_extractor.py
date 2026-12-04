@@ -434,6 +434,98 @@ class TestReference:
         assert len(sub) == 0
 
 
+def _sub_field_by_text(citation_xml: str) -> dict:
+    fvs = _field_values_for(
+        f'<article><back><ref-list><ref>{citation_xml}</ref></ref-list></back></article>'
+    )
+    return {v.text: v.sub_field_name for v in fvs if v.sub_field_name}
+
+
+class TestReferenceSource:
+    def test_is_the_journal_of_a_journal_article(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="journal">'
+            '<article-title>Ferns of the north</article-title><source>Fern Journal</source>'
+            '</element-citation>'
+        ) == {
+            'Ferns of the north': JatsSubFieldNames.REFERENCE_ARTICLE_TITLE,
+            'Fern Journal': JatsSubFieldNames.REFERENCE_SOURCE,
+        }
+
+    def test_is_the_journal_of_a_journal_reference_without_an_article_title(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="journal">'
+            '<source>Fern Journal</source></element-citation>'
+        ) == {'Fern Journal': JatsSubFieldNames.REFERENCE_SOURCE}
+
+    def test_is_the_title_of_a_book_cited_whole(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="book">'
+            '<source>A field guide to lichens</source>'
+            '<publisher-name>Example Press</publisher-name></element-citation>'
+        ) == {
+            'A field guide to lichens': JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+            'Example Press': JatsSubFieldNames.REFERENCE_PUBLISHER_NAME,
+        }
+
+    def test_is_the_book_title_of_a_chapter(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="book">'
+            '<chapter-title>Mosses</chapter-title><source>Northern plants</source>'
+            '</element-citation>'
+        ) == {
+            'Mosses': JatsSubFieldNames.REFERENCE_ARTICLE_TITLE,
+            'Northern plants': JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+        }
+
+    def test_is_the_title_of_a_web_page(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="web">'
+            '<source>Guidance for fern collectors</source></element-citation>'
+        ) == {'Guidance for fern collectors': JatsSubFieldNames.REFERENCE_BOOK_TITLE}
+
+    def test_is_the_title_of_an_untyped_reference_with_no_title_of_its_own(self):
+        assert _sub_field_by_text(
+            '<mixed-citation>Fernley A. <source>Bracken counts</source>.</mixed-citation>'
+        ) == {'Bracken counts': JatsSubFieldNames.REFERENCE_BOOK_TITLE}
+
+    def test_is_the_journal_of_an_untyped_reference_with_a_title(self):
+        assert _sub_field_by_text(
+            '<element-citation>'
+            '<article-title>Ferns of the north</article-title><source>Fern Journal</source>'
+            '</element-citation>'
+        ) == {
+            'Ferns of the north': JatsSubFieldNames.REFERENCE_ARTICLE_TITLE,
+            'Fern Journal': JatsSubFieldNames.REFERENCE_SOURCE,
+        }
+
+    def test_leaves_out_the_medium_a_web_title_is_followed_by(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="web">'
+            '<source>Fern counts dashboard [internet]</source></element-citation>'
+        ) == {'Fern counts dashboard': JatsSubFieldNames.REFERENCE_BOOK_TITLE}
+
+    def test_leaves_the_series_a_book_belongs_to_as_a_series(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="book">'
+            '<source>Notes on fern counting</source>'
+            '<series>Example Lecture Notes in Botany</series></element-citation>'
+        ) == {
+            'Notes on fern counting': JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+            'Example Lecture Notes in Botany': JatsSubFieldNames.REFERENCE_SERIES,
+        }
+
+    def test_is_the_repository_of_a_dataset(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="data">'
+            '<data-title>Fern survey records</data-title><source>Example Repository</source>'
+            '</element-citation>'
+        ) == {
+            'Fern survey records': JatsSubFieldNames.REFERENCE_ARTICLE_TITLE,
+            'Example Repository': JatsSubFieldNames.REFERENCE_REPOSITORY,
+        }
+
+
 class TestBodySections:
     def test_extracts_body_section_title(self):
         fvs = _field_values_for(
@@ -462,6 +554,87 @@ class TestAcknowledgement:
         ack = [v for v in fvs if v.field_name == JatsFieldNames.ACK_SECTION_PARAGRAPH]
         assert len(ack) == 1
         assert 'thank' in ack[0].text
+
+    def test_a_title_naming_one_declaration_hands_the_block_over(self):
+        fvs = _field_values_for(
+            '<article><back><ack><title>Funding</title>'
+            '<p>The work was funded by UNICRUZ.</p></ack></back></article>'
+        )
+        assert [v.field_name for v in fvs] == [
+            JatsFieldNames.FUNDING_SECTION_TITLE,
+            JatsFieldNames.FUNDING_SECTION_PARAGRAPH,
+        ]
+
+    def test_a_title_naming_several_names_none_of_them(self):
+        fvs = _field_values_for(
+            '<article><back><ack>'
+            '<title>Acknowledgement, financial support and full disclosure</title>'
+            '<p>The authors are grateful to UNICRUZ for funding the research.</p>'
+            '</ack></back></article>'
+        )
+        assert [v.field_name for v in fvs] == [
+            JatsFieldNames.ACK_SECTION_TITLE,
+            JatsFieldNames.ACK_SECTION_PARAGRAPH,
+        ]
+
+
+class TestAuthorNotes:
+    def test_a_note_is_offered_whole(self):
+        fvs = _field_values_for(
+            '<article><front><article-meta><author-notes>'
+            '<fn fn-type="other"><p>The study needed no ethical approval at all.</p></fn>'
+            '</author-notes></article-meta></front></article>'
+        )
+        notes = [v for v in fvs if v.field_name == JatsFieldNames.AUTHOR_NOTES]
+        assert [v.text for v in notes] == [
+            'The study needed no ethical approval at all.'
+        ]
+
+    def test_a_resolver_url_written_into_it_breaks_it_into_its_prose(self):
+        fvs = _field_values_for(
+            '<article><front><article-meta><author-notes>'
+            '<fn fn-type="edited-by"><p>Editorial Responsibility Editor-in-chief:'
+            ' Ada Lovelace https://orcid.org/0000-0003-4181-613X .'
+            ' Deputy Editor: Grace Hopper https://orcid.org/0000-0002-2983-3968 .'
+            '</p></fn></author-notes></article-meta></front></article>'
+        )
+        notes = [v for v in fvs if v.field_name == JatsFieldNames.AUTHOR_NOTES]
+        assert [v.text for v in notes] == [
+            'Editorial Responsibility Editor-in-chief: Ada Lovelace',
+            '. Deputy Editor: Grace Hopper',
+        ]
+
+    def test_an_address_block_headed_authorship_is_an_author_note(self):
+        fvs = _field_values_for(
+            '<article><front><article-meta><author-notes>'
+            '<fn fn-type="current-aff"><p><bold>Authorship</bold>'
+            ' Ada Lovelace, Marsh Institute, 1 Reed Lane, Tubarao, Brazil.'
+            '</p></fn>'
+            '</author-notes></article-meta></front></article>'
+        )
+        assert not [
+            v for v in fvs if v.field_name == JatsFieldNames.CONTRIBUTION_NOTE
+        ]
+        assert [
+            v.text for v in fvs if v.field_name == JatsFieldNames.AUTHOR_NOTES
+        ] == ['Authorship Ada Lovelace, Marsh Institute, 1 Reed Lane, Tubarao, Brazil.']
+
+    def test_the_translation_declares_in_its_own_language(self):
+        fvs = _field_values_for(
+            '<article><front><article-meta><author-notes>'
+            '<fn fn-type="con"><p>Colaboradores A Garca escreveu o texto.</p></fn>'
+            '</author-notes></article-meta></front>'
+            '<sub-article article-type="translation"><front-stub><author-notes>'
+            '<fn fn-type="con"><p>Collaborations A Egret wrote the text.</p></fn>'
+            '</author-notes></front-stub></sub-article></article>'
+        )
+        assert [
+            v.text for v in fvs
+            if v.field_name == JatsFieldNames.CONTRIBUTION_NOTE
+        ] == [
+            'Colaboradores A Garca escreveu o texto.',
+            'Collaborations A Egret wrote the text.',
+        ]
 
 
 class TestFunding:
@@ -1219,3 +1392,177 @@ class TestCorrespondenceBlockValues:
         ]
         assert len(notes) == 1
         assert 'Example University' in notes[0]
+
+
+class TestATranslationOfTheArticle:
+    """A `sub-article` the deposit marks as a translation is the article again."""
+
+    XML = (
+        '<article>'
+        '<front><article-meta><title-group>'
+        '<article-title>The article as the journal prints it</article-title>'
+        '</title-group></article-meta></front>'
+        '<sub-article article-type="translation">'
+        '<front-stub><title-group>'
+        '<article-title>The article in another language</article-title>'
+        '</title-group></front-stub>'
+        '<body><sec><title>A section of the translation</title>'
+        '<p>The argument of it, translated.</p></sec></body>'
+        '<back><fn-group><fn><p>1 From the original: a note the translator wrote.</p>'
+        '</fn></fn-group></back>'
+        '</sub-article>'
+        '</article>'
+    )
+
+    def test_its_title_is_the_article_s_own_field(self):
+        titles = [
+            v.text for v in _field_values_for(self.XML)
+            if v.field_name == JatsFieldNames.TITLE
+        ]
+        assert 'The article in another language' in titles
+
+    def test_the_translator_s_note_is_a_back_footnote(self):
+        notes = [
+            v.text for v in _field_values_for(self.XML)
+            if v.field_name == JatsFieldNames.BACK_FOOTNOTE
+        ]
+        assert notes == ['1 From the original: a note the translator wrote.']
+
+    def test_its_body_is_the_article_s_own_field(self):
+        body = [
+            v.text for v in _field_values_for(self.XML)
+            if v.field_name in (
+                JatsFieldNames.BODY_SECTION_TITLE,
+                JatsFieldNames.BODY_SECTION_PARAGRAPH,
+            )
+        ]
+        assert body == [
+            'A section of the translation', 'The argument of it, translated.',
+        ]
+
+
+class TestASubjectClassification:
+    """A classification the publisher files among the footnotes."""
+
+    @staticmethod
+    def _fields_of(note: str):
+        return _fields_by_name(_field_values_for(
+            '<article><back><fn-group>'
+            f'<fn><p>{note}</p></fn>'
+            '</fn-group></back></article>'
+        ))
+
+    def test_it_is_not_read_as_a_footnote(self):
+        fields = self._fields_of('JEL Classification: D15, D91.')
+        assert fields[JatsFieldNames.SUBJECT_CLASSIFICATION]
+        assert not fields[JatsFieldNames.BACK_FOOTNOTE]
+
+    def test_a_note_that_names_no_scheme_is_a_footnote(self):
+        fields = self._fields_of('1 The classification used here: see Table 3.')
+        assert fields[JatsFieldNames.BACK_FOOTNOTE]
+        assert not fields[JatsFieldNames.SUBJECT_CLASSIFICATION]
+
+
+class TestTitlePageRepeatedInTheBody:
+    """A deposit that carries the title page inside `<body>` as well."""
+
+    @staticmethod
+    def _article(opening_paragraphs, title='Herons of the northern marshes'):
+        body = ''.join(f'<p>{text}</p>' for text in opening_paragraphs)
+        return (
+            '<article>'
+            '<front><article-meta><title-group>'
+            f'<article-title>{title}</article-title>'
+            '</title-group>'
+            '<aff>Varanger Institute of Marsh Ecology</aff>'
+            '<abstract><p>The heron count on the Varanger marshes was repeated '
+            'over four seasons. Numbers fell in every season but the last.</p>'
+            '</abstract>'
+            '</article-meta></front>'
+            f'<body>{body}<p>The marsh was walked on four mornings of each '
+            'season, and every bird standing in open water was counted.</p>'
+            '</body></article>'
+        )
+
+    def test_the_repeated_title_page_is_not_body(self):
+        values = _field_values_for(self._article([
+            'Original Article',
+            'Herons of the northern marshes',
+            'A Nilsson, B Olsen',
+            'Varanger Institute of Marsh Ecology, Varanger.',
+            'The heron count on the Varanger marshes was repeated over four '
+            'seasons.',
+        ]))
+        paragraphs = [
+            v.text for v in values
+            if v.field_name == JatsFieldNames.BODY_SECTION_PARAGRAPH
+        ]
+        assert paragraphs == [
+            'The marsh was walked on four mornings of each season, and every '
+            'bird standing in open water was counted.'
+        ]
+
+    def test_a_body_that_opens_with_its_own_words_keeps_them(self):
+        values = _field_values_for(self._article([
+            'Numbers fell in every season but the last, which is what this '
+            'paper sets out to explain.',
+        ]))
+        paragraphs = [
+            v.text for v in values
+            if v.field_name == JatsFieldNames.BODY_SECTION_PARAGRAPH
+        ]
+        assert len(paragraphs) == 2
+
+
+class TestReferenceOrganisationAuthor:
+    def test_is_a_collaboration_where_the_deposit_says_so(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="journal">'
+            '<person-group person-group-type="author">'
+            '<collab collab-type="collaboration">Example Fern Consortium</collab>'
+            '</person-group>'
+            '<article-title>Ferns of the north</article-title><source>Fern Journal</source>'
+            '</element-citation>'
+        )['Example Fern Consortium'] == JatsSubFieldNames.REFERENCE_COLLABORATION
+
+    def test_is_the_publisher_of_a_journal_article_otherwise(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="journal">'
+            '<collab>Example Ministry of Ferns</collab>'
+            '<article-title>Ferns of the north</article-title><source>Fern Journal</source>'
+            '</element-citation>'
+        )['Example Ministry of Ferns'] == JatsSubFieldNames.REFERENCE_ORGANISATION
+
+    def test_is_the_publisher_of_a_web_page(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="web">'
+            '<collab>Example Ministry of Ferns [Internet]</collab>'
+            '<source>Fern counts dashboard</source></element-citation>'
+        ) == {
+            'Example Ministry of Ferns': JatsSubFieldNames.REFERENCE_ORGANISATION,
+            'Fern counts dashboard': JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+        }
+
+    def test_is_not_an_editor(self):
+        assert 'Example Fern Society' not in _sub_field_by_text(
+            '<element-citation publication-type="book">'
+            '<person-group person-group-type="editor">'
+            '<collab>Example Fern Society</collab></person-group>'
+            '<source>A field guide to lichens</source></element-citation>'
+        )
+
+
+class TestReferenceWeb:
+    def test_takes_a_link_set_without_its_scheme_or_with_it_misspelt(self):
+        assert _sub_field_by_text(
+            '<element-citation xmlns:xlink="http://www.w3.org/1999/xlink" publication-type="web">'
+            '<source>Fern counts</source><comment>'
+            '<ext-link ext-link-type="uri" xlink:href="http://www.example.org">'
+            'www.example.org</ext-link> '
+            '<ext-link ext-link-type="uri" xlink:href="https://example.org/ferns">'
+            'ttps://example.org/ferns</ext-link></comment></element-citation>'
+        ) == {
+            'Fern counts': JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+            'www.example.org': JatsSubFieldNames.REFERENCE_WEB,
+            'ttps://example.org/ferns': JatsSubFieldNames.REFERENCE_WEB,
+        }

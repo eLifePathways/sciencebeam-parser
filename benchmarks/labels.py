@@ -32,10 +32,12 @@ FIELD_LABELS: Dict[str, str] = {
     "title_any_language": "Title (any language)",
     "title_all_languages": "Title (all languages)",
     "title_language": "Title language",
+    "language": "Language",
     "abstract": "Abstract",
     "abstract_anywhere": "Abstract (anywhere)",
     "abstract_any_language": "Abstract (any language)",
     "abstract_all_languages": "Abstract (all languages)",
+    "abstract_all": "Abstract (all abstracts)",
     "abstract_legacy": "Abstract (legacy)",
     "abstract_language": "Abstract language",
     "author_full_names": "Authors",
@@ -48,7 +50,11 @@ FIELD_LABELS: Dict[str, str] = {
     "figure_label_captions": "Figure labels and captions",
     "acknowledgement": "Acknowledgement",
     "first_reference_text": "First reference",
+    "reference_count": "Reference count",
+    "reference_count_exact": "Reference count (documents agreeing)",
+    "reference_text": "Reference text (any order)",
     "reference_title": "Reference titles",
+    "reference_title_any_order": "Reference titles (any order)",
     "reference_doi": "Reference DOIs",
 }
 
@@ -70,6 +76,7 @@ METHOD_LABELS: Dict[str, str] = {
     "levenshtein": "matched at 80% edit similarity",
     "ratcliff_obershelp": "matched at 95% Ratcliff-Obershelp similarity",
     "edit_sim": "edit similarity scored in full, punctuation ignored",
+    "token_set_edit_sim": "edit similarity over the distinct words, order ignored",
 }
 
 

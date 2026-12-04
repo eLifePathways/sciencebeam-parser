@@ -1,6 +1,14 @@
 import logging
+from typing import List, Tuple
 
-from sciencebeam_parser.document.layout_document import LayoutBlock
+import pytest
+
+from sciencebeam_parser.document.layout_document import (
+    LayoutBlock,
+    LayoutLine,
+    LayoutLink,
+    LayoutPageCoordinates
+)
 from sciencebeam_parser.document.semantic_document import (
     SemanticDate,
     SemanticExternalIdentifier,
@@ -8,9 +16,11 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticExternalUrl,
     SemanticInvalidReference,
     SemanticIssue,
+    SemanticBookTitle,
     SemanticJournal,
     SemanticLabel,
     SemanticLocation,
+    SemanticNote,
     SemanticPageRange,
     SemanticPublisher,
     SemanticRawAuthors,
@@ -23,6 +33,8 @@ from sciencebeam_parser.document.semantic_document import (
 )
 from sciencebeam_parser.models.citation.extract import (
     CitationSemanticExtractor,
+    ReferenceDoisMode,
+    ReferenceTitlesMode,
     parse_page_range,
     parse_web,
     parse_pubnum,
@@ -81,6 +93,13 @@ class TestParsePubNum:
         assert external_identifier.external_identifier_type is None
         assert external_identifier.value == 'xyz'
 
+    def test_should_join_a_doi_broken_across_lines(self):
+        external_identifier = parse_pubnum(LayoutBlock(lines=[
+            LayoutLine.for_text('doi: 10.1234/fern.'),
+            LayoutLine.for_text('2001')
+        ]))
+        assert external_identifier.value == '10.1234/fern.2001'
+
     def test_should_detect_doi_with_label(self):
         external_identifier = parse_pubnum(LayoutBlock.for_text('doi: 10.1234/test'))
         assert external_identifier.external_identifier_type == SemanticExternalIdentifierTypes.DOI
@@ -90,6 +109,16 @@ class TestParsePubNum:
         external_identifier = parse_pubnum(LayoutBlock.for_text('10.1234/test'))
         assert external_identifier.external_identifier_type == SemanticExternalIdentifierTypes.DOI
         assert external_identifier.value == '10.1234/test'
+
+    def test_should_end_the_doi_before_a_further_link(self):
+        external_identifier = parse_pubnum(
+            LayoutBlock.for_text('doi: 10.1234/fern http://ferns.test/map')
+        )
+        assert external_identifier.value == '10.1234/fern'
+
+    def test_should_drop_a_closing_bracket_after_the_doi(self):
+        external_identifier = parse_pubnum(LayoutBlock.for_text('(doi: 10.1234/fern)'))
+        assert external_identifier.value == '10.1234/fern'
 
     def test_should_detect_pmid_with_pmid_colon_label(self):
         external_identifier = parse_pubnum(LayoutBlock.for_text('PMID: 1234567'))
@@ -169,6 +198,9 @@ class TestParseDate:
         assert semantic_date.year == 1991
 
 
+GROBID_REFERENCE_FIELDS = ['title', 'journal', 'book_title', 'authors', 'collaboration', 'doi']
+
+
 class TestReferenceSegmenterSemanticExtractor:
     def test_should_extract_single_raw_reference(self):
         semantic_content_list = list(
@@ -213,6 +245,15 @@ class TestReferenceSegmenterSemanticExtractor:
         assert semantic_date.year == 1991
         assert ref.content_id == 'b0'
 
+    def test_should_extract_book_title(self):
+        ref = next(iter(
+            CitationSemanticExtractor().iter_semantic_content_for_entity_blocks([
+                ('<booktitle>', LayoutBlock.for_text('A Field Guide to Ferns'))
+            ])
+        ))
+        assert isinstance(ref, SemanticReference)
+        assert ref.view_by_type(SemanticBookTitle).get_text() == 'A Field Guide to Ferns'
+
     def test_should_add_raw_reference_semantic_content(self):
         semantic_marker = SemanticLabel(layout_block=LayoutBlock.for_text('1'))
         semantic_raw_ref_text = SemanticRawReferenceText(
@@ -255,3 +296,148 @@ class TestReferenceSegmenterSemanticExtractor:
         ref = semantic_content_list[0]
         assert isinstance(ref, SemanticInvalidReference)
         assert ref.get_text() == semantic_raw_ref_text.get_text()
+
+    def test_should_reject_raw_reference_without_any_labelled_tokens(self):
+        semantic_raw_ref = SemanticRawReference([
+            SemanticLabel(layout_block=LayoutBlock.for_text('7'))
+        ], content_id='raw1')
+        semantic_content_list = list(
+            CitationSemanticExtractor().iter_semantic_content_for_entity_blocks(
+                [], semantic_raw_reference=semantic_raw_ref
+            )
+        )
+        assert len(semantic_content_list) == 1
+        ref = semantic_content_list[0]
+        assert isinstance(ref, SemanticInvalidReference)
+        assert ref.get_text() == '7'
+
+    def test_should_accept_reference_with_only_a_url_by_default(self):
+        ref = next(iter(
+            CitationSemanticExtractor().iter_semantic_content_for_entity_blocks([
+                ('<web>', LayoutBlock.for_text('https://ferns.test/map'))
+            ])
+        ))
+        assert isinstance(ref, SemanticReference)
+
+    def test_should_reject_reference_with_only_a_url_date_and_editor_among_grobid_fields(self):
+        ref = next(iter(
+            CitationSemanticExtractor().iter_semantic_content_for_entity_blocks([
+                ('<editor>', LayoutBlock.for_text('Fernley A')),
+                ('<date>', LayoutBlock.for_text('2021')),
+                ('<web>', LayoutBlock.for_text('https://ferns.test/map'))
+            ], reference_kept_by_any_of=GROBID_REFERENCE_FIELDS)
+        ))
+        assert isinstance(ref, SemanticInvalidReference)
+
+    def test_should_reject_reference_with_only_a_pmid_among_grobid_fields(self):
+        ref = next(iter(
+            CitationSemanticExtractor().iter_semantic_content_for_entity_blocks([
+                ('<pubnum>', LayoutBlock.for_text('PMID: 1234567'))
+            ], reference_kept_by_any_of=GROBID_REFERENCE_FIELDS)
+        ))
+        assert isinstance(ref, SemanticInvalidReference)
+
+    def test_should_accept_reference_with_only_a_doi_among_grobid_fields(self):
+        ref = next(iter(
+            CitationSemanticExtractor().iter_semantic_content_for_entity_blocks([
+                ('<web>', LayoutBlock.for_text('https://doi.org/10.1234/ferns'))
+            ], reference_kept_by_any_of=GROBID_REFERENCE_FIELDS)
+        ))
+        assert isinstance(ref, SemanticReference)
+
+    @pytest.mark.parametrize('kept_by_any_of,expected_type,expected_dois', [
+        (['title', 'doi'], SemanticReference, ['10.12345/fern.2001']),
+        (['title'], SemanticInvalidReference, [])
+    ])
+    def test_should_keep_a_link_doi_on_its_own_reference_where_a_doi_keeps_one(
+        self,
+        kept_by_any_of: List[str],
+        expected_type: type,
+        expected_dois: List[str]
+    ):
+        coordinates = LayoutPageCoordinates(x=10, y=10, width=100, height=10)
+        fragment_block = LayoutBlock.for_text('Publisher Full Text', coordinates=coordinates)
+        ref = next(iter(
+            CitationSemanticExtractor().iter_semantic_content_for_entity_blocks(
+                [('<publisher>', fragment_block)],
+                semantic_raw_reference=SemanticRawReference([
+                    SemanticRawReferenceText(layout_block=fragment_block)
+                ]),
+                reference_kept_by_any_of=kept_by_any_of,
+                links=[LayoutLink(
+                    uri='https://doi.org/10.12345/fern.2001', coordinates_list=[coordinates]
+                )],
+                fragment_link_doi='own_reference'
+            )
+        ))
+        assert isinstance(ref, expected_type)
+        assert isinstance(ref, (SemanticReference, SemanticInvalidReference))
+        assert [
+            identifier.value for identifier in ref.iter_by_type(SemanticExternalIdentifier)
+        ] == expected_dois
+
+    def test_should_accept_reference_with_only_a_collaboration_among_grobid_fields(self):
+        ref = next(iter(
+            CitationSemanticExtractor().iter_semantic_content_for_entity_blocks([
+                ('<collaboration>', LayoutBlock.for_text('Mossby Fern Survey Group'))
+            ], reference_kept_by_any_of=GROBID_REFERENCE_FIELDS)
+        ))
+        assert isinstance(ref, SemanticReference)
+
+
+def _get_reference(entity_texts: List[Tuple[str, str]], **kwargs) -> SemanticReference:
+    ref = next(iter(CitationSemanticExtractor().iter_semantic_content_for_entity_blocks(
+        [(name, LayoutBlock.for_text(text)) for name, text in entity_texts],
+        **kwargs
+    )))
+    assert isinstance(ref, SemanticReference)
+    return ref
+
+
+def _get_doi_values(ref: SemanticReference) -> List[str]:
+    return [str(identifier.value) for identifier in ref.iter_by_type(SemanticExternalIdentifier)]
+
+
+class TestCitationSemanticExtractorTitlesAndDois:
+    TWO_TITLES = [
+        ('<title>', 'Ferns of the north'),
+        ('<title>', 'The Journal of Fernley')
+    ]
+    TWO_DOIS = [
+        ('<title>', 'Ferns of the north'),
+        ('<pubnum>', 'doi: 10.1234/fern'),
+        ('<pubnum>', 'doi: 10.5678/moss')
+    ]
+
+    def test_should_keep_every_title_by_default(self):
+        ref = _get_reference(self.TWO_TITLES)
+        assert [title.get_text() for title in ref.iter_by_type(SemanticTitle)] == [
+            'Ferns of the north', 'The Journal of Fernley'
+        ]
+
+    def test_should_keep_the_longest_title_and_note_the_others(self):
+        ref = _get_reference(self.TWO_TITLES, select_titles=ReferenceTitlesMode.LONGEST)
+        assert [title.get_text() for title in ref.iter_by_type(SemanticTitle)] == [
+            'The Journal of Fernley'
+        ]
+        assert [note.get_text() for note in ref.iter_by_type(SemanticNote)] == [
+            'Ferns of the north'
+        ]
+
+    def test_should_keep_the_first_of_titles_of_equal_length(self):
+        ref = _get_reference([
+            ('<title>', 'Ferns'), ('<title>', 'Mossy')
+        ], select_titles=ReferenceTitlesMode.LONGEST)
+        assert [title.get_text() for title in ref.iter_by_type(SemanticTitle)] == ['Ferns']
+
+    def test_should_keep_every_doi_by_default(self):
+        assert _get_doi_values(_get_reference(self.TWO_DOIS)) == [
+            '10.1234/fern', '10.5678/moss'
+        ]
+
+    def test_should_keep_the_first_doi_and_note_the_others(self):
+        ref = _get_reference(self.TWO_DOIS, select_dois=ReferenceDoisMode.FIRST)
+        assert _get_doi_values(ref) == ['10.1234/fern']
+        assert [note.get_text() for note in ref.iter_by_type(SemanticNote)] == [
+            'doi: 10.5678/moss'
+        ]

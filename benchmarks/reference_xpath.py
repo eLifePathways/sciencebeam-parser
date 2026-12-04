@@ -1,0 +1,33 @@
+"""A reference as one string, the form a parser can see on the page.
+
+Registered by `benchmarks.judge_setup`.
+"""
+from __future__ import annotations
+
+from typing import List, Optional
+
+from lxml import etree as ET
+
+from sciencebeam_judge.utils.xml import get_normalized_text_content
+
+from benchmarks.affiliation_xpath import without_labels
+
+MIXED_CITATION = ".//mixed-citation"
+
+
+def jats_ref_raw_text(ref: ET.ElementBase) -> str:
+    """The reference's `mixed-citation` where it has one, otherwise its own text, without
+    its label."""
+    mixed_citation = ref.find(MIXED_CITATION)
+    node = mixed_citation if mixed_citation is not None else ref
+    return get_normalized_text_content(without_labels(node))
+
+
+def fn_jats_ref_raw_text(_, nodes: List[ET.ElementBase]) -> List[str]:
+    return [jats_ref_raw_text(node) for node in nodes]
+
+
+def register_reference_functions(ns: Optional[ET.FunctionNamespace] = None) -> None:
+    if ns is None:
+        ns = ET.FunctionNamespace(None)
+    ns["jats-ref-raw-text"] = fn_jats_ref_raw_text
