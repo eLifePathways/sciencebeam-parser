@@ -21,7 +21,7 @@ default is asserted by test, so changing it there fails the build. Env keys use 
 same way — for example
 `SCIENCEBEAM_PARSER__SEQUENCE_MODEL_PROFILES__LLM_REFERENCE_SEGMENTER__CITATION__MODEL`.
 
-Five profiles, all extending `grobid_crf_0_9_0` so every other model stays on wapiti:
+Five profiles, all extending `grobid_crf` so every other model stays on wapiti:
 
 | profile | replaces |
 | --- | --- |

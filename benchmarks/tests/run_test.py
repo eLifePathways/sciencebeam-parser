@@ -630,9 +630,9 @@ class TestSameProfileMainBaseline:
     def test_should_match_a_profile_name_literally(self):
         """The store files a run under the name it was given, so an alias of the
         declared profile is a different set of predictions."""
-        assert _same_profile_main_baseline(self._CONFIG, "grobid_crf_0_9_0") == {
+        assert _same_profile_main_baseline(self._CONFIG, "grobid_crf_pinned") == {
             "tool": "sciencebeam-parser", "version": "main",
-            "profile": "grobid_crf_0_9_0", "generate": False,
+            "profile": "grobid_crf_pinned", "generate": False,
         }
 
 

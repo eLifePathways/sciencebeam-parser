@@ -80,7 +80,7 @@ folder of files.
 
 The shipped `delft_hub` profile serves the models published to the Hub today (`header`,
 `affiliation_address`, `name_header`, `name_citation`, `reference_segmenter` and `citation`),
-taking the rest from `grobid_crf_0_9_0`:
+taking the rest from `grobid_crf`:
 
 ```bash
 export SCIENCEBEAM_PARSER__PROFILE=delft_hub

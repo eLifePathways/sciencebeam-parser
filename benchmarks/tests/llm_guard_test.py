@@ -9,12 +9,12 @@ from sciencebeam_parser.resources.default_config import DEFAULT_CONFIG_FILE
 # which may extend others, and an alias names a profile.
 CONFIG = AppConfig({
     'sequence_model_profiles': {
-        'grobid_crf_0_9_0': {
+        'grobid_crf': {
             'citation': {'engine': 'wapiti', 'path': 'x'},
             'header': {'engine': 'wapiti', 'path': 'y'},
         },
         'llm_citation': {
-            'extends': 'grobid_crf_0_9_0',
+            'extends': 'grobid_crf',
             'citation': {'engine': 'llm', 'task': 'citation'},
         },
         'llm_references': {
@@ -22,17 +22,17 @@ CONFIG = AppConfig({
         },
     },
     'profiles': {
-        'grobid_crf_0_9_0': {'sequence_models': 'grobid_crf_0_9_0'},
+        'grobid_crf': {'sequence_models': 'grobid_crf'},
         'llm_refs': {'sequence_models': 'llm_references'},
     },
-    'profile_aliases': {'grobid_crf': 'grobid_crf_0_9_0', 'refs': 'llm_refs'},
+    'profile_aliases': {'refs': 'llm_refs'},
     'profile': 'grobid_crf',
 })
 
 
 class TestCheckLlmProfileCorpora:
     def test_should_allow_a_crf_profile_with_the_private_corpus(self):
-        check_llm_profile_corpora(CONFIG, 'grobid_crf_0_9_0', ['plos-manuscripts'])
+        check_llm_profile_corpora(CONFIG, 'grobid_crf', ['plos-manuscripts'])
 
     def test_should_allow_an_llm_profile_without_the_private_corpus(self):
         check_llm_profile_corpora(CONFIG, 'llm_refs', ['biorxiv'])
