@@ -56,8 +56,21 @@ function appendValue(parent, value, tagName, className) {
   const element = appendElement(
     parent, tagName || 'span', className || '', value
   );
-  appendText(element, value.text);
+  appendValueText(element, value);
   return element;
+}
+
+/* Only a web address becomes a link: the text was read from a document. */
+function appendLink(parent, value, href) {
+  if (!href || !/^https?:\/\//i.test(href)) {
+    return appendValue(parent, value);
+  }
+  const link = appendElement(parent, 'a', '', value);
+  link.setAttribute('href', href);
+  link.setAttribute('target', '_blank');
+  link.setAttribute('rel', 'noopener noreferrer');
+  appendValueText(link, value);
+  return link;
 }
 
 function appendRuns(parent, runs) {
@@ -69,8 +82,22 @@ function appendRuns(parent, runs) {
     if (run.italic) {
       target = appendElement(target, 'em', '');
     }
+    if (run.subscript) {
+      target = appendElement(target, 'sub', '');
+    }
+    if (run.superscript) {
+      target = appendElement(target, 'sup', '');
+    }
     appendText(target, run.text);
   });
+}
+
+function appendValueText(element, value) {
+  if (value.runs) {
+    appendRuns(element, value.runs);
+  } else {
+    appendText(element, value.text);
+  }
 }
 
 function appendParagraph(parent, paragraph, className) {
@@ -81,8 +108,11 @@ function appendParagraph(parent, paragraph, className) {
 }
 
 function appendCaption(parent, block) {
-  const caption = appendElement(parent, 'figcaption', 'jats-caption');
-  appendValue(caption, block.heading, 'span', 'jats-label');
+  const figcaption = appendElement(parent, 'figcaption', 'jats-caption');
+  appendValue(figcaption, block.heading, 'span', 'jats-label');
+  const caption = block.caption
+    ? appendElement(figcaption, 'div', 'jats-caption-text', block.caption)
+    : figcaption;
   if (block.title && (!block.heading || block.title.text !== block.heading.text)) {
     appendText(caption, ' ');
     appendValue(caption, block.title, 'span', 'jats-caption-title');
@@ -146,18 +176,73 @@ function appendBlocks(parent, blocks, level, options) {
   });
 }
 
+function appendSectionTitle(parent, section, tagName) {
+  if (!section.heading) {
+    appendValue(parent, section.title, tagName);
+    return;
+  }
+  const title = appendElement(parent, tagName, '');
+  appendValue(title, section.heading, 'span', 'jats-label');
+  if (section.title) {
+    appendText(title, ' ');
+    appendValue(title, section.title);
+  }
+}
+
 function appendSection(parent, section, level, options) {
   const element = appendElement(parent, 'section', 'jats-section', section);
-  appendValue(element, section.title, 'h' + Math.min(level, 6));
+  appendSectionTitle(element, section, 'h' + Math.min(level, 6));
   appendBlocks(element, section.blocks, level + 1, options);
+}
+
+/* The affiliation as printed, or its parts joined where the format has no
+ * printed text. */
+function getAffiliationContent(affiliation) {
+  return affiliation.content || affiliation.parts.flatMap(
+    (part, index) => (index ? [{ text: ', ' }, part] : [part])
+  );
+}
+
+function getAffiliationText(affiliation) {
+  return getAffiliationContent(affiliation)
+    .map((item) => item.text).join('').replace(/\s+/g, ' ').trim();
+}
+
+/* What an item of a list is called where the document printed no label for it.
+ *
+ * Its place in the list, which in a list with printed labels is marked as not
+ * printed, since a printed "3" may sit beside the third item. */
+function getGeneratedLabel(items, index) {
+  const isAnyPrinted = items.some((item) => item.heading);
+  return isAnyPrinted ? '#' + (index + 1) : String(index + 1);
+}
+
+function appendItemLabel(item, items, index) {
+  if (items[index].heading) {
+    appendValue(item, items[index].heading, 'span', 'jats-label');
+  } else {
+    const generated = appendElement(item, 'span', 'jats-label jats-generated-label');
+    generated.setAttribute('title', 'not printed: its place in the list');
+    appendText(generated, getGeneratedLabel(items, index));
+  }
+  appendText(item, ' ');
+}
+
+function appendItemList(parent, className, items) {
+  const isAnyPrinted = items.some((item) => item.heading);
+  return appendElement(
+    parent, 'ol', isAnyPrinted ? className + ' jats-printed-labels' : className
+  );
 }
 
 function getAffiliationByRid(affiliations) {
   const byRid = {};
   affiliations.forEach((affiliation, index) => {
     byRid[affiliation.id] = {
-      number: index + 1,
-      text: affiliation.parts.map((part) => part.text).join(', ')
+      number: affiliation.heading
+        ? affiliation.heading.text
+        : getGeneratedLabel(affiliations, index),
+      text: getAffiliationText(affiliation)
     };
   });
   return byRid;
@@ -181,7 +266,7 @@ function appendAffiliationRef(parent, ref, affiliationByRid) {
   anchor.setAttribute(
     'title', affiliation ? affiliation.text : 'no affiliation with id ' + ref.rid
   );
-  appendText(anchor, affiliation ? String(affiliation.number) : ref.rid);
+  appendText(anchor, affiliation ? affiliation.number : ref.rid);
 }
 
 function appendAuthor(parent, author, affiliationByRid) {
@@ -234,17 +319,22 @@ function appendAuthors(parent, viewModel) {
   if (!viewModel.affiliations.length) {
     return;
   }
-  const affiliations = appendElement(parent, 'ol', 'jats-affiliations');
-  viewModel.affiliations.forEach((affiliation) => {
+  const affiliations = appendItemList(parent, 'jats-affiliations', viewModel.affiliations);
+  const isAnyPrinted = viewModel.affiliations.some((affiliation) => affiliation.heading);
+  viewModel.affiliations.forEach((affiliation, index) => {
     const item = appendElement(affiliations, 'li', '', affiliation);
     if (affiliation.id) {
       item.setAttribute('id', affiliation.id);
     }
-    affiliation.parts.forEach((part, index) => {
-      if (index) {
-        appendText(item, ', ');
+    if (isAnyPrinted) {
+      appendItemLabel(item, viewModel.affiliations, index);
+    }
+    getAffiliationContent(affiliation).forEach((content, index) => {
+      if (content.path) {
+        appendValue(item, content);
+      } else {
+        appendText(item, index ? content.text : content.text.trimStart());
       }
-      appendValue(item, part);
     });
   });
 }
@@ -311,8 +401,33 @@ function appendJoined(parent, parts, separator) {
   });
 }
 
-function appendReference(parent, reference) {
+function getDoiUrl(doi) {
+  return 'https://doi.org/' + encodeURI(doi.text);
+}
+
+/* The citation as printed, its tagged parts marked where they stand. */
+function appendCitationContent(parent, content) {
+  content.forEach((value, index) => {
+    if (!value.path) {
+      appendText(parent, index ? value.text : value.text.trimStart());
+    } else if (value.label === 'pub-id') {
+      appendLink(parent, value, getDoiUrl(value));
+    } else {
+      appendLink(parent, value, value.href);
+    }
+  });
+}
+
+function appendReference(parent, references, index) {
+  const reference = references[index];
   const item = appendElement(parent, 'li', '', reference);
+  if (references.some((other) => other.heading)) {
+    appendItemLabel(item, references, index);
+  }
+  if (reference.content) {
+    appendCitationContent(item, reference.content);
+    return;
+  }
   const groups = [];
   if (reference.authors.length) {
     groups.push((target) => appendReferenceAuthors(target, reference.authors));
@@ -327,7 +442,11 @@ function appendReference(parent, reference) {
   appendJoined(item, groups, '. ');
   if (reference.doi) {
     appendText(item, groups.length ? ' doi:' : 'doi:');
-    appendValue(item, reference.doi);
+    appendLink(item, reference.doi, getDoiUrl(reference.doi));
+  }
+  if (reference.url) {
+    appendText(item, groups.length || reference.doi ? ' ' : '');
+    appendLink(item, reference.url, reference.url.href);
   }
 }
 
@@ -336,8 +455,8 @@ function appendReferences(parent, references) {
     return;
   }
   appendElement(parent, 'h2', '').textContent = 'References';
-  const list = appendElement(parent, 'ol', 'jats-references');
-  references.forEach((reference) => appendReference(list, reference));
+  const list = appendItemList(parent, 'jats-references', references);
+  references.forEach((reference, index) => appendReference(list, references, index));
 }
 
 function appendTitle(parent, value, tagName) {
@@ -357,6 +476,14 @@ export function renderArticleViewModel(viewModel, document, options) {
   const article = document.createElement('article');
   article.className = 'jats-article';
   appendValue(article, viewModel.journal, 'p', 'jats-journal');
+  if (viewModel.language) {
+    article.setAttribute('lang', viewModel.language.text);
+    // The word is this page's, not the document's.
+    const line = appendElement(article, 'p', 'jats-article-language');
+    line.setAttribute('lang', 'en');
+    appendText(line, 'Written in ');
+    appendValue(line, viewModel.language, 'span', 'jats-language');
+  }
   if (viewModel.titles.length) {
     viewModel.titles.forEach(
       (value, index) => appendTitle(article, value, index === 0 ? 'h1' : 'h2')
@@ -369,10 +496,18 @@ export function renderArticleViewModel(viewModel, document, options) {
     const section = appendElement(
       article, 'section', 'jats-abstract', abstract
     );
-    if (abstract.title) {
-      appendValue(section, abstract.title, 'h2');
-    } else {
-      appendElement(section, 'h2', '').textContent = 'Abstract';
+    const heading = abstract.title
+      ? appendValue(section, abstract.title, 'h2')
+      : appendElement(section, 'h2', '');
+    if (!abstract.title) {
+      // The word is this page's, not the document's, so it says so itself.
+      heading.textContent = 'Abstract';
+      heading.setAttribute('lang', 'en');
+    }
+    if (abstract.language) {
+      section.setAttribute('lang', abstract.language);
+      appendElement(heading, 'span', 'jats-language')
+        .textContent = abstract.language;
     }
     abstract.paragraphs.forEach(
       (paragraph) => appendParagraph(section, paragraph)

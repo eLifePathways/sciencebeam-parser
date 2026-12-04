@@ -15,6 +15,7 @@ from sciencebeam_parser.document.semantic_document import SemanticDocument, Sema
 from sciencebeam_parser.document.tei.attribution import DocumentAttribution
 from sciencebeam_parser.document.tei.document import TeiDocument
 from sciencebeam_parser.document.tei_document import get_tei_for_semantic_document
+from sciencebeam_parser.transformers.tei_to_jats import TeiToJatsConverter
 from sciencebeam_parser.utils.media_types import MediaTypes
 from sciencebeam_parser.resources.default_config import DEFAULT_CONFIG_FILE
 
@@ -25,8 +26,7 @@ from sciencebeam_parser.app.parser import (
     ScienceBeamParser,
     ScienceBeamParserSession,
     UnsupportedRequestMediaTypeScienceBeamParserError,
-    UnsupportedResponseMediaTypeScienceBeamParserError,
-    serialize_xml_to_file
+    UnsupportedResponseMediaTypeScienceBeamParserError
 )
 
 
@@ -36,6 +36,8 @@ PDF_FILENAME_1 = 'test.pdf'
 PDF_CONTENT_1 = b'test pdf content'
 DOCX_CONTENT_1 = b'test docx content 1'
 XML_CONTENT_1 = b'<article></article>'
+
+TEI_NS_ATTRIB = b'<TEI xmlns="http://www.tei-c.org/ns/1.0">'
 
 TEI_XML_CONTENT_1 = b'<TEI>1</TEI>'
 JATS_XML_CONTENT_1 = b'<article>1</article>'
@@ -105,17 +107,14 @@ def _load_app_features_context_mock() -> Iterator[MagicMock]:
         yield mock
 
 
-@pytest.fixture(name='xslt_transformer_wrapper_class_mock', autouse=True)
-def _xslt_transformer_wrapper_class_mock() -> Iterator[MagicMock]:
-    with patch.object(parser_module, 'XsltTransformerWrapper') as mock:
+@pytest.fixture(name='xslt_transformer_wrapper_mock', autouse=True)
+def _xslt_transformer_wrapper_mock() -> Iterator[MagicMock]:
+    mock = MagicMock(name='xslt_transformer_wrapper')
+    with patch.object(
+        TeiToJatsConverter, 'from_config',
+        return_value=TeiToJatsConverter(mock, pretty_print=True)
+    ):
         yield mock
-
-
-@pytest.fixture(name='xslt_transformer_wrapper_mock')
-def _xslt_transformer_wrapper_mock(
-    xslt_transformer_wrapper_class_mock: MagicMock
-) -> MagicMock:
-    return xslt_transformer_wrapper_class_mock.from_template_file.return_value
 
 
 @pytest.fixture(name='doc_converter_wrapper_class_mock', autouse=True)
@@ -147,71 +146,6 @@ def _sciencebeam_parser_session(
 ) -> Iterable[ScienceBeamParserSession]:
     with sciencebeam_parser.get_new_session() as session:
         yield session
-
-
-class TestSerializeXmlToFile:
-    def test_should_indent_structural_elements_when_pretty_print(
-        self, tmp_path: Path
-    ):
-        root = etree.fromstring(
-            b'<TEI><teiHeader><title>My Title</title></teiHeader></TEI>'
-        )
-        filename = str(tmp_path / 'output.xml')
-        serialize_xml_to_file(root, filename, pretty_print=True)
-        content = Path(filename).read_text(encoding='utf-8')
-        assert '\n' in content
-        assert 'My Title' in content
-
-    def test_should_preserve_mixed_content_text_when_pretty_print(
-        self, tmp_path: Path
-    ):
-        # p.text and ref.tail are non-empty, so etree guards protect them
-        root = etree.fromstring(
-            b'<TEI><p>some text <ref>1</ref> more text</p></TEI>'
-        )
-        filename = str(tmp_path / 'output.xml')
-        serialize_xml_to_file(root, filename, pretty_print=True)
-        content = Path(filename).read_text(encoding='utf-8')
-        assert 'some text ' in content
-        assert ' more text' in content
-
-    def test_should_not_insert_whitespace_between_inline_sibling_elements(
-        self, tmp_path: Path
-    ):
-        # title has no direct text; all content is in <hi> children whose
-        # tails are None. Naively indenting would insert newlines between
-        # the <hi> siblings, corrupting the concatenated title text.
-        root = etree.fromstring(
-            b'<TEI><teiHeader><titleStmt>'
-            b'<title><hi>Part 1</hi><hi>Part 2</hi></title>'
-            b'</titleStmt></teiHeader></TEI>'
-        )
-        filename = str(tmp_path / 'output.xml')
-        serialize_xml_to_file(root, filename, pretty_print=True)
-        content = Path(filename).read_text(encoding='utf-8')
-        assert '\n' in content  # structural indentation is still present
-        assert '<hi>Part 1</hi><hi>Part 2</hi>' in content  # siblings stay adjacent
-
-    def test_should_not_crash_when_xml_root_is_element_tree(
-        self, tmp_path: Path
-    ):
-        # _XSLTResultTree (used for JATS output) is an _ElementTree subclass,
-        # not a plain element. Indentation must be skipped rather than crashing.
-        tree = etree.ElementTree(etree.fromstring(b'<article>1</article>'))
-        filename = str(tmp_path / 'output.xml')
-        serialize_xml_to_file(tree, filename, pretty_print=True)
-        assert Path(filename).read_bytes() == b'<article>1</article>'
-
-    def test_should_not_indent_when_pretty_print_disabled(
-        self, tmp_path: Path
-    ):
-        root = etree.fromstring(
-            b'<TEI><teiHeader><title>My Title</title></teiHeader></TEI>'
-        )
-        filename = str(tmp_path / 'output.xml')
-        serialize_xml_to_file(root, filename, pretty_print=False)
-        content = Path(filename).read_text(encoding='utf-8')
-        assert '\n' not in content
 
 
 class TestScienceBeamParser:
@@ -371,7 +305,7 @@ class TestScienceBeamParser:
             (request_temp_path / TEMP_ALTO_XML_FILENAME).write_bytes(XML_CONTENT_1)
             get_tei_for_semantic_document_mock.return_value = TeiDocument(
                 etree.fromstring(
-                    b'<TEI><teiHeader><title>My Title</title></teiHeader></TEI>'
+                    TEI_NS_ATTRIB + b'<teiHeader><title>My Title</title></teiHeader></TEI>'
                 )
             )
             with parser.get_new_session() as session:
@@ -396,7 +330,7 @@ class TestScienceBeamParser:
             (request_temp_path / TEMP_ALTO_XML_FILENAME).write_bytes(XML_CONTENT_1)
             get_tei_for_semantic_document_mock.return_value = TeiDocument(
                 etree.fromstring(
-                    b'<TEI><teiHeader><title>My Title</title></teiHeader></TEI>'
+                    TEI_NS_ATTRIB + b'<teiHeader><title>My Title</title></teiHeader></TEI>'
                 )
             )
             with parser.get_new_session() as session:
@@ -499,7 +433,7 @@ class TestScienceBeamParser:
                 assert image_data == IMAGE_DATA_1
             full_text_processor_kwargs = full_text_processor_class_mock.call_args[1]
             full_text_processor_config = full_text_processor_kwargs['config']
-            assert full_text_processor_config.extract_graphic_assets is True
+            assert full_text_processor_config.extract.graphic_assets is True
 
         def test_should_not_convert_pdf_to_jats_zip(  # pylint: disable=too-many-locals
             self,
@@ -549,7 +483,7 @@ class TestScienceBeamParser:
                 assert image_data == IMAGE_DATA_1
             full_text_processor_kwargs = full_text_processor_class_mock.call_args[1]
             full_text_processor_config = full_text_processor_kwargs['config']
-            assert full_text_processor_config.extract_graphic_assets is True
+            assert full_text_processor_config.extract.graphic_assets is True
 
 
 ATTRIBUTION_1 = DocumentAttribution(

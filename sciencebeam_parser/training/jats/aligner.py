@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import (
-    Dict, FrozenSet, Iterator, List, NamedTuple, Optional, Protocol, Sequence, Set,
+    Dict, FrozenSet, Iterable, Iterator, List, NamedTuple, Optional, Protocol, Sequence, Set,
     Tuple
 )
 
@@ -21,6 +21,7 @@ from sciencebeam_parser.training.jats.field_vocab import (
     JatsSubFieldNames,
 )
 from sciencebeam_parser.training.jats.segmentation import (
+    get_amendments_box_line_ids,
     get_cover_page_line_ids,
     get_lines_in_printed_order,
     get_page_furniture_line_ids,
@@ -439,6 +440,9 @@ class _TokenIndex:
         # Where a publisher's cover page lies, which no value of the article's
         # own is searched in.
         self.cover_ranges: List[Tuple[int, int]] = []
+        # Where the box a revised article says what changed in lies, which only
+        # the note that box is may be looked for in.
+        self.amendments_ranges: List[Tuple[int, int]] = []
 
     def get_token_char_ranges(self, token_indices: Set[int]) -> List[Tuple[int, int]]:
         """The haystack covered by those tokens, merged into contiguous runs."""
@@ -537,9 +541,11 @@ def _build_token_index(  # pylint: disable=too-many-locals
     furniture_line_ids = get_page_furniture_line_ids(layout_document)
     cover_line_ids = get_cover_page_line_ids(layout_document)
     side_column_line_ids = get_side_column_line_ids(layout_document)
+    amendments_line_ids = get_amendments_box_line_ids(layout_document)
     furniture_token_indices: Set[int] = set()
     cover_token_indices: Set[int] = set()
     side_column_token_indices: Set[int] = set()
+    amendments_token_indices: Set[int] = set()
     token_range_by_line_id: Dict[int, Tuple[int, int]] = {}
     for line in layout_document.iter_all_lines():
         line_tokens: List[LayoutToken] = line.tokens or []
@@ -556,6 +562,10 @@ def _build_token_index(  # pylint: disable=too-many-locals
             )
         if id(line) in side_column_line_ids:
             side_column_token_indices.update(
+                range(len(all_tokens), len(all_tokens) + len(line_tokens))
+            )
+        if id(line) in amendments_line_ids:
+            amendments_token_indices.update(
                 range(len(all_tokens), len(all_tokens) + len(line_tokens))
             )
         outside_region = keep_line_ids is not None and id(line) not in keep_line_ids
@@ -597,6 +607,9 @@ def _build_token_index(  # pylint: disable=too-many-locals
     )
     token_index.side_column_ranges = token_index.get_token_char_ranges(
         side_column_token_indices
+    )
+    token_index.amendments_ranges = token_index.get_token_char_ranges(
+        amendments_token_indices
     )
     return token_index
 
@@ -1630,6 +1643,16 @@ def narrow_search_range_to_window(
     return narrowed_start, narrowed_end
 
 
+_REFERENCE_SUB_FIELDS_SEARCHED_BEFORE_THE_PARENT = frozenset({
+    JatsSubFieldNames.REFERENCE_AUTHOR,
+    JatsSubFieldNames.REFERENCE_SOURCE,
+    JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+    JatsSubFieldNames.REFERENCE_REPOSITORY,
+    JatsSubFieldNames.REFERENCE_COLLABORATION,
+    JatsSubFieldNames.REFERENCE_ORGANISATION,
+})
+
+
 def _sub_field_search_range(
     fv: JatsFieldValue,
     parent_match_by_field: Dict[str, Tuple[int, int, int]],
@@ -1643,10 +1666,7 @@ def _sub_field_search_range(
         and bool(_LABEL_DIGIT_PREFIX_RE.match(fv.text))
     ):
         pre = _SUB_FIELD_LABEL_DIGIT_PRE_BUFFER
-    elif fv.sub_field_name in {
-        JatsSubFieldNames.REFERENCE_AUTHOR,
-        JatsSubFieldNames.REFERENCE_SOURCE,
-    }:
+    elif fv.sub_field_name in _REFERENCE_SUB_FIELDS_SEARCHED_BEFORE_THE_PARENT:
         # Source can precede the parent's SW match start when the PDF orders
         # source before article-title but the JATS parent text has them reversed.
         # SW then latches onto the article-title anchor and sets p_start after
@@ -1656,10 +1676,7 @@ def _sub_field_search_range(
         pre = 0
     # For authors and source: never extend before the end of the previous
     # reference (prevents sub-field matches from bleeding into earlier bibls).
-    if fv.sub_field_name in {
-        JatsSubFieldNames.REFERENCE_AUTHOR,
-        JatsSubFieldNames.REFERENCE_SOURCE,
-    }:
+    if fv.sub_field_name in _REFERENCE_SUB_FIELDS_SEARCHED_BEFORE_THE_PARENT:
         sub_start = max(p_start - pre, pre_parent_ref_floor)
     else:
         sub_start = p_start - pre
@@ -2992,19 +3009,26 @@ def _pre_anchor_indices(
     return result
 
 
+# What a token can open with ahead of a value: "<http://..." or "(doi:...".
+_OPENING_PUNCTUATION = '<(["\''
+
+
 def _is_haystack_token_start(token_index: _TokenIndex, pos: int) -> bool:
-    """Return True if pos is the first character of a layout token in the haystack.
+    """Return True if pos opens a layout token, or follows only its opening punctuation.
 
     A SW matching block may start mid-token when a single character in the tail of
     a longer token happens to match the first character of the needle (e.g. the
     final 'o' of "introdução" matching needle "o crescimento...").  Including such
     a block in the pre-anchor fill would cause tokens_in_range to return the preceding
     token and overwrite its label — typically a heading label with a paragraph label.
-
-    DOI sub-tokens ("10", ".", "3233", "/") always occupy their own token and always
-    start at a token boundary, so they are unaffected by this guard.
     """
-    return token_index.is_token_start(pos)
+    start = pos
+    while (
+        start > 0 and not token_index.is_token_start(start)
+        and token_index.haystack[start - 1] in _OPENING_PUNCTUATION
+    ):
+        start -= 1
+    return token_index.is_token_start(start)
 
 
 def _extend_match_with_given_names_tail(
@@ -3398,6 +3422,139 @@ def _label_tokens_for_blocks(  # pylint: disable=too-many-arguments
             annotated.set_token_label(token, field_name, sub_field_name, instance_id)
 
 
+# How GROBID's citation corpus writes an identifier the page sets: a doi.org link
+# as a web address, a bare DOI, an arXiv id or an ISSN with the prefix it carries.
+_PRINTED_IDENTIFIER_RES: Sequence[Tuple[str, 're.Pattern[str]']] = (
+    (JatsSubFieldNames.REFERENCE_WEB,
+     re.compile(r'https?://(?:dx\.)?doi\.org/10\.\d{4,9}/\S+', re.IGNORECASE)),
+    (JatsSubFieldNames.REFERENCE_DOI,
+     re.compile(r'(?<![\w.])(?:doi:\s*)?10\.\d{4,9}/\S+', re.IGNORECASE)),
+    (JatsSubFieldNames.REFERENCE_ARXIV, re.compile(r'arXiv:\s*\S+', re.IGNORECASE)),
+    (JatsSubFieldNames.REFERENCE_ISSN, re.compile(r'ISSN:?\s*\d{4}-\d{3}[\dX]', re.IGNORECASE)),
+)
+# What a deposit's DOI is set behind on the page, which GROBID labels with it.
+_DOI_LINK_RE = re.compile(r'<?https?://(?:dx\.)?doi\.org/', re.IGNORECASE)
+_DOI_PREFIX_RE = re.compile(r'doi:', re.IGNORECASE)
+_IDENTIFIER_TRAILING_PUNCTUATION = '.,;:)]>'
+# A line ends inside an identifier where it breaks it after one of these.
+_IDENTIFIER_CONTINUING_CHARACTERS = '-./_'
+
+
+def _iter_reference_tokens_with_what_follows(
+    annotated: JatsAnnotatedLayoutDocument,
+) -> Iterable[Tuple[int, List[LayoutToken]]]:
+    """Each reference's tokens, with the unlabelled ones after it on the same page,
+    which is where a link or DOI the deposit does not give is set."""
+    tokens_by_instance: Dict[int, List[LayoutToken]] = {}
+    for page in annotated.layout_document.pages:
+        instance: Optional[int] = None
+        for block in page.blocks:
+            for token in block.iter_all_tokens():
+                entry = annotated.token_label_by_id.get(id(token))
+                if entry is not None:
+                    is_reference = entry[0] == JatsFieldNames.REFERENCE and bool(entry[2])
+                    instance = entry[2] if is_reference else None
+                if instance is not None:
+                    tokens_by_instance.setdefault(instance, []).append(token)
+    return tokens_by_instance.items()
+
+
+def _label_the_identifiers_a_reference_sets(
+    annotated: JatsAnnotatedLayoutDocument,
+) -> None:
+    """Label a DOI, arXiv id or ISSN a reference sets as GROBID does, including one
+    no deposit value claimed."""
+    line_end_ids = {
+        id(line.tokens[-1])
+        for line in annotated.layout_document.iter_all_lines() if line.tokens
+    }
+    for instance, reference_tokens in _iter_reference_tokens_with_what_follows(annotated):
+        _extend_the_deposits_dois_over_what_they_are_set_behind(
+            annotated, instance, reference_tokens
+        )
+        for sub_field_name, matched in _iter_identifiers_set_in(
+            reference_tokens, line_end_ids
+        ):
+            if all(annotated.get_token_sub_field(token) is None for token in matched):
+                for token in matched:
+                    annotated.set_token_label(
+                        token, JatsFieldNames.REFERENCE, sub_field_name, instance
+                    )
+
+
+def _extend_the_deposits_dois_over_what_they_are_set_behind(
+    annotated: JatsAnnotatedLayoutDocument,
+    instance: int,
+    reference_tokens: List[LayoutToken],
+) -> None:
+    """A deposit DOI set in a doi.org link is that link, as a web address; one set
+    after "doi:" keeps it."""
+    sub_fields = [annotated.get_token_sub_field(token) for token in reference_tokens]
+    for index, sub_field in enumerate(sub_fields):
+        if sub_field != JatsSubFieldNames.REFERENCE_DOI or (
+            index > 0 and sub_fields[index - 1] == JatsSubFieldNames.REFERENCE_DOI
+        ):
+            continue
+        end = index
+        while end < len(sub_fields) and sub_fields[end] == JatsSubFieldNames.REFERENCE_DOI:
+            end += 1
+        set_behind = _start_of_what_a_doi_is_set_behind(reference_tokens, sub_fields, index)
+        if set_behind is None:
+            continue
+        sub_field_name, start = set_behind
+        for token in reference_tokens[start:end]:
+            annotated.set_token_label(token, JatsFieldNames.REFERENCE, sub_field_name, instance)
+
+
+def _start_of_what_a_doi_is_set_behind(
+    reference_tokens: List[LayoutToken],
+    sub_fields: List[Optional[str]],
+    doi_index: int,
+) -> Optional[Tuple[str, int]]:
+    """Where the doi.org link or "doi:" a DOI is set behind starts, if it is."""
+    before = ''
+    for start in range(doi_index - 1, max(-1, doi_index - 12), -1):
+        if sub_fields[start] is not None:
+            return None
+        before = reference_tokens[start].text + before
+        if _DOI_LINK_RE.fullmatch(before):
+            return JatsSubFieldNames.REFERENCE_WEB, start
+        if _DOI_PREFIX_RE.fullmatch(before):
+            return JatsSubFieldNames.REFERENCE_DOI, start
+    return None
+
+
+def _iter_identifiers_set_in(
+    reference_tokens: List[LayoutToken],
+    line_end_ids: Set[int],
+) -> Iterator[Tuple[str, List[LayoutToken]]]:
+    """Each identifier the tokens set, with the tokens that set it."""
+    text = ''
+    offsets: List[Tuple[int, int]] = []
+    for token in reference_tokens:
+        offsets.append((len(text), len(text) + len(token.text)))
+        breaks_inside = (
+            id(token) in line_end_ids
+            and token.text[-1:] in _IDENTIFIER_CONTINUING_CHARACTERS
+        )
+        text += token.text + ('' if breaks_inside else token.whitespace or '')
+    claimed: List[Tuple[int, int]] = []
+    for sub_field_name, pattern in _PRINTED_IDENTIFIER_RES:
+        for match in pattern.finditer(text):
+            start = match.start()
+            end = start + len(match.group(0).rstrip(_IDENTIFIER_TRAILING_PUNCTUATION))
+            if any(start < c_end and c_start < end for c_start, c_end in claimed):
+                continue
+            claimed.append((start, end))
+            matched = [
+                token for token, (t_start, t_end) in zip(reference_tokens, offsets)
+                if t_start < end and start < t_end
+                and not text[t_start:max(t_start, start)].strip(_OPENING_PUNCTUATION)
+            ]
+            if matched:
+                yield sub_field_name, matched
+
+
 def _fill_sub_field_gaps(
     annotated: JatsAnnotatedLayoutDocument,
     tokens: List[LayoutToken],
@@ -3560,6 +3717,19 @@ def _label_unclaimed_tokens(
     return labelled
 
 
+def _reaches_over_the_entries_after_it(
+    fv: JatsFieldValue, a_start: int, a_end: int
+) -> bool:
+    """Whether a reference's match covers the entries printed after it.
+
+    A reference is as long on the page as the deposit states it is, give or take
+    what the page spells out and the deposit abbreviates.
+    """
+    if not _is_reference_parent(fv):
+        return False
+    return a_end - a_start > 2 * len(fv.text)
+
+
 def extend_partial_reference_matches(  # pylint: disable=too-many-locals
     annotated: JatsAnnotatedLayoutDocument,
     layout_document: LayoutDocument,
@@ -3581,7 +3751,7 @@ def extend_partial_reference_matches(  # pylint: disable=too-many-locals
         )
         if matched_length < min_coverage * len(normalize_for_alignment(text))
     ]
-    if not partial:
+    if not partial and not annotated.unmatched_reference_texts:
         return []
     token_index = _build_token_index(layout_document, keep_line_ids=region_line_ids)
     if not token_index.haystack:
@@ -3601,10 +3771,42 @@ def extend_partial_reference_matches(  # pylint: disable=too-many-locals
         if match is None:
             continue
         match_start, match_end, _blocks = match
+        if _reaches_over_the_entries_after_it(field_value, match_start, match_end):
+            continue
         if _label_unclaimed_tokens(
             annotated, token_index, match_start, match_end, instance_id,
             region_token_ids,
         ):
+            extended.append(instance_id)
+    relaxed_config = AlignmentConfig(
+        threshold=min(_REFERENCE_PARENT_MIN_THRESHOLD, config.threshold),
+        max_window=config.max_window,
+    )
+    for instance_id, text in annotated.unmatched_reference_texts:
+        field_value = JatsFieldValue(text=text, field_name=JatsFieldNames.REFERENCE)
+        match = _fuzzy_match_field_value(
+            token_index, field_value, relaxed_config, search_start=0,
+            skip_furniture=True,
+        )
+        if match is None:
+            LOGGER.debug('second pass: inst=%s nowhere text=%r', instance_id, text[:60])
+            continue
+        match_start, match_end, _blocks = match
+        LOGGER.debug(
+            'second pass: inst=%s span=%s..%s span_len=%s declared=%s text=%r hay=%r',
+            instance_id, match_start, match_end, match_end - match_start,
+            len(text), text[:60], token_index.haystack[match_start:match_end][:120],
+        )
+        if _reaches_over_the_entries_after_it(field_value, match_start, match_end):
+            LOGGER.debug('second pass: inst=%s reaches over what follows', instance_id)
+            continue
+        if _label_unclaimed_tokens(
+            annotated, token_index, match_start, match_end, instance_id,
+            region_token_ids,
+        ):
+            annotated.reference_match_by_instance[instance_id] = (
+                text, match_end - match_start
+            )
             extended.append(instance_id)
     return extended
 
@@ -3621,6 +3823,9 @@ class LayoutDocumentJatsAligner:
         field_values: List[JatsFieldValue],
     ) -> JatsAnnotatedLayoutDocument:
         annotated = JatsAnnotatedLayoutDocument(layout_document=layout_document)
+        annotated.declared_reference_count = sum(
+            1 for fv in field_values if _is_reference_parent(fv)
+        )
         if not field_values:
             return annotated
 
@@ -3641,6 +3846,10 @@ class LayoutDocumentJatsAligner:
         abstract_end = 0
         keywords_floor = 0
         reference_floor = 0
+        reference_list_start = 0
+        # Fields whose last reference parent was not placed.  The entry after one
+        # of those has no placed entry behind it to reach back over.
+        fields_with_an_unplaced_parent: Set[str] = set()
         parent_match_by_field: Dict[str, Tuple[int, int, int]] = {}
         missed_by_field: Dict[str, int] = {}
         matched_count = 0
@@ -3781,6 +3990,15 @@ class LayoutDocumentJatsAligner:
             # declares is the cover's own, so no value is searched in it.
             if token_index.cover_ranges:
                 masked = (masked or []) + token_index.cover_ranges
+            # The box a revised article says what changed in is the publisher's,
+            # and the article's own note is what it holds.  Everything else the
+            # deposit declares is printed outside it: a name the amendment cites
+            # is a citation rather than the byline a second time.
+            if (
+                token_index.amendments_ranges
+                and fv.field_name != JatsFieldNames.ARTICLE_NOTES
+            ):
+                masked = (masked or []) + token_index.amendments_ranges
             # A pure-number reference label is printed immediately before the
             # reference's own text, so its parent's match start says which of
             # the numbers in range is the one on the page.
@@ -4019,6 +4237,23 @@ class LayoutDocumentJatsAligner:
                     search_end=front_matter_end + _FRONT_MATTER_BUFFER,
                     masked_ranges=byline_match_ranges + token_index.cover_ranges,
                 )
+            if (
+                match_range is None
+                and _is_reference_parent(fv)
+                and 0 < reference_list_start < search_start
+            ):
+                # A deposit states its entries in an order the page need not
+                # print them in, so the floor can already have moved past one.
+                # The list is read again behind the floor, with the entries
+                # already placed masked out, and at the same threshold: where
+                # the entry is matters, not how little of it has to match.
+                match_range = _fuzzy_match_field_value(
+                    token_index, fv, self.config,
+                    search_start=reference_list_start, search_end=search_start,
+                    masked_ranges=reference_match_ranges,
+                    skip_furniture=skip_furniture,
+                )
+            matched_at_the_relaxed_bar = False
             # Parent REFERENCE fallback: retry with a relaxed threshold when the
             # full-text parent match just misses 0.8.  JATS may concatenate initials
             # ("CA") or order publisher/place differently from the PDF reference list,
@@ -4041,6 +4276,7 @@ class LayoutDocumentJatsAligner:
                     masked_ranges=masked,
                     skip_furniture=skip_furniture,
                 )
+                matched_at_the_relaxed_bar = match_range is not None
             # Fallback: retry with fallback_text when the primary JATS text
             # does not match the PDF text.  A name the page abbreviates is
             # looked for by its surname; an ORCID the page prints bare is
@@ -4075,7 +4311,11 @@ class LayoutDocumentJatsAligner:
                 and fv.sub_field_name is None
                 # The fields a document printed in two languages prints twice,
                 # which is where a deposit's order and the page's come apart.
-                and fv.field_name in _ANCHOR_FIELDS
+                # A reference comes apart from it for another reason: a list
+                # set in columns is handed over a column at a time, so the page
+                # reads a later run of entries before an earlier one, and the
+                # entries the order drops are a whole run of the list.
+                and (fv.field_name in _ANCHOR_FIELDS or _is_reference_parent(fv))
                 and value_index in expected_places.dropped
             ):
                 dropped_at = expected_places.dropped[value_index]
@@ -4099,11 +4339,31 @@ class LayoutDocumentJatsAligner:
                     missed_by_field[fv.field_name] = (
                         missed_by_field.get(fv.field_name, 0) + 1
                     )
+                if _is_reference_parent(fv):
+                    # The entry is one the deposit states, matched or not, so its
+                    # parts keep an instance of their own rather than joining the
+                    # entry above.
+                    fields_with_an_unplaced_parent.add(fv.field_name)
+                    instance_by_field[fv.field_name] = (
+                        instance_by_field.get(fv.field_name, 0) + 1
+                    )
+                    annotated.unmatched_reference_texts.append(
+                        (instance_by_field[fv.field_name], fv.text)
+                    )
                 continue
             matched_count += 1
             a_start, a_end, block_ranges = _open_the_match_where_the_value_opens(
                 match_range, fv.text, token_index
             )
+            if fv.field_name in _REFERENCE_FIELDS:
+                LOGGER.debug(
+                    'matched: field=%s sub=%s inst=%s span=%s..%s declared=%s'
+                    ' relaxed=%s text=%r hay=%r',
+                    fv.field_name, fv.sub_field_name,
+                    instance_by_field.get(fv.field_name), a_start, a_end,
+                    len(fv.text), matched_at_the_relaxed_bar, fv.text[:50],
+                    token_index.haystack[a_start:a_end][:90],
+                )
             if fv.field_name == JatsFieldNames.SELF_CITATION:
                 LOGGER.debug(
                     'citation matched sub=%s at %s..%s: %r',
@@ -4137,7 +4397,15 @@ class LayoutDocumentJatsAligner:
                     post_body_text_end[_WIDE_SEARCH_BUDGET_KEY] = (
                         post_body_text_end.get(_WIDE_SEARCH_BUDGET_KEY, 0) + 1
                     )
-            if fv.field_name in _ANCHOR_FIELDS:
+            # The value itself and not a fragment of it.  A sub-value is part of
+            # what its parent has already placed, and the shortest of them -- the
+            # word an abstract is headed with -- matches a word of the reference
+            # list as readily as the heading it was taken from, which would put
+            # the floor past the list the heading opens.  The reference floor
+            # keeps its sub-values: a year or an author of an entry is what says
+            # the list has been reached, and without them a year matched in the
+            # argument reads as a list beginning on the opening page.
+            if fv.sub_field_name is None and fv.field_name in _ANCHOR_FIELDS:
                 body_floor = max(body_floor, a_end)
             if fv.field_name in _FRONT_MATTER_END_FIELDS:
                 front_matter_end = max(front_matter_end, a_end)
@@ -4152,8 +4420,13 @@ class LayoutDocumentJatsAligner:
                 body_content_end = max(body_content_end, a_end)
             if fv.field_name in _AVAILABILITY_FIELDS:
                 availability_floor = max(availability_floor, a_start)
-            if fv.field_name in _REFERENCE_ANCHOR_FIELDS or fv.field_name in _REFERENCE_FIELDS:
+            if (
+                fv.field_name in _REFERENCE_ANCHOR_FIELDS
+                or fv.field_name in _REFERENCE_FIELDS
+            ):
                 reference_floor = max(reference_floor, a_end)
+                if reference_list_start == 0:
+                    reference_list_start = a_start
             if _is_reference_parent(fv):
                 reference_match_ranges.append((a_start, a_end))
             if fv.field_name == JatsFieldNames.AUTHOR:
@@ -4189,10 +4462,17 @@ class LayoutDocumentJatsAligner:
                 # Two-column guard: ignore either value if it falls at or after the
                 # current reference's parent start (handles overlapping SW matches and
                 # two-column layouts where the previous URL wraps past the current ref).
-                effective_prev_end = max(
-                    prev_parent_end if prev_parent_end <= a_start else 0,
-                    prev_id_end if prev_id_end <= a_start else 0,
-                )
+                if fv.field_name in fields_with_an_unplaced_parent:
+                    # The entry between this one and the last one placed was not
+                    # placed itself, and its text lies in between.  A sub-field
+                    # reaches back only over an entry the aligner placed.
+                    effective_prev_end = a_start
+                    fields_with_an_unplaced_parent.discard(fv.field_name)
+                else:
+                    effective_prev_end = max(
+                        prev_parent_end if prev_parent_end <= a_start else 0,
+                        prev_id_end if prev_id_end <= a_start else 0,
+                    )
                 parent_match_by_field[fv.field_name] = (a_start, a_end, effective_prev_end)
                 sub_field_masked_ranges[fv.field_name] = []
                 instance_by_field[fv.field_name] = (
@@ -4308,7 +4588,8 @@ class LayoutDocumentJatsAligner:
                 front_matter_end + _FRONT_MATTER_BUFFER if front_matter_end else None
             ),
             masked_ranges=(
-                matched_ranges + token_index.cover_ranges + token_index.furniture_ranges
+                matched_ranges + token_index.cover_ranges
+                + token_index.furniture_ranges + token_index.amendments_ranges
             ),
             instance_id=instance_by_field.get(JatsFieldNames.TITLE, 0),
         )
@@ -4319,11 +4600,15 @@ class LayoutDocumentJatsAligner:
                 front_matter_end + _FRONT_MATTER_BUFFER if front_matter_end else None
             ),
             masked_ranges=(
+                # A note holds nothing, except the box a revised article says
+                # what changed in: that one holds everything printed inside it,
+                # and a name there is one the amendment cites.
                 [
                     match_range for match_range in matched_ranges
                     if match_range not in note_match_ranges
                 ]
                 + token_index.cover_ranges + token_index.furniture_ranges
+                + token_index.amendments_ranges
             ),
             instance_id=instance_by_field.get(JatsFieldNames.AUTHOR, 0),
         )
@@ -4373,6 +4658,8 @@ class LayoutDocumentJatsAligner:
             JatsFieldNames.ABSTRACT, JatsSubFieldNames.ABSTRACT_TITLE,
             separators=_HEADING_SEPARATORS,
         )
+
+        _label_the_identifiers_a_reference_sets(annotated)
 
         # Last of all, because it labels only what nothing has claimed: every
         # other pass has to have finished claiming before it can know that.

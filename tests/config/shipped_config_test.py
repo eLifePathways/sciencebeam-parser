@@ -1,4 +1,8 @@
+import copy
+import dataclasses
+from functools import cache
 import os
+import re
 from pathlib import Path
 from typing import Dict, List, Optional
 from unittest.mock import MagicMock
@@ -12,6 +16,10 @@ from sciencebeam_parser.app.profiles import (
     get_selectable_profile_names
 )
 from sciencebeam_parser.config.config import AppConfig
+from sciencebeam_parser.models.data import (
+    FEATURE_FLAVOUR_GROBID,
+    FEATURE_FLAVOUR_SCIENCEBEAM
+)
 from sciencebeam_parser.models.header.extract import ABSTRACTS_MODES
 from sciencebeam_parser.models.model_impl_factory import EngineNames, get_engine_name_for_config
 from sciencebeam_parser.processors.fulltext.config import FullTextProcessorConfig
@@ -23,16 +31,18 @@ CONFIG_PATH = (
     / 'sciencebeam_parser' / 'resources' / 'default_config' / 'config.yml'
 )
 
-SHARED_BASE_PROFILE = 'grobid_crf_0_9_0'
+SHARED_BASE_PROFILE = 'grobid_crf'
 
 # The names a deployment points at, and the profile each one currently names.
 POINTER_PROFILES: Dict[str, str] = {
-    'grobid_crf': 'grobid_crf_0_9_0',
     'grobid_dl': 'delft_hub',
     'recommended': 'delft_all_scielo_preprints_ore',
     'recommended_cv': 'delft_all_scielo_preprints_ore_cv',
     'lightweight': 'wapiti_all_scielo_preprints_ore',
 }
+
+# The names a deployment points at that are a combination themselves.
+SELECTABLE_COMBINATIONS = {'grobid_crf'}
 
 # Profiles combining single-model profiles, and the profile each model comes from.
 COMBINED_PROFILES: Dict[str, Dict[str, str]] = {
@@ -79,14 +89,27 @@ COMPOSED_MODEL_PARAMS = sorted({
 # The profile serving models from the Hugging Face Hub, and the base it extends.
 HUB_PROFILE = 'delft_hub'
 
-HUB_PROFILE_BASE = 'grobid_crf_0_9_0'
+HUB_PROFILE_BASE = 'grobid_crf'
+
+# The models whose features `feature_flavour` selects, and where the ones GROBID trained live
+FEATURE_FLAVOUR_MODEL_NAMES = ('segmentation', 'header', 'reference_segmenter', 'citation')
+GROBID_TRAINED_PATH_PREFIXES = (
+    'https://github.com/kermitt2/grobid/',
+    'hf://sciencialab/'
+)
 
 # What the delft engine recognises as a Hub reference
 HUB_PATH_PREFIX = 'hf://'
 
 
-def get_shipped_config() -> dict:
+@cache
+def _parsed_shipped_config() -> dict:
     return yaml.safe_load(CONFIG_PATH.read_text(encoding='utf-8'))
+
+
+def get_shipped_config() -> dict:
+    """A copy of the shipped config, parsed once however many tests ask for it."""
+    return copy.deepcopy(_parsed_shipped_config())
 
 
 def get_shipped_selectable_profile_names() -> List[str]:
@@ -110,21 +133,23 @@ ABSTRACTS_MODE_PROFILES = [
 ]
 
 
-ABSTRACTS_MODE_BASE_PROFILE = 'grobid_crf_0_9_0'
+ABSTRACTS_MODE_BASE_PROFILE = 'grobid_crf'
 
 
 class TestAbstractsModeProfiles:
-    """Each exists to be compared with `grobid_crf_0_9_0`, so one setting may differ."""
+    """Each exists to be compared with `grobid_crf`, so one setting may differ."""
 
     @pytest.mark.parametrize('profile_name', ABSTRACTS_MODE_PROFILES)
-    def test_should_differ_from_its_base_profile_in_abstracts_mode_only(
+    def test_should_differ_from_its_base_profile_in_front_abstracts_only(
         self, profile_name: str
     ):
         base_config = get_fulltext_processor_config(ABSTRACTS_MODE_BASE_PROFILE)
         variant_config = get_fulltext_processor_config(profile_name)
-        assert variant_config.abstracts_mode != base_config.abstracts_mode
+        assert variant_config.front.select_abstracts != base_config.front.select_abstracts
         assert variant_config._replace(  # pylint: disable=protected-access
-            abstracts_mode=base_config.abstracts_mode
+            front=dataclasses.replace(
+                variant_config.front, select_abstracts=base_config.front.select_abstracts
+            )
         ) == base_config
 
     @pytest.mark.parametrize('profile_name', ABSTRACTS_MODE_PROFILES)
@@ -135,15 +160,43 @@ class TestAbstractsModeProfiles:
         )
 
     def test_should_cover_every_mode_other_than_its_base(self):
-        base_mode = get_fulltext_processor_config(ABSTRACTS_MODE_BASE_PROFILE).abstracts_mode
+        base_front = get_fulltext_processor_config(ABSTRACTS_MODE_BASE_PROFILE).front
         assert {
-            get_fulltext_processor_config(name).abstracts_mode
+            get_fulltext_processor_config(name).front.select_abstracts
             for name in ABSTRACTS_MODE_PROFILES
-        } == set(ABSTRACTS_MODES) - {base_mode}
+        } == set(ABSTRACTS_MODES) - {base_front.select_abstracts}
+
+
+AS_GROBID_PROFILE = 'grobid_crf_as_grobid'
+
+
+class TestAsGrobidProfile:
+    def test_should_differ_from_its_base_profile_in_how_it_writes_output_only(self):
+        base_config = get_fulltext_processor_config(SHARED_BASE_PROFILE)
+        as_grobid_config = get_fulltext_processor_config(AS_GROBID_PROFILE)
+        assert as_grobid_config._replace(  # pylint: disable=protected-access
+            front=dataclasses.replace(
+                as_grobid_config.front,
+                join_abstract_continuations=base_config.front.join_abstract_continuations,
+                select_titles=base_config.front.select_titles,
+                split_titles_by_language=base_config.front.split_titles_by_language,
+                dehyphenate=base_config.front.dehyphenate
+            ),
+            references=dataclasses.replace(
+                as_grobid_config.references,
+                keep_other_text=base_config.references.keep_other_text,
+                fragment_link_doi=base_config.references.fragment_link_doi,
+                select_titles=base_config.references.select_titles,
+                select_dois=base_config.references.select_dois
+            )
+        ) == base_config
+
+    def test_should_serve_the_models_its_base_profile_serves(self):
+        assert get_resolved_models(AS_GROBID_PROFILE) == get_resolved_models(SHARED_BASE_PROFILE)
 
 
 CV_PROFILE_PAIRS = [
-    ('grobid_crf_cv', 'grobid_crf_0_9_0'),
+    ('grobid_crf_cv', 'grobid_crf'),
     ('delft_all_scielo_preprints_ore_cv', 'delft_all_scielo_preprints_ore')
 ]
 
@@ -223,9 +276,9 @@ class TestShippedPointerProfiles:
         )
 
     def test_should_attribute_a_benchmark_run_where_it_already_attributed_it(self):
-        """`grobid_crf` named a profile through an alias and now names one directly."""
+        """Runs pushed as `grobid_crf` are filed under `grobid_crf`."""
         config = AppConfig(get_shipped_config())
-        assert config.get_pinned_profile_name('grobid_crf') == 'grobid_crf_0_9_0'
+        assert config.get_pinned_profile_name('grobid_crf') == 'grobid_crf'
 
     def test_should_fit_every_selectable_profile_under_the_model_cap(self):
         """A deployment taking the shipped config holds all of them without refusing one."""
@@ -243,6 +296,31 @@ class TestShippedPointerProfiles:
         assert config.is_profile_pointer(config.get('profile'))
 
 
+def _iter_strings(value) -> List[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for item in value.values() for s in _iter_strings(item)]
+    if isinstance(value, list):
+        return [s for item in value for s in _iter_strings(item)]
+    return []
+
+
+class TestShippedGrobidRelease:
+    def test_should_name_in_its_label_the_grobid_release_its_models_and_lexicons_come_from(self):
+        tags = {
+            match.group(1)
+            for value in _iter_strings([
+                get_shipped_config()['sequence_model_profiles']['grobid_crf'],
+                get_shipped_config()['lookup']
+            ])
+            for match in [re.search(r'/kermitt2/grobid/(?:raw/)?([^/]+)/grobid-home/', value)]
+            if match
+        }
+        label = get_shipped_config()['profiles']['grobid_crf']['label']
+        assert tags == {label.rsplit(' ', 1)[-1]}
+
+
 class TestShippedProfilesOnlyChangeWhatIsPerRequest:
     def test_should_only_set_keys_a_profile_may_set(self):
         AppConfig(get_shipped_config()).validate_profiles()
@@ -258,19 +336,21 @@ class TestShippedProfilesOnlyChangeWhatIsPerRequest:
 
     def test_should_declare_the_user_facing_profiles_selectable(self):
         """What a deployment offers is the set of names, not the set of combinations."""
-        assert set(get_shipped_config()['selectable_profiles']) == set(POINTER_PROFILES)
+        assert set(get_shipped_config()['selectable_profiles']) == (
+            set(POINTER_PROFILES) | SELECTABLE_COMBINATIONS
+        )
 
     def test_should_serve_the_profile_every_selectable_pointer_names(self):
         """Attribution reports the pinned profile, which a caller must then be able to send."""
         assert set(get_shipped_selectable_profile_names()) == (
-            set(POINTER_PROFILES) | set(POINTER_PROFILES.values())
+            set(POINTER_PROFILES) | set(POINTER_PROFILES.values()) | SELECTABLE_COMBINATIONS
         )
 
 
 class TestShippedProfilesShareTheirModels:
     """What holding more than one shipped profile costs.
 
-    The `wapiti_*` and `llm_*` profiles extend `grobid_crf_0_9_0` and change one
+    The `wapiti_*` and `llm_*` profiles extend `grobid_crf` and change one
     or two models of ten, so a process serving several of them holds one
     instance per distinct configuration rather than ten per profile.
     """
@@ -358,9 +438,6 @@ class TestShippedDelftHubProfile:
             if model_name in unchanged
         }
 
-    def test_should_give_grobid_features_to_its_grobid_header_model(self):
-        assert get_resolved_models(HUB_PROFILE)['header'].get('feature_flavour') == 'grobid'
-
     def test_should_override_at_least_one_model_with_a_hub_path(self):
         assert [
             model_name
@@ -383,3 +460,34 @@ class TestShippedDelftHubProfile:
             and get_engine_name_for_config(entry) != EngineNames.DELFT
         }
         assert not wrongly_served
+
+
+# Trained here on input written at the `grobid` flavour
+GROBID_FEATURES_TRAINED_HERE = (
+    ('reference_segmenter', '_grobid_090_grobid_only'),
+    ('citation', '/2026-12-01_CustomBidLSTM_CRF_grobid_090_scielo_preprints_ore_flex'),
+)
+
+
+def _get_trained_feature_flavour(model_name: str, model_path: str) -> str:
+    if model_path.startswith(GROBID_TRAINED_PATH_PREFIXES) or any(
+        model_name == name and model_path.endswith(suffix)
+        for name, suffix in GROBID_FEATURES_TRAINED_HERE
+    ):
+        return FEATURE_FLAVOUR_GROBID
+    return FEATURE_FLAVOUR_SCIENCEBEAM
+
+
+class TestShippedFeatureFlavours:
+    def test_should_name_the_features_each_model_was_trained_on(self):
+        wrong_flavours = {
+            (profile_name, model_name): entry.get('feature_flavour')
+            for profile_name in get_shipped_config()['sequence_model_profiles']
+            for model_name, entry in get_resolved_models(profile_name).items()
+            if model_name in FEATURE_FLAVOUR_MODEL_NAMES
+            and get_engine_name_for_config(entry) != EngineNames.LLM
+            and entry.get('feature_flavour') != _get_trained_feature_flavour(
+                model_name, entry['path']
+            )
+        }
+        assert not wrong_flavours

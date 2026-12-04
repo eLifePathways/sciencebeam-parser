@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Optional
-from unittest.mock import patch
+from typing import Optional, Tuple
+from unittest.mock import MagicMock, patch
 
 import pytest
 import yaml
 
 from benchmarks.judge_setup import prepare_judge
+from benchmarks.report_budget import COMMENT_BUDGET
 from benchmarks.score import (
     _build_field_sources,
     _doc_scores_from_dict,
@@ -201,6 +202,53 @@ class TestRenderReport:
         )
         assert "Type" in result
         assert "ulist" in result
+
+    def test_should_show_precision_and_recall_behind_each_f1(self):
+        aggregated = [
+            {
+                "scoring_type": "partial_ulist",
+                "scoring_method": "edit_sim",
+                "summary_scores": {
+                    "by-field": {
+                        "affiliation_text": {
+                            "scores": {"f1": 0.47, "precision": 0.31, "recall": 0.99}
+                        }
+                    }
+                },
+            }
+        ]
+        result = _render_report(
+            {"ore": {"n": 5, "aggregated": aggregated}},
+            ["affiliation_text"],
+            {"affiliation_text": "partial_ulist"},
+            None,
+        )
+        assert "edit_sim P / R" in result
+        assert "0.310 / 0.990" in result
+
+    def test_should_keep_precision_and_recall_out_of_a_budgeted_comment(self):
+        aggregated = [
+            {
+                "scoring_type": "partial_ulist",
+                "scoring_method": "edit_sim",
+                "summary_scores": {
+                    "by-field": {
+                        "affiliation_text": {
+                            "scores": {"f1": 0.47, "precision": 0.31, "recall": 0.99}
+                        }
+                    }
+                },
+            }
+        ]
+        result = _render_report(
+            {"ore": {"n": 5, "aggregated": aggregated}},
+            ["affiliation_text"],
+            {"affiliation_text": "partial_ulist"},
+            None,
+            budget=COMMENT_BUDGET,
+        )
+        assert "0.470" in result
+        assert "P / R" not in result
 
     def test_should_deduplicate_method_columns_across_scoring_types(self):
         aggregated = [
@@ -576,6 +624,84 @@ class TestAttributionIsNotScored:
             for score in without
             if score["scoring_method"] == "exact"
         )
+
+
+class TestTheDeclaredLanguage:
+    def _language_score(self, gold: bytes, predicted: bytes) -> dict:
+        scores = _score_pair(gold, predicted, ["language"], ["exact"], prepare_judge())
+        return scores[0]["match_score"]
+
+    def _predicted_tei(self, text_attributes: str) -> bytes:
+        return PREDICTED_TEI_1.format(encoding_desc="").replace(
+            "<text>", f"<text{text_attributes}>"
+        ).encode("utf-8")
+
+    def test_should_match_the_text_language_with_the_article_language(self):
+        match_score = self._language_score(
+            GOLD_JATS_1.replace(b"<article>", b'<article xml:lang="pt">'),
+            self._predicted_tei(' xml:lang="pt"'),
+        )
+        assert match_score["true_positive"] == 1
+
+    def test_should_miss_another_language(self):
+        match_score = self._language_score(
+            GOLD_JATS_1.replace(b"<article>", b'<article xml:lang="pt">'),
+            self._predicted_tei(' xml:lang="es"'),
+        )
+        assert match_score["true_positive"] == 0
+
+    def test_should_read_the_language_of_a_jats_prediction_from_its_article(self):
+        match_score = self._language_score(
+            GOLD_JATS_1.replace(b"<article>", b'<article xml:lang="pt">'),
+            GOLD_JATS_1.replace(b"<article>", b'<article xml:lang="pt">'),
+        )
+        assert match_score["true_positive"] == 1
+
+    def test_should_expect_nothing_where_the_gold_declares_no_language(self):
+        match_score = self._language_score(
+            GOLD_JATS_1, self._predicted_tei(' xml:lang="es"')
+        )
+        assert not match_score["expected_something"]
+
+
+class TestAnAffiliationScoredAsThePagePrintsIt:
+    """A label identifies an affiliation rather than naming it, and a gold that holds
+    the printed string as well as the parts it was built from says it twice."""
+
+    def _affiliation_scores(self, gold_aff: str, predicted_raw_affiliation: str) -> dict:
+        gold = GOLD_JATS_1.replace(b"<aff>Institute 1</aff>", gold_aff.encode("utf-8"))
+        predicted = PREDICTED_TEI_1.format(encoding_desc="").replace(
+            '<note type="raw_affiliation">Institute 1</note>',
+            predicted_raw_affiliation,
+        ).encode("utf-8")
+        scores = _score_pair(
+            gold, predicted, ["affiliation_text"], ["exact"], prepare_judge(),
+            scoring_types_by_field_map={"affiliation_text": ["partial_ulist"]},
+        )
+        return scores[0]["match_score"]
+
+    def test_should_match_where_only_the_labels_differ(self):
+        match_score = self._affiliation_scores(
+            "<aff><label>1</label>Institute 1</aff>",
+            '<note type="raw_affiliation"><label>2</label>Institute 1</note>',
+        )
+        assert match_score["true_positive"] == 1
+
+    def test_should_read_the_gold_from_the_printed_string(self):
+        match_score = self._affiliation_scores(
+            '<aff><institution content-type="original">Institute 1</institution>'
+            '<institution content-type="orgname">Institute 1</institution>'
+            "<country>Nowhere</country></aff>",
+            '<note type="raw_affiliation">Institute 1</note>',
+        )
+        assert match_score["true_positive"] == 1
+
+    def test_should_read_the_whole_gold_where_there_is_no_printed_string(self):
+        match_score = self._affiliation_scores(
+            '<aff><institution content-type="orgname">Institute 1</institution></aff>',
+            '<note type="raw_affiliation">Institute 1</note>',
+        )
+        assert match_score["true_positive"] == 1
 
 
 class TestATitleScoredWithAndWithoutItsCase:
@@ -1065,3 +1191,179 @@ class TestScoringAJatsPredictionCarryingVariants:
         assert scores["abstract"] < 0.5
         assert scores["abstract_anywhere"] < 0.5
         assert scores["abstract_any_language"] == 1.0
+
+
+REFERENCE_ONE = "Quill A. Tidal rhythms in imaginary estuaries. J Invented Sci. 2001;3:1-9."
+REFERENCE_TWO = (
+    "Harrow B, Lantern C. Foraging by moonlight in an invented marsh. Fict Ecol. 2004;7:10-19."
+)
+REFERENCE_THREE = (
+    "Mossgrove D. A field guide to unreal wading birds. Nowhere: Imaginary Press; 2010."
+)
+
+REFERENCE_LIST_GOLD_JATS = f"""<article><back><ref-list>
+<ref><label>1</label><mixed-citation>{REFERENCE_ONE}</mixed-citation>
+<element-citation><person-group><name><surname>Quill</surname></name></person-group>
+<article-title>Tidal rhythms in imaginary estuaries</article-title></element-citation></ref>
+<ref><label>2</label><mixed-citation>{REFERENCE_TWO}</mixed-citation></ref>
+<ref><label>3</label><mixed-citation>{REFERENCE_THREE}</mixed-citation></ref>
+</ref-list></back></article>""".encode()
+
+
+def _tei_references(*raw_references: str) -> bytes:
+    bibl = "".join(
+        f'<biblStruct><note type="raw_reference">{raw}</note></biblStruct>'
+        for raw in raw_references
+    )
+    return (
+        '<TEI xmlns="http://www.tei-c.org/ns/1.0"><text><back><div><listBibl>'
+        f"{bibl}</listBibl></div></back></text></TEI>"
+    ).encode()
+
+
+class TestScoringTheDivisionOfTheReferenceList:
+    """What the shipped configuration makes of a reference list cut into the wrong
+    references."""
+
+    def _scores(self, predicted: bytes) -> dict:
+        with open("benchmarks/eval.yml", encoding="utf-8") as config_file:
+            config = yaml.safe_load(config_file)
+        per_field = config["scoring"]["per_field"]
+        fields = ["reference_count", "reference_count_exact", "reference_text"]
+        doc_scores = _score_pair(
+            REFERENCE_LIST_GOLD_JATS, predicted, fields, ["exact", "levenshtein"],
+            prepare_judge(),
+            scoring_types_by_field_map={f: [per_field[f]["type"]] for f in fields},
+            field_sources=_build_field_sources(fields, per_field),
+        )
+        return {
+            (score["field_name"], score["scoring_method"]): (
+                score["match_score"]["true_positive"],
+                score["match_score"]["false_positive"],
+                score["match_score"]["false_negative"],
+            )
+            for score in doc_scores
+        }
+
+    def test_should_match_a_reference_given_twice_in_the_gold_and_in_another_order(self):
+        scores = self._scores(_tei_references(REFERENCE_THREE, REFERENCE_TWO, REFERENCE_ONE))
+        assert scores[("reference_text", "levenshtein")] == (3, 0, 0)
+        assert scores[("reference_count", "exact")] == (3, 0, 0)
+        assert scores[("reference_count_exact", "exact")] == (1, 0, 0)
+
+    def test_should_count_two_references_run_together_as_one_missed(self):
+        scores = self._scores(
+            _tei_references(REFERENCE_ONE, f"{REFERENCE_TWO} {REFERENCE_THREE}")
+        )
+        assert scores[("reference_count", "exact")] == (2, 0, 1)
+        assert scores[("reference_count_exact", "exact")] == (0, 1, 1)
+        assert scores[("reference_text", "levenshtein")] == (1, 1, 1)
+
+
+class TestSingleVariantReportBudget:
+    CORPORA = [f"corpus_{i}" for i in range(8)]
+
+    def _results(self):
+        aggregated = [{
+            "scoring_type": "string",
+            "scoring_method": "levenshtein",
+            "summary_scores": {
+                "by-field": {f"field_{i}": {"scores": {"f1": 0.5}} for i in range(12)}
+            },
+        }]
+        return {
+            corpus: {"n": 5, "aggregated": aggregated} for corpus in self.CORPORA
+        }
+
+    def _report(self, budget=None, location=""):
+        fields = [f"field_{i}" for i in range(12)]
+        return _render_report(
+            self._results(), fields, {field: "string" for field in fields}, None,
+            budget, location,
+        )
+
+    def test_the_full_report_carries_every_corpus(self):
+        report = self._report()
+        for corpus in self.CORPORA:
+            assert f"### {corpus} " in report
+
+    def test_the_budgeted_report_stays_within_it(self):
+        assert len(self._report(budget=3000)) <= 3000
+
+    def test_the_budgeted_report_names_what_it_dropped(self):
+        report = self._report(budget=3000, location="in the [job summary](http://x/1)")
+        dropped = [c for c in self.CORPORA if f"### {c} " not in report]
+        assert dropped
+        assert ", ".join(dropped) in report
+        assert "The full report is in the [job summary](http://x/1)." in report
+
+
+class TestScoringLimitedToTheModeDocuments:
+    def test_only_the_given_documents_are_scored(self, tmp_path: Path):
+        run_dir = tmp_path / "run"
+        for record_id in ("d1", "d2"):
+            pred = run_dir / "predictions" / "c" / f"{record_id}.tei.xml"
+            pred.parent.mkdir(parents=True, exist_ok=True)
+            pred.write_text("<TEI/>")
+            gold = tmp_path / "data" / "train" / "c" / f"{record_id}.jats.xml"
+            gold.parent.mkdir(parents=True, exist_ok=True)
+            gold.write_text("<article/>")
+        config = {
+            "dataset": {"splits": {"train": {"c": {"file": "c.parquet"}}}},
+            "fields": ["title"],
+            "scoring": {"default_methods": ["exact"]},
+        }
+        score = {
+            "field_name": "title", "scoring_type": "string", "scoring_method": "exact",
+            "match_score": {"true_positive": 1, "false_positive": 0, "false_negative": 0},
+        }
+        with patch("benchmarks.score.prepare_judge"), \
+                patch("benchmarks.score._score_pair", return_value=[score]):
+            run_score(config, run_dir, tmp_path / "data", out_path=None,
+                      split_override="train", record_ids={("c", "d1")})
+        summary = json.loads((run_dir / "summary.json").read_text())
+        assert summary["scored_documents"] == {"c": ["d1"]}
+        assert summary["corpora"]["c"]["n"] == 1
+
+
+class TestScoringOneFormat:
+    CONFIG = {
+        "dataset": {"splits": {"train": {"c": {"file": "c.parquet"}}}},
+        "fields": ["title"],
+        "scoring": {"default_methods": ["exact"]},
+    }
+    SCORE = {
+        "field_name": "title", "scoring_type": "string", "scoring_method": "exact",
+        "match_score": {"true_positive": 1, "false_positive": 0, "false_negative": 0},
+    }
+
+    def _run(self, tmp_path: Path, names, **kwargs) -> Tuple[dict, MagicMock]:
+        run_dir = tmp_path / "run"
+        for name in names:
+            pred = run_dir / "predictions" / "c" / name
+            pred.parent.mkdir(parents=True, exist_ok=True)
+            pred.write_text(name)
+            gold = tmp_path / "data" / "train" / "c" / f"{name.split('.')[0]}.jats.xml"
+            gold.parent.mkdir(parents=True, exist_ok=True)
+            gold.write_text("<article/>")
+        with patch("benchmarks.score.prepare_judge"), \
+                patch("benchmarks.score._score_pair", return_value=[self.SCORE]) as score_pair:
+            run_score(self.CONFIG, run_dir, tmp_path / "data", out_path=None,
+                      split_override="train", **kwargs)
+        return json.loads((run_dir / "summary.json").read_text()), score_pair
+
+    def test_should_score_each_record_once_in_the_named_format(self, tmp_path: Path):
+        summary, score_pair = self._run(
+            tmp_path, ["d1.tei.xml", "d1.jats.xml", "d2.tei.xml"], prediction_format="jats"
+        )
+        assert summary["scored_documents"] == {"c": ["d1"]}
+        assert summary["prediction_format"] == "jats"
+        assert [call.args[1] for call in score_pair.call_args_list] == [b"d1.jats.xml"]
+
+    def test_should_name_the_format_every_prediction_shares(self, tmp_path: Path):
+        summary, _ = self._run(tmp_path, ["d1.tei.xml", "d2.tei.xml"])
+        assert summary["prediction_format"] == "tei"
+
+    def test_should_name_no_format_where_records_differ(self, tmp_path: Path):
+        summary, _ = self._run(tmp_path, ["d1.tei.xml", "d2.jats.xml"])
+        assert "prediction_format" not in summary

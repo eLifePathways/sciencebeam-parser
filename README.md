@@ -53,9 +53,9 @@ For example `SCIENCEBEAM_PARSER__LOGGING__HANDLERS__LOG_FILE__LEVEL` would overr
 Generally, resources and models are loaded on demand, depending on the `preload_on_startup` configuration option (`SCIENCEBEAM_PARSER__PRELOAD_ON_STARTUP` environment variable).
 Models will be loaded "eagerly" at startup, by setting the configuration option to `true`.
 
-Which models are used is decided by the `profile`, and a request may name another one — see [Profiles](doc/profiles.md).
+Which models are used is decided by the `profile`, and a request may name another one — see [Profiles](docs/profiles.md).
 
-No browser page on another origin may call the API as shipped; a deployment names the origins it answers — see [Cross-origin requests](doc/cors.md).
+No browser page on another origin may call the API as shipped; a deployment names the origins it answers — see [Cross-origin requests](docs/cors.md).
 
 #### Sequence models from the Hugging Face Hub
 
@@ -80,16 +80,15 @@ folder of files.
 
 The shipped `delft_hub` profile serves the models published to the Hub today (`header`,
 `affiliation_address`, `name_header`, `name_citation`, `reference_segmenter` and `citation`),
-taking the rest from `grobid_crf_0_9_0`:
+taking the rest from `grobid_crf`:
 
 ```bash
 export SCIENCEBEAM_PARSER__PROFILE=delft_hub
 ```
 
-A model trained by GROBID expects the features GROBID computes, which differ in places from the
-ones the biorxiv models were trained on. A model entry says which it was trained with, through
-`feature_flavour` (`sciencebeam`, the default, or `grobid`); `delft_hub` sets `grobid` on its
-header model. So far only the header model reads it.
+Each header and citation model entry names the features it was trained on, through
+`feature_flavour`: `grobid` for a model GROBID trained, `sciencebeam` for one trained here, whose
+features differ from GROBID's in places. An entry without it gets `grobid`.
 
 Authors are read off the name model's labels the way GROBID 0.9.1 reads them. A marker closes
 the author it follows, and a second title, forename or surname starts a new author. An author
@@ -387,8 +386,9 @@ Non-release builds are available with the `_unstable` image suffix, e.g. `ghcr.i
 ## See also
 
 * [Architecture](ARCHITECTURE.md)
-* [Python API](doc/python_library.md)
-* [Profiles](doc/profiles.md)
-* [Training](doc/training.md)
-* [Benchmarks](doc/benchmarks.md)
-* [LLM engine](doc/llm_engine.md)
+* [Python API](docs/python_library.md)
+* [Profiles](docs/profiles.md)
+* [Training](docs/training.md)
+* [Abstracts](docs/abstracts.md)
+* [Benchmarks](docs/benchmarks.md)
+* [LLM engine](docs/llm_engine.md)

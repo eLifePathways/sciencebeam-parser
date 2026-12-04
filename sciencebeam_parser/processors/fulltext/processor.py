@@ -1,5 +1,4 @@
 import logging
-import multiprocessing
 from typing import (
     Iterable,
     Iterator,
@@ -57,7 +56,13 @@ from sciencebeam_parser.document.semantic_document import (
     T_SemanticRawNameList
 )
 from sciencebeam_parser.document.tei_document import TeiDocument, get_tei_for_semantic_document
-from sciencebeam_parser.document.layout_document import LayoutDocument
+from sciencebeam_parser.document.dehyphenation import get_dehyphenate_block
+from sciencebeam_parser.document.layout_document import (
+    LayoutBlock,
+    LayoutDocument,
+    LayoutLink,
+    LayoutToken
+)
 from sciencebeam_parser.document.layout_noise_filter import (
     NOISE_ACTION_RELABEL,
     LayoutNoiseFilterConfig,
@@ -69,12 +74,23 @@ from sciencebeam_parser.models.segmentation.model import SegmentationModel
 from sciencebeam_parser.models.header.model import HeaderModel
 from sciencebeam_parser.models.name.model import NameModel
 from sciencebeam_parser.models.name.deduplicate import get_deduplicated_authors
+from sciencebeam_parser.models.name.extract import split_name_lists_at_et_al
 from sciencebeam_parser.models.affiliation_address.model import AffiliationAddressModel
 from sciencebeam_parser.models.fulltext.model import FullTextModel
 from sciencebeam_parser.models.figure.model import FigureModel
 from sciencebeam_parser.models.table.model import TableModel
-from sciencebeam_parser.models.reference_segmenter.model import ReferenceSegmenterModel
+from sciencebeam_parser.models.reference_segmenter.model import (
+    ReferenceSegmenterModel,
+    iter_reference_entity_blocks
+)
 from sciencebeam_parser.models.citation.model import CitationModel
+from sciencebeam_parser.models.citation.extract import (
+    FragmentLinkDoi,
+    validate_fragment_link_doi
+)
+from sciencebeam_parser.processors.fulltext.reference_links import (
+    give_fragment_link_dois_to_previous_references
+)
 from sciencebeam_parser.processors.ref_matching import (
     ChainedContentIdMatcher,
     ContentIdMatcher,
@@ -91,6 +107,7 @@ from sciencebeam_parser.processors.graphic_matching import (
     GraphicRelatedBlockTextGraphicMatcher,
     OpticalCharacterRecognitionGraphicMatcher
 )
+from sciencebeam_parser.external.pdfium.renderer import PdfRenderWorkerPool
 from sciencebeam_parser.processors.graphic_regions import (
     get_layout_document_with_graphic_regions
 )
@@ -118,6 +135,7 @@ NOISE_SEGMENTATION_LABEL = '<page>'
 class FullTextProcessorDocumentContext(NamedTuple):
     pdf_path: Optional[str] = None
     temp_dir: Optional[str] = None
+    render_worker_pool: Optional[PdfRenderWorkerPool] = None
 
 
 def get_cv_document_graphic_provider(
@@ -131,6 +149,7 @@ def get_cv_document_graphic_provider(
     )
     assert context.pdf_path
     assert context.temp_dir
+    assert context.render_worker_pool is not None
     return ComputerVisionDocumentGraphicProvider(
         cv_model,
         iter_pdf_document_page_images(
@@ -138,7 +157,7 @@ def get_cv_document_graphic_provider(
             output_dir=context.temp_dir,
             page_numbers=page_numbers,
             dpi=cv_render_dpi,
-            thread_count=multiprocessing.cpu_count()
+            pool=context.render_worker_pool
         ),
         temp_dir=context.temp_dir
     )
@@ -155,6 +174,9 @@ class FullTextProcessor:
         self.app_features_context = app_features_context
         if not config:
             config = FullTextProcessorConfig()
+        validate_fragment_link_doi(
+            config.references.fragment_link_doi, config.references.kept_by_any_of
+        )
         self.config = config
 
     @property
@@ -239,43 +261,45 @@ class FullTextProcessor:
             '<header>'
         ).remove_empty_blocks()
         document = SemanticDocument()
-        if self.config.extract_front:
+        if self.config.extract.front:
             self._process_header_layout_document(
                 header_layout_document=header_layout_document,
-                semantic_document=document
+                semantic_document=document,
+                layout_document=layout_document
             )
 
-        if self.config.extract_body_sections:
+        if self.config.extract.body_sections:
             self._update_semantic_section_using_segmentation_result_and_fulltext_model(
                 document.body_section,
                 segmentation_label_result,
                 '<body>',
                 SemanticSectionTypes.OTHER
             )
-        if self.config.extract_acknowledgements:
+        if self.config.extract.acknowledgements:
             self._update_semantic_section_using_segmentation_result_and_fulltext_model(
                 document.back_section,
                 segmentation_label_result,
                 '<acknowledgement>',
                 SemanticSectionTypes.ACKNOWLEDGEMENT
             )
-        if self.config.extract_back_sections:
+        if self.config.extract.back_sections:
             self._update_semantic_section_using_segmentation_result_and_fulltext_model(
                 document.back_section,
                 segmentation_label_result,
                 '<annex>',
                 SemanticSectionTypes.OTHER
             )
-        if self.config.extract_references:
+        if self.config.extract.references:
             self._extract_raw_references_from_segmentation(
                 semantic_document=document,
                 segmentation_label_result=segmentation_label_result
             )
-        if self.config.extract_citation_fields:
+        if self.config.extract.reference_fields:
             self._extract_reference_fields_from_raw_references(
-                semantic_document=document
+                semantic_document=document,
+                links=list(layout_document.iter_all_links())
             )
-            if self.config.extract_citation_authors or self.config.extract_citation_editors:
+            if self.config.extract.reference_authors or self.config.extract.reference_editors:
                 self._extract_reference_name_lists_from_raw_references(
                     semantic_document=document
                 )
@@ -292,7 +316,7 @@ class FullTextProcessor:
                     )
                 )
             ]))
-        if self.config.extract_figure_fields:
+        if self.config.extract.figure_fields:
             self._extract_figure_fields_from_raw_figures(semantic_document=document)
             figures = list(document.iter_by_type_recursively(SemanticFigure))
             figure_citations = list(document.iter_by_type_recursively(SemanticFigureCitation))
@@ -300,7 +324,7 @@ class FullTextProcessor:
             self._assign_target_content_ids(figure_citations, SimpleContentIdMatcher(
                 self._get_semantic_content_text_by_content_id(figures, SemanticLabel)
             ))
-        if self.config.extract_table_fields:
+        if self.config.extract.table_fields:
             self._extract_table_fields_from_raw_tables(semantic_document=document)
             tables = list(document.iter_by_type_recursively(SemanticTable))
             table_citations = list(document.iter_by_type_recursively(SemanticTableCitation))
@@ -313,7 +337,7 @@ class FullTextProcessor:
                 layout_block=nb.block,
                 note_type=nb.note_type
             ))
-        if self.config.extract_graphic_bounding_boxes:
+        if self.config.extract.graphics:
             self._process_graphics(
                 document=document,
                 layout_document=layout_document,
@@ -324,7 +348,8 @@ class FullTextProcessor:
     def _process_header_layout_document(
         self,
         header_layout_document: LayoutDocument,
-        semantic_document: SemanticDocument
+        semantic_document: SemanticDocument,
+        layout_document: LayoutDocument
     ):
         LOGGER.debug('header_layout_document: %s', header_layout_document)
         if not header_layout_document.pages:
@@ -339,12 +364,15 @@ class FullTextProcessor:
         )
         self.header_model.update_semantic_document_with_entity_blocks(
             semantic_document, entity_blocks,
-            abstracts_mode=self.config.abstracts_mode,
-            titles_mode=self.config.titles_mode
+            select_abstracts=self.config.front.select_abstracts,
+            select_titles=self.config.front.select_titles,
+            split_titles_by_language=self.config.front.split_titles_by_language,
+            join_abstract_continuations=self.config.front.join_abstract_continuations,
+            dehyphenate_block=get_dehyphenate_block(layout_document, self.config.front.dehyphenate)
         )
-        if self.config.extract_authors:
+        if self.config.extract.front_authors:
             self._process_raw_authors(semantic_document.front)
-        if self.config.extract_affiliations:
+        if self.config.extract.front_affiliations:
             self._process_raw_affiliations(semantic_document)
 
     def _preprocess_layout_graphics(
@@ -368,7 +396,7 @@ class FullTextProcessor:
         semantic_graphics = list(
             document_graphic_provider.iter_semantic_graphic_for_layout_document(
                 layout_document,
-                extract_graphic_assets=self.config.extract_graphic_assets
+                extract_graphic_assets=self.config.extract.graphic_assets
             )
         )
         if not semantic_graphics:
@@ -395,8 +423,9 @@ class FullTextProcessor:
             layout_document,
             config=self.config.graphic_regions,
             temp_dir=context.temp_dir,
-            require_file=self.config.extract_graphic_assets,
-            pdf_path=context.pdf_path
+            require_file=self.config.extract.graphic_assets,
+            pdf_path=context.pdf_path,
+            render_worker_pool=context.render_worker_pool
         )
         candidate_semantic_content_list = list(
             document.iter_by_types_recursively((SemanticFigure, SemanticTable,))
@@ -413,7 +442,7 @@ class FullTextProcessor:
                     )
                 ).iter_semantic_graphic_for_layout_document(
                     layout_document,
-                    extract_graphic_assets=self.config.extract_graphic_assets
+                    extract_graphic_assets=self.config.extract.graphic_assets
                 )
             ),
             candidate_semantic_content_list=candidate_semantic_content_list,
@@ -516,7 +545,7 @@ class FullTextProcessor:
                 continue
             result_content.append(semantic_content)
         if raw_authors:
-            if self.config.merge_raw_authors:
+            if self.config.front.merge_author_blocks:
                 raw_authors_layout_documents = [
                     LayoutDocument.for_blocks([
                         block
@@ -543,11 +572,11 @@ class FullTextProcessor:
                 for parsed in parsed_per_block
                 for semantic_content in parsed
             ]
-            if self.config.deduplicate_raw_authors:
+            if self.config.front.deduplicate_authors:
                 parsed_authors = get_deduplicated_authors(
                     parsed_authors,
                     allow_abbreviated_names=(
-                        self.config.deduplicate_raw_authors_use_initial_fallback
+                        self.config.front.deduplicate_authors_by_initials
                     )
                 )
             result_content.extend(parsed_authors)
@@ -608,17 +637,21 @@ class FullTextProcessor:
         LOGGER.debug('labeled_layout_tokens: %r', labeled_layout_tokens)
         semantic_content_iterable = (
             self.reference_segmenter_model
-            .iter_semantic_content_for_labeled_layout_tokens(labeled_layout_tokens)
+            .iter_semantic_content_for_entity_blocks(iter_reference_entity_blocks(
+                labeled_layout_tokens,
+                keep_other_text_in_references=self.config.references.keep_other_text
+            ))
         )
         reference_list = SemanticReferenceList(list(semantic_content_iterable))
         semantic_document.back_section.add_content(reference_list)
 
-    def _iter_parse_semantic_references(
+    def _parse_semantic_references(
         self,
-        semantic_raw_references: List[SemanticRawReference]
-    ) -> Iterable[Union[SemanticReference, SemanticInvalidReference]]:
+        semantic_raw_references: List[SemanticRawReference],
+        links: Sequence[LayoutLink] = ()
+    ) -> List[Union[SemanticReference, SemanticInvalidReference]]:
         layout_documents = [
-            LayoutDocument.for_blocks([semantic_raw_reference.merged_block])
+            self.citation_model.get_layout_document_for_raw_reference(semantic_raw_reference)
             for semantic_raw_reference in semantic_raw_references
         ]
         labeled_layout_tokens_list = (
@@ -629,6 +662,7 @@ class FullTextProcessor:
             )
         )
         LOGGER.debug('labeled_layout_tokens_list: %r', labeled_layout_tokens_list)
+        refs: List[Union[SemanticReference, SemanticInvalidReference]] = []
         for labeled_layout_tokens, semantic_raw_reference in zip(
             labeled_layout_tokens_list, semantic_raw_references
         ):
@@ -636,20 +670,27 @@ class FullTextProcessor:
                 self.citation_model
                 .iter_semantic_content_for_labeled_layout_tokens(
                     labeled_layout_tokens,
-                    semantic_raw_reference=semantic_raw_reference
+                    semantic_raw_reference=semantic_raw_reference,
+                    reference_kept_by_any_of=self.config.references.kept_by_any_of,
+                    links=links,
+                    fragment_link_doi=self.config.references.fragment_link_doi,
+                    select_titles=self.config.references.select_titles,
+                    select_dois=self.config.references.select_dois
                 )
             )
             ref: Optional[Union[SemanticReference, SemanticInvalidReference]] = None
             for semantic_content in semantic_content_iterable:
                 if isinstance(semantic_content, (SemanticReference, SemanticInvalidReference)):
                     ref = semantic_content
-            if not ref:
+            if ref is None:
                 raise AssertionError('no semantic reference extracted')
-            yield ref
+            refs.append(ref)
+        return refs
 
     def _extract_reference_fields_from_raw_references(
         self,
-        semantic_document: SemanticDocument
+        semantic_document: SemanticDocument,
+        links: Sequence[LayoutLink] = ()
     ):
         reference_lists = list(semantic_document.back_section.iter_by_type(
             SemanticReferenceList
@@ -659,9 +700,10 @@ class FullTextProcessor:
             for reference_list in reference_lists
             for raw_reference in reference_list.iter_by_type(SemanticRawReference)
         ]
-        semantic_references = list(self._iter_parse_semantic_references(
-            semantic_raw_references
-        ))
+        semantic_references = self._parse_semantic_references(
+            semantic_raw_references,
+            links=links
+        )
         LOGGER.debug('semantic_references: %r', semantic_references)
         semantic_reference_by_semantic_raw_reference_id = {
             id(semantic_raw_reference): semantic_reference
@@ -674,6 +716,18 @@ class FullTextProcessor:
             semantic_reference_by_semantic_raw_reference_id.keys()
         )
         for reference_list in reference_lists:
+            if self.config.references.fragment_link_doi != FragmentLinkDoi.OWN_REFERENCE:
+                give_fragment_link_dois_to_previous_references(
+                    [
+                        (semantic_content, semantic_reference_by_semantic_raw_reference_id[
+                            id(semantic_content)
+                        ])
+                        if isinstance(semantic_content, SemanticRawReference)
+                        else semantic_content
+                        for semantic_content in reference_list
+                    ],
+                    links
+                )
             updated_content: List[SemanticContentWrapper] = []
             for semantic_content in reference_list:
                 if isinstance(semantic_content, SemanticRawReference):
@@ -687,32 +741,54 @@ class FullTextProcessor:
 
     def _iter_parse_semantic_name_lists(
         self,
-        semantic_raw_name_lists: Sequence[T_SemanticRawNameList],
+        semantic_raw_name_lists_by_reference: Sequence[Sequence[T_SemanticRawNameList]],
         name_type: Type[T_SemanticName]
     ) -> Iterable[Tuple[T_SemanticRawNameList, List[SemanticContentWrapper]]]:
-        layout_documents = [
-            LayoutDocument.for_blocks([semantic_raw_name_list.merged_block])
-            for semantic_raw_name_list in semantic_raw_name_lists
-        ]
-        labeled_layout_tokens_list = (
+        semantic_raw_name_lists: List[T_SemanticRawNameList] = []
+        name_tokens_list: List[List[LayoutToken]] = []
+        other_tokens_list: List[List[LayoutToken]] = []
+        for reference_raw_name_lists in semantic_raw_name_lists_by_reference:
+            split_token_lists = split_name_lists_at_et_al([
+                list(semantic_raw_name_list.merged_block.iter_all_tokens())
+                for semantic_raw_name_list in reference_raw_name_lists
+            ])
+            for semantic_raw_name_list, (name_tokens, other_tokens) in zip(
+                reference_raw_name_lists, split_token_lists
+            ):
+                semantic_raw_name_lists.append(semantic_raw_name_list)
+                name_tokens_list.append(name_tokens)
+                other_tokens_list.append(other_tokens)
+        labeled_layout_tokens_list = list(
             self.name_citation_model
             .predict_labels_for_layout_documents(
-                layout_documents,
+                [
+                    LayoutDocument.for_blocks([LayoutBlock.for_tokens(name_tokens)])
+                    for name_tokens in name_tokens_list
+                    if name_tokens
+                ],
                 app_features_context=self.app_features_context
             )
         )
-        LOGGER.debug('labeled_layout_tokens_list: %r', labeled_layout_tokens_list)
-        for labeled_layout_tokens, semantic_raw_name_list in zip(
-            labeled_layout_tokens_list, semantic_raw_name_lists
+        labeled_index = 0
+        for semantic_raw_name_list, name_tokens, other_tokens in zip(
+            semantic_raw_name_lists, name_tokens_list, other_tokens_list
         ):
-            semantic_content_iterable = (
-                self.name_citation_model
-                .iter_semantic_content_for_labeled_layout_tokens(
-                    labeled_layout_tokens,
-                    name_type=name_type
+            content_list: List[SemanticContentWrapper] = []
+            if name_tokens:
+                content_list.extend(
+                    self.name_citation_model
+                    .iter_semantic_content_for_labeled_layout_tokens(
+                        labeled_layout_tokens_list[labeled_index],
+                        name_type=name_type
+                    )
                 )
-            )
-            yield semantic_raw_name_list, list(semantic_content_iterable)
+                labeled_index += 1
+            if other_tokens:
+                content_list.append(SemanticNote(
+                    layout_block=LayoutBlock.for_tokens(other_tokens),
+                    note_type='O'
+                ))
+            yield semantic_raw_name_list, content_list
 
     def _extract_reference_name_lists_from_raw_references(
         self,
@@ -726,32 +802,34 @@ class FullTextProcessor:
             for reference_list in reference_lists
             for ref in reference_list.iter_by_type(SemanticReference)
         ]
-        if self.config.extract_citation_authors:
-            raw_authors = [
-                raw_author
+        if self.config.extract.reference_authors:
+            raw_authors_by_reference = [
+                list(ref.iter_by_type(SemanticRawAuthors))
                 for ref in ref_list
-                for raw_author in ref.iter_by_type(SemanticRawAuthors)
             ]
         else:
-            raw_authors = []
-        if self.config.extract_citation_editors:
-            raw_editors = [
-                raw_author
+            raw_authors_by_reference = []
+        if self.config.extract.reference_editors:
+            raw_editors_by_reference = [
+                list(ref.iter_by_type(SemanticRawEditors))
                 for ref in ref_list
-                for raw_author in ref.iter_by_type(SemanticRawEditors)
             ]
         else:
-            raw_editors = []
+            raw_editors_by_reference = []
         content_list_by_raw_author_id = {
             id(raw_author): content_list
             for raw_author, content_list in (
-                self._iter_parse_semantic_name_lists(raw_authors, name_type=SemanticAuthor)
+                self._iter_parse_semantic_name_lists(
+                    raw_authors_by_reference, name_type=SemanticAuthor
+                )
             )
         }
         content_list_by_raw_editor_id = {
             id(raw_author): content_list
             for raw_author, content_list in (
-                self._iter_parse_semantic_name_lists(raw_editors, name_type=SemanticEditor)
+                self._iter_parse_semantic_name_lists(
+                    raw_editors_by_reference, name_type=SemanticEditor
+                )
             )
         }
         LOGGER.debug(
@@ -765,14 +843,14 @@ class FullTextProcessor:
         for reference_list in reference_lists:
             for semantic_content in reference_list:
                 if isinstance(semantic_content, SemanticReference):
-                    if self.config.extract_citation_authors:
+                    if self.config.extract.reference_authors:
                         semantic_content.flat_map_inplace_by_type(
                             SemanticRawAuthors,
                             lambda raw_author: content_list_by_raw_author_id[
                                 id(raw_author)
                             ]
                         )
-                    if self.config.extract_citation_editors:
+                    if self.config.extract.reference_editors:
                         semantic_content.flat_map_inplace_by_type(
                             SemanticRawEditors,
                             lambda raw_editor: content_list_by_raw_editor_id[

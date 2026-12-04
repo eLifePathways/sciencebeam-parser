@@ -1,3 +1,7 @@
+from typing import List
+
+import pytest
+
 from sciencebeam_parser.document.semantic_document import (
     SemanticAbstract,
     SemanticFront,
@@ -6,20 +10,27 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticRawAffiliationAddress,
     SemanticTitle
 )
+from sciencebeam_parser.document.dehyphenation import (
+    DehyphenateMode,
+    get_dehyphenate_block
+)
 from sciencebeam_parser.document.layout_document import (
     LOGGER,
     LayoutBlock,
+    LayoutDocument,
     LayoutFont,
     LayoutLine,
     LayoutLineMeta,
+    LayoutPage,
+    LayoutPageCoordinates,
     LayoutToken,
     join_layout_tokens
 )
 
 from sciencebeam_parser.models.header.extract import (
     AbstractsMode,
-    TitlesMode,
     HeaderSemanticExtractor,
+    TitlesMode,
     _split_trailing_title_punct,
     get_cleaned_abstract_text,
     get_cleaned_abstract_layout_block,
@@ -314,6 +325,219 @@ class TestIterTitlesSplitByLanguageAmongTheDocumentsLanguages:
         assert len(titles) == 1
 
 
+def _get_abstract_block(text: str, page_number: int) -> LayoutBlock:
+    coordinates = LayoutPageCoordinates(
+        x=0, y=0, width=1, height=1, page_number=page_number
+    )
+    return LayoutBlock(lines=[
+        LayoutLine(tokens=[
+            token._replace(coordinates=coordinates) for token in line.tokens
+        ])
+        for line in LayoutBlock.for_text(text).lines
+    ])
+
+
+def _get_abstracts(entity_tokens, **kwargs) -> List[str]:
+    front = SemanticFront(list(
+        HeaderSemanticExtractor().iter_semantic_content_for_entity_blocks(
+            entity_tokens, **kwargs
+        )
+    ))
+    return [abstract.get_text() for abstract in front.iter_by_type(SemanticAbstract)]
+
+
+class TestHeaderSemanticExtractorAbstractHeading:
+    def _get_headings(self, entity_tokens, **kwargs):
+        front = SemanticFront(list(
+            HeaderSemanticExtractor().iter_semantic_content_for_entity_blocks(
+                entity_tokens, **kwargs
+            )
+        ))
+        return [
+            abstract.heading_block.text if abstract.heading_block is not None else None
+            for abstract in front.iter_by_type(SemanticAbstract)
+        ]
+
+    def test_should_carry_the_heading_labelled_above_the_abstract(self):
+        assert self._get_headings([
+            ('O', LayoutBlock.for_text('Plain language summary')),
+            ('<abstract>', LayoutBlock.for_text(ABSTRACT_1))
+        ]) == ['Plain language summary']
+
+    def test_should_take_the_heading_from_the_last_line_above_the_abstract(self):
+        heading_block = LayoutBlock(lines=[
+            LayoutBlock.for_text('Word Count: 1,215').lines[0],
+            LayoutBlock.for_text('ABSTRACT').lines[0]
+        ])
+        assert self._get_headings([
+            ('O', heading_block),
+            ('<abstract>', LayoutBlock.for_text(ABSTRACT_1))
+        ]) == ['ABSTRACT']
+
+    def test_should_keep_the_heading_where_abstracts_are_merged_by_language(self):
+        assert self._get_headings([
+            ('O', LayoutBlock.for_text('Abstract')),
+            ('<abstract>', LayoutBlock.for_text(
+                'This study examines the way in which the words of a language'
+                ' are used by the people who speak it.'
+            )),
+            ('<abstract>', LayoutBlock.for_text(
+                'The results show that the words of a language are used in the'
+                ' way that the people who speak it expect them to be.'
+            ))
+        ], select_abstracts=AbstractsMode.MERGED_BY_LANGUAGE) == ['Abstract']
+
+    def test_should_carry_no_heading_where_the_line_above_carries_no_letter(self):
+        assert self._get_headings([
+            ('O', LayoutBlock.for_text('1 .')),
+            ('<abstract>', LayoutBlock.for_text(ABSTRACT_1))
+        ]) == [None]
+
+    def test_should_carry_no_heading_where_the_block_above_is_too_long(self):
+        assert self._get_headings([
+            ('O', LayoutBlock.for_text(
+                'This manuscript was compiled on the fourth of July in the year'
+            )),
+            ('<abstract>', LayoutBlock.for_text(ABSTRACT_1))
+        ]) == [None]
+
+    def test_should_carry_no_heading_where_another_label_sits_above(self):
+        assert self._get_headings([
+            ('<title>', LayoutBlock.for_text(TITLE_1)),
+            ('<abstract>', LayoutBlock.for_text(ABSTRACT_1))
+        ]) == [None]
+
+
+def _get_titles(entity_tokens, **kwargs) -> List[str]:
+    front = SemanticFront(list(
+        HeaderSemanticExtractor().iter_semantic_content_for_entity_blocks(
+            entity_tokens, **kwargs
+        )
+    ))
+    return [title.get_text() for title in front.iter_by_type(SemanticTitle)]
+
+
+def _get_lines_block(*lines: str) -> LayoutBlock:
+    return LayoutBlock(lines=[
+        LayoutLine.for_text(text, line_meta=LayoutLineMeta(line_id=index))
+        for index, text in enumerate(lines)
+    ])
+
+
+def _get_page_line_block(text: str, page_number: int) -> LayoutBlock:
+    return LayoutBlock(lines=[LayoutLine(tokens=[
+        token._replace(line_meta=LayoutLineMeta(line_id=page_number))
+        for token in _get_abstract_block(text, page_number).iter_all_tokens()
+    ])])
+
+
+DEHYPHENATE_WHERE_THE_DOCUMENT_SETS_PERCEPCAO = get_dehyphenate_block(
+    LayoutDocument(pages=[LayoutPage(blocks=[LayoutBlock.for_text('percepção')])]),
+    DehyphenateMode.BY_DOCUMENT
+)
+
+
+class TestHeaderSemanticExtractorDehyphenate:
+    def test_should_write_a_broken_word_as_on_the_page_without_a_dehyphenate_block(self):
+        assert _get_titles([
+            ('<title>', _get_lines_block('A study of per-', 'cepção'))
+        ]) == ['A study of per- cepção']
+
+    def test_should_join_a_broken_word_in_the_title(self):
+        assert _get_titles([
+            ('<title>', _get_lines_block('A study of per-', 'cepção'))
+        ], dehyphenate_block=DEHYPHENATE_WHERE_THE_DOCUMENT_SETS_PERCEPCAO) == [
+            'A study of percepção'
+        ]
+
+    def test_should_join_a_broken_word_in_the_abstract(self):
+        assert _get_abstracts([
+            ('<abstract>', _get_lines_block('Their per-', 'cepção differs.'))
+        ], dehyphenate_block=DEHYPHENATE_WHERE_THE_DOCUMENT_SETS_PERCEPCAO) == [
+            'Their percepção differs.'
+        ]
+
+    def test_should_join_a_word_broken_across_the_page_an_abstract_continues_on(self):
+        assert _get_abstracts([
+            ('<abstract>', _get_page_line_block('The abstract begins with a per-', 1)),
+            ('<abstract>', _get_page_line_block('cepção and continues here.', 2))
+        ], dehyphenate_block=DEHYPHENATE_WHERE_THE_DOCUMENT_SETS_PERCEPCAO) == [
+            'The abstract begins with a percepção and continues here.'
+        ]
+
+
+class TestHeaderSemanticExtractorContinuedAbstract:
+    def test_should_join_a_block_continuing_the_abstract_on_the_next_page(self):
+        assert _get_abstracts([
+            ('<abstract>', _get_abstract_block('The abstract begins here and', 1)),
+            ('<abstract>', _get_abstract_block('continues on the next page.', 2))
+        ]) == ['The abstract begins here and continues on the next page.']
+
+    def test_should_join_it_where_the_default_mode_would_have_dropped_it(self):
+        assert _get_abstracts([
+            ('<abstract>', _get_abstract_block('The abstract begins here and', 1)),
+            ('<abstract>', _get_abstract_block('continues on the next page.', 2))
+        ], select_abstracts=AbstractsMode.FIRST) == [
+            'The abstract begins here and continues on the next page.'
+        ]
+
+    def test_should_keep_only_the_first_block_where_continuations_are_not_joined(self):
+        assert _get_abstracts([
+            ('<abstract>', _get_abstract_block('The abstract begins here and', 1)),
+            ('<abstract>', _get_abstract_block('continues on the next page.', 2))
+        ], select_abstracts=AbstractsMode.FIRST, join_abstract_continuations=False) == [
+            'The abstract begins here and'
+        ]
+
+    def test_should_keep_a_block_with_a_heading_above_it_apart(self):
+        assert _get_abstracts([
+            ('<abstract>', _get_abstract_block('The abstract begins here and', 1)),
+            ('O', _get_abstract_block('Plain language summary', 2)),
+            ('<abstract>', _get_abstract_block(
+                'this summary says the same thing in fewer words.', 2
+            ))
+        ], select_abstracts=AbstractsMode.VARIANTS) == [
+            'The abstract begins here and',
+            'this summary says the same thing in fewer words.'
+        ]
+
+    def test_should_keep_a_block_apart_where_the_abstract_above_it_is_finished(self):
+        assert _get_abstracts([
+            ('<abstract>', _get_abstract_block('The abstract begins and ends here.', 1)),
+            ('<abstract>', _get_abstract_block(
+                'bioetica, aspectos legales y politicos del asunto.', 2
+            ))
+        ], select_abstracts=AbstractsMode.VARIANTS) == [
+            'The abstract begins and ends here.',
+            'bioetica, aspectos legales y politicos del asunto.'
+        ]
+
+    def test_should_keep_a_block_opening_a_new_sentence_apart(self):
+        assert _get_abstracts([
+            ('<abstract>', _get_abstract_block('The abstract begins here and', 1)),
+            ('<abstract>', _get_abstract_block('O resumo comeca aqui tambem.', 2))
+        ], select_abstracts=AbstractsMode.VARIANTS) == [
+            'The abstract begins here and', 'O resumo comeca aqui tambem.'
+        ]
+
+    def test_should_keep_a_block_pages_away_apart(self):
+        assert _get_abstracts([
+            ('<abstract>', _get_abstract_block('The abstract begins here and', 1)),
+            ('<abstract>', _get_abstract_block('continues much later on.', 5))
+        ], select_abstracts=AbstractsMode.VARIANTS) == [
+            'The abstract begins here and', 'continues much later on.'
+        ]
+
+    def test_should_keep_a_long_block_above_it_from_counting_as_a_heading(self):
+        assert _get_abstracts([
+            ('<abstract>', _get_abstract_block('The abstract begins here and', 1)),
+            ('O', _get_abstract_block(
+                'This manuscript was compiled on the fourth of July in the year', 2
+            )),
+            ('<abstract>', _get_abstract_block('continues on the next page.', 2))
+        ]) == ['The abstract begins here and continues on the next page.']
+
+
 class TestHeaderSemanticExtractorTitles:
     def test_should_keep_one_title_labelled_in_two_languages_whole_where_asked(self):
         semantic_content_list = list(
@@ -321,11 +545,36 @@ class TestHeaderSemanticExtractorTitles:
                 [('<title>', _get_title_block(
                     (ENGLISH_TITLE_1, 1), (PORTUGUESE_TITLE_1, 2)
                 ))],
-                titles_mode=TitlesMode.AS_LABELLED
+                split_titles_by_language=False
             )
         )
         front = SemanticFront(semantic_content_list)
         assert len(list(front.iter_by_type(SemanticTitle))) == 1
+
+    @pytest.mark.parametrize('split_titles_by_language,expected_titles', [
+        (False, [f'{ENGLISH_TITLE_1} {PORTUGUESE_TITLE_1}']),
+        (True, [ENGLISH_TITLE_1, PORTUGUESE_TITLE_1])
+    ])
+    def test_should_keep_only_the_first_title_block_where_asked(
+        self, split_titles_by_language: bool, expected_titles: List[str]
+    ):
+        semantic_content_list = list(
+            HeaderSemanticExtractor().iter_semantic_content_for_entity_blocks(
+                [
+                    ('<title>', _get_title_block(
+                        (ENGLISH_TITLE_1, 1), (PORTUGUESE_TITLE_1, 2)
+                    )),
+                    ('<abstract>', LayoutBlock.for_text(ABSTRACT_1)),
+                    ('<title>', LayoutBlock.for_text(TITLE_1))
+                ],
+                select_titles=TitlesMode.FIRST,
+                split_titles_by_language=split_titles_by_language
+            )
+        )
+        front = SemanticFront(semantic_content_list)
+        assert [
+            title.get_text() for title in front.iter_by_type(SemanticTitle)
+        ] == expected_titles
 
     def test_should_split_a_title_labelled_in_two_languages(self):
         semantic_content_list = list(
@@ -333,7 +582,7 @@ class TestHeaderSemanticExtractorTitles:
                 [('<title>', _get_title_block(
                     (ENGLISH_TITLE_1, 1), (PORTUGUESE_TITLE_1, 2)
                 ))],
-                titles_mode=TitlesMode.SPLIT_BY_LANGUAGE
+                split_titles_by_language=True
             )
         )
         front = SemanticFront(semantic_content_list)
@@ -349,7 +598,7 @@ class TestHeaderSemanticExtractorTitles:
                 [('<title>', _get_title_block(
                     (ENGLISH_TITLE_1, 1), (PORTUGUESE_TITLE_1 + ' .', 2)
                 ))],
-                titles_mode=TitlesMode.SPLIT_BY_LANGUAGE
+                split_titles_by_language=True
             )
         )
         front = SemanticFront(semantic_content_list)
@@ -419,8 +668,8 @@ class TestHeaderSemanticExtractor:
             title.get_text() for title in front.iter_by_type(SemanticTitle)
         ] == [TITLE_1, 'other']
 
-    def _abstracts(self, texts, abstracts_mode=None):
-        kwargs = {} if abstracts_mode is None else {'abstracts_mode': abstracts_mode}
+    def _abstracts(self, texts, select_abstracts=None):
+        kwargs = {} if select_abstracts is None else {'select_abstracts': select_abstracts}
         front = SemanticFront(list(
             HeaderSemanticExtractor().iter_semantic_content_for_entity_blocks(
                 [('<abstract>', LayoutBlock.for_text(text)) for text in texts],
@@ -436,9 +685,9 @@ class TestHeaderSemanticExtractor:
             for abstract in abstracts
         ] == [LONG_ABSTRACT_1]
 
-    def test_should_not_declare_a_language_by_default(self):
+    def test_should_declare_the_language_of_the_first_abstract_by_default(self):
         abstracts = self._abstracts([ENGLISH_ABSTRACT_1])
-        assert [abstract.language for abstract in abstracts] == [None]
+        assert [abstract.language for abstract in abstracts] == ['en']
 
     def test_should_add_additional_abstract_as_further_abstract(self):
         abstracts = self._abstracts(

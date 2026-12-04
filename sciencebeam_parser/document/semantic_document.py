@@ -292,6 +292,10 @@ class SemanticJournal(SemanticSimpleContentWrapper):
     pass
 
 
+class SemanticBookTitle(SemanticSimpleContentWrapper):
+    pass
+
+
 class SemanticVolume(SemanticSimpleContentWrapper):
     pass
 
@@ -340,6 +344,7 @@ class SemanticExternalUrl(SemanticOptionalValueSemanticMixedContentWrapper):
 @dataclass
 class SemanticAbstract(SemanticSimpleContentWrapper):
     language: Optional[str] = None
+    heading_block: Optional[LayoutBlock] = None
 
 
 class SemanticRawNameList(SemanticMixedContentWrapper):

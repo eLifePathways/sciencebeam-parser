@@ -11,11 +11,15 @@ import httpx
 import yaml
 
 from benchmarks.fetch import fetch_gold, get_corpus_variants
+from benchmarks.jats_conversion import checkout_converter, convert_predictions_to_jats
 from benchmarks.predict import DEFAULT_RETRY_PASSES, run_predict
 from benchmarks.predict_llm import RESTRICTED_CORPORA_FOR_LLM, run_predict_llm
+from benchmarks.prediction_files import PREDICTION_FORMATS
 from benchmarks.predictions_store import LocalPredictionsStore, RepoPredictionsStore
 from benchmarks.report import run_compare
+from benchmarks.report_movement import default_baseline
 from benchmarks.comparison_config import (
+    baseline_index,
     load_comparison,
     primary_index,
     variant_descriptions,
@@ -168,10 +172,8 @@ def _run_baseline(  # pylint: disable=too-many-locals
         # this baseline from the comparison whenever one is included. A mode larger
         # than the one it was stored at leaves it short the same way.
         #
-        # Where it covers a corpus only partly it still contributes, and the report
-        # is what surfaces that: it prints each run's document count per corpus and
-        # calls out a difference, since a delta across unequal document sets
-        # reflects which documents were measured as well as how the tool behaved.
+        # Where it covers a corpus only partly it is scored on what it has, and the
+        # report warns at the top.
         coverage = _coverage(expected_ids, done_ids)
         covered = {corpus for corpus, (have, _) in coverage.items() if have}
         if not covered:
@@ -224,7 +226,7 @@ def _run_baseline(  # pylint: disable=too-many-locals
         })
 
     run_score(config, run_dir, data_dir, out_path=None, split_override=split,
-              include=include)
+              include=include, record_ids=expected_ids)
     metadata = store.read_metadata(tool, version, profile, split)
     label = _make_label(tool, version, profile, metadata)
     summary_path = run_dir / "summary.json"
@@ -281,25 +283,47 @@ def _append_note(path: Path, note: str) -> None:
     path.write_text(text + separator + note, encoding="utf-8")
 
 
+def _comparison_baseline(comparison_config) -> Optional[int]:
+    """What a comparison file says, or the only candidate where it compares two."""
+    declared = baseline_index(comparison_config)
+    if declared is not None:
+        return declared
+    return default_baseline(
+        len(comparison_config.variants), primary_index(comparison_config)
+    )
+
+
+def _comment_path(report_path: Path) -> Path:
+    return report_path.with_name(f"{report_path.stem}-comment.md")
+
+
 def _write_posted_report(
     labeled_paths: List[Tuple[str, Path]],
     primary_run_dir: Path,
     missing_main_profile: Optional[str],
+    report_location: str = "",
+    baseline: Optional[int] = None,
 ) -> None:
     """The report CI posts: `comparison.md` where there is anything to compare with,
-    else the run's own `report.md`."""
+    else the run's own `report.md`, each with the comment-sized one beside it."""
     if len(labeled_paths) >= 2:
         # No charts: this is the report CI has always posted, and a comparison file is
         # how a run asks for one of its own.
-        run_compare(labeled_paths, primary_run_dir / "comparison.md")
+        run_compare(
+            labeled_paths, primary_run_dir / "comparison.md",
+            comment_out=_comment_path(primary_run_dir / "comparison.md"),
+            report_location=report_location, baseline=baseline,
+        )
         posted_report = primary_run_dir / "comparison.md"
     else:
         LOGGER.info("Only one summary available; skipping comparison report")
         posted_report = primary_run_dir / "report.md"
 
     # In the report itself, since a log line on a finished runner is read by no one.
+    # The budget leaves room for it rather than the note being fitted into it.
     if missing_main_profile is not None:
-        _append_note(posted_report, _missing_main_note(missing_main_profile))
+        for path in (posted_report, _comment_path(posted_report)):
+            _append_note(path, _missing_main_note(missing_main_profile))
 
 
 def _comparison_only_variants(
@@ -334,6 +358,7 @@ def run_stored_comparison(  # pylint: disable=too-many-arguments,too-many-positi
     include: Optional[Iterable[str]] = None,
     chart_prefix: str = "",
     chart_base_url: str = "",
+    report_location: str = "",
 ) -> None:
     """Render a comparison from predictions the store already holds.
 
@@ -357,11 +382,15 @@ def run_stored_comparison(  # pylint: disable=too-many-arguments,too-many-positi
         )
 
     out_dir = out_dir or runs_dir / split
+    comparison_path = out_dir / f"comparison-{comparison_config.name}.md"
     run_compare(
         resolve_variants(comparison_config, runs_dir, split, current_run),
-        out_dir / f"comparison-{comparison_config.name}.md",
+        comparison_path,
         to_selection(comparison_config), chart_prefix, chart_base_url,
         primary_index(comparison_config), variant_descriptions(comparison_config),
+        comment_out=_comment_path(comparison_path),
+        report_location=report_location,
+        baseline=_comparison_baseline(comparison_config),
     )
 
 
@@ -383,8 +412,12 @@ def run_benchmark(  # pylint: disable=too-many-arguments,too-many-positional-arg
     comparison: Optional[str] = None,
     chart_prefix: str = "",
     chart_base_url: str = "",
+    report_location: str = "",
+    prediction_format: Optional[str] = None,
 ) -> None:
-    # pylint: disable=too-many-locals
+    # pylint: disable=too-many-locals,too-many-branches
+    if push_current and prediction_format == "jats":
+        raise ValueError("`main` is stored as TEI; push it without a JATS prediction format")
     corpus_variants = get_corpus_variants(config, split, include)
     expected_ids = {
         (r["corpus"], r["record_id"])
@@ -407,6 +440,9 @@ def run_benchmark(  # pylint: disable=too-many-arguments,too-many-positional-arg
         )
 
     labeled_paths: List[Tuple[str, Path]] = []
+    # Which column says what this run changed. Another tool's column differs on nearly
+    # every field whatever the run did, so it cannot be any of them.
+    main_baseline: Optional[int] = None
     for baseline in config.get("baselines", []):
         profile = baseline.get("profile", "default")
         entry = _run_baseline(
@@ -417,6 +453,8 @@ def run_benchmark(  # pylint: disable=too-many-arguments,too-many-positional-arg
             baseline.get("endpoint"),
         )
         if entry:
+            if (baseline["tool"], baseline["version"]) == (MAIN_TOOL, MAIN_VERSION):
+                main_baseline = len(labeled_paths)
             labeled_paths.append(entry)
 
     # Beside the declared `main`, never instead of it: the declared one is the
@@ -433,6 +471,7 @@ def run_benchmark(  # pylint: disable=too-many-arguments,too-many-positional-arg
             expected_ids, corpus_variants, store, concurrency, include, None,
         )
         if entry:
+            main_baseline = len(labeled_paths)
             labeled_paths.append(entry)
         else:
             missing_main_profile = same_profile_main["profile"]
@@ -464,8 +503,12 @@ def run_benchmark(  # pylint: disable=too-many-arguments,too-many-positional-arg
     run_predict(config, mode, split, data_dir, primary_run_dir,
                 parser_url, parser_image, parser_profile, concurrency,
                 include=include, retry_passes=retry_passes)
+    if prediction_format == "jats":
+        convert_predictions_to_jats(primary_run_dir / "predictions", checkout_converter())
     run_score(config, primary_run_dir, data_dir, out_path=None, split_override=split,
-              include=include)
+              report_location=report_location,
+              include=include, record_ids=expected_ids,
+              prediction_format=prediction_format)
 
     if push_current:
         store.push("sciencebeam-parser", "main", profile, split,
@@ -479,16 +522,25 @@ def run_benchmark(  # pylint: disable=too-many-arguments,too-many-positional-arg
     current_label = _make_label("sciencebeam-parser", parser_image or "local", profile, None)
     labeled_paths.append((current_label, primary_run_dir / "summary.json"))
 
-    _write_posted_report(labeled_paths, primary_run_dir, missing_main_profile)
+    _write_posted_report(
+        labeled_paths, primary_run_dir, missing_main_profile, report_location,
+        main_baseline,
+    )
 
     # Beside the report CI always posts, never instead of it: a named comparison answers
     # a question of its own, and the regression check stays what it was.
     if comparison_config is not None:
+        named_comparison = (
+            primary_run_dir / f"comparison-{comparison_config.name}.md"
+        )
         run_compare(
             resolve_variants(comparison_config, runs_dir, split, primary_run_dir),
-            primary_run_dir / f"comparison-{comparison_config.name}.md",
+            named_comparison,
             to_selection(comparison_config), chart_prefix, chart_base_url,
             primary_index(comparison_config), variant_descriptions(comparison_config),
+            comment_out=_comment_path(named_comparison),
+            report_location=report_location,
+            baseline=_comparison_baseline(comparison_config),
         )
 
 
@@ -541,6 +593,13 @@ def main(argv=None) -> None:
     parser.add_argument("--split", default="train")
     parser.add_argument("--data", default="benchmarks/data")
     parser.add_argument("--runs", default="benchmarks/runs")
+    parser.add_argument(
+        "--report-location", default="", metavar="TEXT",
+        help=(
+            "Where the full report can be read, named in the note a shortened comment"
+            " carries (e.g. 'in the [job summary](URL)')"
+        ),
+    )
     parser.add_argument(
         "--predictions-repo", default=None,
         help="Path to checked-out sciencebeam-eval-predictions repo (enables repo store)",
@@ -603,6 +662,10 @@ def main(argv=None) -> None:
         "--push-current", action="store_true",
         help="Push current predictions to store after generation (use on main branch)",
     )
+    parser.add_argument(
+        "--prediction-format", choices=PREDICTION_FORMATS, default="tei",
+        help="Score the run under test on its TEI, or on the JATS converted from it",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -638,6 +701,7 @@ def main(argv=None) -> None:
                 include=args.include_corpus,
                 chart_prefix=args.chart_prefix,
                 chart_base_url=args.chart_base_url,
+                report_location=args.report_location,
             )
         except SelectionError as error:
             parser.error(str(error))
@@ -661,6 +725,8 @@ def main(argv=None) -> None:
         comparison=args.comparison,
         chart_prefix=args.chart_prefix,
         chart_base_url=args.chart_base_url,
+        report_location=args.report_location,
+        prediction_format=args.prediction_format,
     )
 
 

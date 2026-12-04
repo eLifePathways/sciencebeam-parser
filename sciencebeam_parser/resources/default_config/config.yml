@@ -63,40 +63,59 @@ xslt:
       # parameters for tei-to-jats.xsl
       output_parameters: 'false'
       output_bold: 'false'
-      output_italic: 'false'
-      output_empty_figure_graphic: 'true'
+      output_italic: 'true'
+      output_subscript: 'true'
+      output_superscript: 'true'
+      output_empty_figure_graphic: 'false'
       acknowledgement_target: 'ack'
       annex_target: 'back'
 lookup:
   country:
     paths:
-      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.0/grobid-home/lexicon/countries/CountryCodes.xml
+      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.1/grobid-home/lexicon/countries/CountryCodes.xml
   first_name:
     # GROBID splits each name-file line on tab and hyphen, taking the first component.
     # e.g. "Mary-Ann" → "mary" only. Enable here to match that behaviour.
     split_on_hyphen: true
     paths:
-      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.0/grobid-home/lexicon/names/firstname.5k
-      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.0/grobid-home/lexicon/names/names.female
-      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.0/grobid-home/lexicon/names/names.male
+      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.1/grobid-home/lexicon/names/firstname.5k
+      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.1/grobid-home/lexicon/names/names.female
+      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.1/grobid-home/lexicon/names/names.male
   last_name:
     split_on_hyphen: true
     paths:
-      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.0/grobid-home/lexicon/names/lastname.5k
-      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.0/grobid-home/lexicon/names/names.family
+      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.1/grobid-home/lexicon/names/lastname.5k
+      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.1/grobid-home/lexicon/names/names.family
   common_name:
     paths:
-      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.0/grobid-home/lexicon/wordforms/english.wf
+      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.1/grobid-home/lexicon/wordforms/english.wf
   location_name:
     paths:
-      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.0/grobid-home/lexicon/places/location.txt
+      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.1/grobid-home/lexicon/places/location.txt
+  journal_name:
+    paths:
+      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.1/grobid-home/lexicon/journals/journals.txt
+      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.1/grobid-home/lexicon/journals/abbrev_journals.txt
+  conference_name:
+    paths:
+      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.1/grobid-home/lexicon/journals/proceedings.txt
+  publisher_name:
+    paths:
+      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.1/grobid-home/lexicon/publishers/publishers.txt
+  collaboration_name:
+    paths:
+      - https://raw.githubusercontent.com/kermitt2/grobid/0.9.1/grobid-home/lexicon/organisations/inspire_collaborations.txt
 processors:
   fulltext:
-    # Which abstracts reach the output where the header model labels more than one
-    # region as the abstract. `first` keeps the first and leaves the rest as notes.
-    # `variants` emits the others as further abstracts too, each declaring the language
-    # of its own text. `merged_by_language` joins those sharing a language into one.
-    abstracts_mode: 'first'
+    front:
+      # Which abstracts reach the output where the header model labels more than one
+      # region as the abstract. `first` keeps the first and leaves the rest as notes.
+      # `variants` emits the others as further abstracts too, each declaring the language
+      # of its own text. `merged_by_language` joins those sharing a language into one.
+      select_abstracts: 'first'
+      # How the title and abstract write a word broken at a line end: 'off', 'grobid' or 'by_document'.
+      dehyphenate: 'by_document'
+      merge_author_blocks: false
     noise_filter:
       enabled: true
       repetition_fraction: 0.5
@@ -114,7 +133,12 @@ processors:
       # document whole and overrules the label it gives them, which is all an LLM
       # can use and costs a CRF the documents its features shift on.
       action: 'drop'
-    merge_raw_authors: false
+    references:
+      # A reference with none of these is dropped.
+      kept_by_any_of: [title, journal, book_title, authors, editors, identifier, url]
+      # Where a link's DOI goes when it is all a reference has.
+      # previous_reference or own_reference
+      fragment_link_doi: 'previous_reference'
     use_cv_model: false
     cv_render_dpi: 100
     use_ocr_model: false
@@ -134,6 +158,8 @@ processors:
       min_vector_content_size: 10
       max_text_ratio_without_content: 0.2
       min_page_border_rule_ratio: 0.85
+      # Width over height. A table's shaded heading is a strip; a drawing is not.
+      max_vector_region_aspect_ratio: 10
       # An asset is rendered from the page where text is drawn over the region.
       render_dpi: 150
       min_text_over_graphic_ratio: 0.5
@@ -169,8 +195,10 @@ sequence_model_profiles:
     segmentation:
       path: 'https://github.com/eLifePathways/sciencebeam-models/releases/download/biorxiv-grobid/2021-05-11-delft-grobid-segmentation-biorxiv-10k-auto-v0.0.23-train-1966-e133.tar.gz'
       use_first_token_of_block: false
+      feature_flavour: 'sciencebeam'
     header:
       path: 'https://github.com/eLifePathways/sciencebeam-models/releases/download/v0.0.1/2020-10-04-delft-grobid-header-biorxiv-no-word-embedding.tar.gz'
+      feature_flavour: 'sciencebeam'
     name_header:
       path: 'https://github.com/kermitt2/grobid/raw/0.6.0/grobid-home/models/name/header'
       engine: 'wapiti'
@@ -187,97 +215,112 @@ sequence_model_profiles:
       path: 'https://github.com/eLifePathways/sciencebeam-models/releases/download/biorxiv-grobid/2021-05-11-delft-grobid-table-biorxiv-10k-auto-v0.0.18-train-1865-e569.tar.gz'
     reference_segmenter:
       path: 'https://github.com/eLifePathways/sciencebeam-models/releases/download/v0.0.1/2020-10-04-delft-grobid-reference-segmenter-biorxiv-no-word-embedding.tar.gz'
+      feature_flavour: 'sciencebeam'
     citation:
       path: 'https://github.com/eLifePathways/sciencebeam-models/releases/download/v0.0.1/2020-10-04-delft-grobid-citation-biorxiv-no-word-embedding.tar.gz'
-  grobid_crf_0_9_0:
+      feature_flavour: 'sciencebeam'
+  grobid_crf:
     segmentation:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.0/grobid-home/models/segmentation'
+      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/segmentation'
       engine: 'wapiti'
       use_first_token_of_block: true
+      feature_flavour: 'grobid'
     header:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.0/grobid-home/models/header'
+      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/header'
       engine: 'wapiti'
+      feature_flavour: 'grobid'
       persist_indentation_reference_across_blocks: true
     name_header:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.0/grobid-home/models/name/header'
+      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/name/header'
       engine: 'wapiti'
     name_citation:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.0/grobid-home/models/name/citation'
+      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/name/citation'
       engine: 'wapiti'
     affiliation_address:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.0/grobid-home/models/affiliation-address'
+      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/affiliation-address'
       engine: 'wapiti'
     fulltext:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.0/grobid-home/models/fulltext'
+      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/fulltext'
       engine: 'wapiti'
     figure:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.0/grobid-home/models/figure'
+      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/figure'
       engine: 'wapiti'
     table:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.0/grobid-home/models/table'
+      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/table'
       engine: 'wapiti'
     reference_segmenter:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.0/grobid-home/models/reference-segmenter'
+      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/reference-segmenter'
       engine: 'wapiti'
+      feature_flavour: 'grobid'
     citation:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.0/grobid-home/models/citation'
+      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/citation'
       engine: 'wapiti'
+      feature_flavour: 'grobid'
   # Retrained wapiti models, named for the data they were trained on.
   # One profile per model so a regression can be attributed, plus a combined one.
   wapiti_grobid_only:
-    extends: grobid_crf_0_9_0
+    extends: grobid_crf
     reference_segmenter:
       path: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/e266cc546e035e0d41734b9403b9cb496b6895a1/reference-segmenter/wapiti/2026-08-04_wapiti_grobid_090_grobid_only'
       engine: 'wapiti'
+      feature_flavour: 'grobid'
     citation:
       path: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/e266cc546e035e0d41734b9403b9cb496b6895a1/citation/wapiti/2026-08-04_wapiti_grobid_090_grobid_only'
       engine: 'wapiti'
+      feature_flavour: 'sciencebeam'
   wapiti_refseg_scielo_preprints_ore:
-    extends: grobid_crf_0_9_0
+    extends: grobid_crf
     reference_segmenter:
       path: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/e266cc546e035e0d41734b9403b9cb496b6895a1/reference-segmenter/wapiti/2026-09-08_wapiti_grobid_090_scielo_preprints_ore'
       engine: 'wapiti'
+      feature_flavour: 'sciencebeam'
   wapiti_citation_scielo_preprints_ore:
-    extends: grobid_crf_0_9_0
+    extends: grobid_crf
     citation:
       path: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/e266cc546e035e0d41734b9403b9cb496b6895a1/citation/wapiti/2026-09-08_wapiti_grobid_090_scielo_preprints_ore'
       engine: 'wapiti'
+      feature_flavour: 'sciencebeam'
   wapiti_references_scielo_preprints_ore:
     extends:
       - wapiti_refseg_scielo_preprints_ore
       - wapiti_citation_scielo_preprints_ore
-  # The same training documents as the wapiti pair above, on the delft engine.
+  # The same corpora as the wapiti pair above, on the delft engine.
   delft_refseg_scielo_preprints_ore:
-    extends: grobid_crf_0_9_0
+    extends: grobid_crf
     reference_segmenter:
       path: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/dd39a9d6246b94a4e5861cf548921a7a3f1ba0ca/reference-segmenter/delft/2026-09-18_CustomBidLSTM_CRF_grobid_090_scielo_preprints_ore'
       engine: 'delft'
+      feature_flavour: 'sciencebeam'
   delft_citation_scielo_preprints_ore:
-    extends: grobid_crf_0_9_0
+    extends: grobid_crf
     citation:
-      path: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/dd39a9d6246b94a4e5861cf548921a7a3f1ba0ca/citation/delft/2026-09-18_CustomBidLSTM_CRF_grobid_090_scielo_preprints_ore'
+      path: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/8477352ac0b8c3ae57a7162ce9d6ddb469774269/citation/delft/2026-12-01_CustomBidLSTM_CRF_grobid_090_scielo_preprints_ore_flex'
       engine: 'delft'
+      feature_flavour: 'grobid'
   delft_references_scielo_preprints_ore:
     extends:
       - delft_refseg_scielo_preprints_ore
       - delft_citation_scielo_preprints_ore
-  # Segmentation, trained on the same documents. Both engines, so the pair can be
+  # Segmentation, on the same corpora. Both engines, so the pair can be
   # compared against each other as well as against the shipped wapiti model.
   wapiti_seg_scielo_preprints_ore:
-    extends: grobid_crf_0_9_0
+    extends: grobid_crf
     segmentation:
       path: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/08e5e4a5e6080e6e1874ef6ab4dc8cca7ceac181/segmentation/wapiti/2026-10-06_wapiti_grobid_090_scielo_preprints_ore'
       engine: 'wapiti'
+      feature_flavour: 'sciencebeam'
   delft_seg_scielo_preprints_ore:
-    extends: grobid_crf_0_9_0
+    extends: grobid_crf
     segmentation:
-      path: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/eb37314ac4f24d0147406eaef94279b6a35d8e44/segmentation/delft/2026-10-16_CustomBidLSTM_CRF_grobid_090_scielo_preprints_ore_b50_flex_line_text'
+      path: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/9e26a1872d525c94aa0655f52a30b4bc494d8e63/segmentation/delft/2026-11-26_CustomBidLSTM_CRF_grobid_090_scielo_preprints_ore_b50_flex_line_text'
       engine: 'delft'
+      feature_flavour: 'sciencebeam'
   delft_header_scielo_preprints_ore:
-    extends: grobid_crf_0_9_0
+    extends: grobid_crf
     header:
       path: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/86795599d16fc238a7a7c233c55d289ced5270a7/header/delft/2026-11-06_CustomBidLSTM_CRF_grobid_090_scielo_preprints_ore_b30_flex'
       engine: 'delft'
+      feature_flavour: 'sciencebeam'
     # GROBID's header name model retrained for coverage (grobidOrg/grobid#1641), then again
     # with Spanish and Portuguese names added (grobidOrg/grobid@3f3f463), with a template that
     # no longer reads is_common_name, is_known_title or is_known_suffix: the parser writes 0
@@ -307,7 +350,7 @@ sequence_model_profiles:
   # Requires an api key in SCIENCEBEAM_LLM_API_KEY or OPENROUTER_API_KEY.
   # One profile per model so a failure can be attributed, plus a combined one.
   llm_reference_segmenter:
-    extends: grobid_crf_0_9_0
+    extends: grobid_crf
     reference_segmenter:
       engine: 'llm'
       task: 'reference_segmenter'
@@ -317,10 +360,11 @@ sequence_model_profiles:
       prompt_version: 'lines-v2'
       reasoning_enabled: false
   llm_citation:
-    extends: grobid_crf_0_9_0
+    extends: grobid_crf
     citation:
       engine: 'llm'
       task: 'citation'
+      feature_flavour: 'sciencebeam'
       response_shape: 'values'
       model: 'qwen/qwen3.5-9b'
       # Venice over SiliconFlow on measurement, not preference: 33 references in
@@ -343,7 +387,7 @@ sequence_model_profiles:
       max_references_per_request: 10
       max_concurrent_requests: 4
   llm_segmentation:
-    extends: grobid_crf_0_9_0
+    extends: grobid_crf
     segmentation:
       engine: 'llm'
       task: 'segmentation'
@@ -386,13 +430,10 @@ sequence_model_profiles:
   # its own repository, the repositories carrying no tags: taking a newer model
   # means changing its sha here.
   # Only the models published to the Hub are overridden here, the rest coming
-  # from the GROBID 0.9.0 wapiti models. Every override names `engine: delft`:
+  # from GROBID's wapiti models. Every override names `engine: delft`:
   # a profile is deep merged over the one it extends, so overriding only `path`
   # on a wapiti entry would keep `engine: wapiti` and hand a delft directory to
-  # the wapiti loader. (`grobid_crf` is a profile alias, which `extends` does
-  # not resolve.)
-  # A model GROBID trained expects GROBID's features rather than the ones the
-  # biorxiv models were trained on, which `feature_flavour: grobid` selects.
+  # the wapiti loader.
   # `weight_file` names the weights to load where a model directory holds more
   # than one: the header and affiliation-address directories carry the
   # retrained weights as `model.safetensors`, beside a `model_weights.pt` left
@@ -402,12 +443,12 @@ sequence_model_profiles:
   # word embeddings largely fix. It needs the glove-840B vectors, found as an LMDB
   # under data/db/glove-840B, else downloaded (1.8GB) and indexed on first load.
   delft_hub:
-    extends: grobid_crf_0_9_0
+    extends: grobid_crf
     header:
       path: 'hf://sciencialab/grobid-model-header@dca8c2b5338300511dc254a73aae987c014e6cca/grobid-header-BidLSTM_CRF_FEATURES-no_embeddings'
       engine: 'delft'
-      weight_file: 'model.safetensors'
       feature_flavour: 'grobid'
+      weight_file: 'model.safetensors'
     affiliation_address:
       path: 'hf://sciencialab/grobid-model-affiliation-address@fcb11e276cfe6be53f84e028d066c295ecb57773/grobid-affiliation-address-BidLSTM_CRF_FEATURES-no_embeddings'
       engine: 'delft'
@@ -415,9 +456,11 @@ sequence_model_profiles:
     citation:
       path: 'hf://sciencialab/grobid-model-citation@3db81cd58276cb3a446bbb274c610d1233b7ce8c/grobid-citation-BidLSTM_CRF_FEATURES-no_embeddings'
       engine: 'delft'
+      feature_flavour: 'grobid'
     reference_segmenter:
       path: 'hf://sciencialab/grobid-model-reference-segmenter@c9d959488a08324fa53d40013e9b02f85af4886d/grobid-reference-segmenter-BidLSTM_CRF_FEATURES-no_embeddings'
       engine: 'delft'
+      feature_flavour: 'grobid'
     name_header:
       path: 'hf://sciencialab/grobid-model-name-header@33d2b42a21cddc7439a2e058329e2dc48ecb1021/grobid-name-header-BidLSTM_CRF_FEATURES-no_embeddings'
       engine: 'delft'
@@ -430,47 +473,76 @@ profiles:
     label: 'bioRxiv / eLife (DeLFT)'
     description: 'DeLFT models trained on bioRxiv and eLife articles, with wapiti name models from GROBID.'
     sequence_models: biorxiv_elife
-  grobid_crf_0_9_0:
-    label: 'GROBID CRF 0.9.0'
-    description: 'Wapiti CRF models for every region, as shipped with GROBID 0.9.0.'
-    sequence_models: grobid_crf_0_9_0
+  grobid_crf:
+    label: 'GROBID CRF 0.9.1'
+    description: 'The wapiti CRF models GROBID ships for every region, as a baseline.'
+    sequence_models: grobid_crf
     processors:
       fulltext:
         noise_filter:
           enabled: false
-  # `grobid_crf_0_9_0` with one setting changed, so that comparing either with it
-  # measures `abstracts_mode` and nothing else. Their models and their noise filter are
+        references:
+          kept_by_any_of: [title, journal, book_title, authors, collaboration, doi]
+  # `grobid_crf` with one setting changed, so that comparing either with it
+  # measures `front.select_abstracts` and nothing else. Their models and their noise filter are
   # restated rather than inherited: a profile that extends another may add only prose.
   grobid_crf_abstract_variants:
-    label: 'GROBID CRF 0.9.0, abstracts as variants'
+    label: 'GROBID CRF, abstracts as variants'
     description: 'The default models, emitting each abstract the header model labels as a variant of its own.'
-    sequence_models: grobid_crf_0_9_0
+    sequence_models: grobid_crf
     processors:
       fulltext:
         noise_filter:
           enabled: false
-        abstracts_mode: 'variants'
+        references:
+          kept_by_any_of: [title, journal, book_title, authors, collaboration, doi]
+        front:
+          select_abstracts: 'variants'
   grobid_crf_abstract_merged_by_language:
-    label: 'GROBID CRF 0.9.0, abstracts merged by language'
+    label: 'GROBID CRF, abstracts merged by language'
     description: 'The default models, merging the abstracts the header model labels into one per language.'
-    sequence_models: grobid_crf_0_9_0
+    sequence_models: grobid_crf
     processors:
       fulltext:
         noise_filter:
           enabled: false
-        abstracts_mode: 'merged_by_language'
+        references:
+          kept_by_any_of: [title, journal, book_title, authors, collaboration, doi]
+        front:
+          select_abstracts: 'merged_by_language'
+  grobid_crf_as_grobid:
+    label: 'GROBID CRF, written closer to GROBID'
+    description: 'The default models, following GROBID 0.9.0''s rules for writing the title, abstract and references, for comparison with GROBID itself.'
+    sequence_models: grobid_crf
+    processors:
+      fulltext:
+        noise_filter:
+          enabled: false
+        front:
+          join_abstract_continuations: false
+          select_titles: 'first'
+          split_titles_by_language: false
+          dehyphenate: 'grobid'
+        references:
+          kept_by_any_of: [title, journal, book_title, authors, collaboration, doi]
+          keep_other_text: false
+          fragment_link_doi: 'own_reference'
+          select_titles: 'longest'
+          select_dois: 'first'
   grobid_crf_cv:
-    label: 'GROBID CRF 0.9.0, graphics located by the cv model'
+    label: 'GROBID CRF, graphics located by the cv model'
     description: 'The default models, with figures and tables located on the rendered page by the computer-vision model.'
-    sequence_models: grobid_crf_0_9_0
+    sequence_models: grobid_crf
     processors:
       fulltext:
         noise_filter:
           enabled: false
+        references:
+          kept_by_any_of: [title, journal, book_title, authors, collaboration, doi]
         use_cv_model: true
   wapiti_grobid_only:
     label: 'Wapiti reference models, GROBID data only'
-    description: 'GROBID 0.9.0 with both reference models retrained as wapiti CRFs on GROBID training data alone.'
+    description: 'GROBID with both reference models retrained as wapiti CRFs on GROBID training data alone.'
     sequence_models: wapiti_grobid_only
     processors:
       fulltext:
@@ -478,7 +550,7 @@ profiles:
           enabled: false
   wapiti_refseg_scielo_preprints_ore:
     label: 'Wapiti reference segmenter, SciELO preprints and ORE'
-    description: 'GROBID 0.9.0 with the reference-segmenter retrained as a wapiti CRF on SciELO preprints and ORE.'
+    description: 'GROBID with the reference-segmenter retrained as a wapiti CRF on SciELO preprints and ORE.'
     sequence_models: wapiti_refseg_scielo_preprints_ore
     processors:
       fulltext:
@@ -486,7 +558,7 @@ profiles:
           enabled: false
   wapiti_citation_scielo_preprints_ore:
     label: 'Wapiti citation, SciELO preprints and ORE'
-    description: 'GROBID 0.9.0 with the citation model retrained as a wapiti CRF on SciELO preprints and ORE.'
+    description: 'GROBID with the citation model retrained as a wapiti CRF on SciELO preprints and ORE.'
     sequence_models: wapiti_citation_scielo_preprints_ore
     processors:
       fulltext:
@@ -494,7 +566,7 @@ profiles:
           enabled: false
   wapiti_references_scielo_preprints_ore:
     label: 'Wapiti reference models, SciELO preprints and ORE'
-    description: 'GROBID 0.9.0 with both reference models retrained as wapiti CRFs on SciELO preprints and ORE.'
+    description: 'GROBID with both reference models retrained as wapiti CRFs on SciELO preprints and ORE.'
     sequence_models: wapiti_references_scielo_preprints_ore
     processors:
       fulltext:
@@ -502,7 +574,7 @@ profiles:
           enabled: false
   delft_refseg_scielo_preprints_ore:
     label: 'DeLFT reference segmenter, SciELO preprints and ORE'
-    description: 'GROBID 0.9.0 with the reference-segmenter retrained as a DeLFT model on SciELO preprints and ORE.'
+    description: 'GROBID with the reference-segmenter retrained as a DeLFT model on SciELO preprints and ORE.'
     sequence_models: delft_refseg_scielo_preprints_ore
     processors:
       fulltext:
@@ -510,7 +582,7 @@ profiles:
           enabled: false
   delft_citation_scielo_preprints_ore:
     label: 'DeLFT citation, SciELO preprints and ORE'
-    description: 'GROBID 0.9.0 with the citation model retrained as a DeLFT model on SciELO preprints and ORE.'
+    description: 'GROBID with the citation model retrained as a DeLFT model on SciELO preprints and ORE.'
     sequence_models: delft_citation_scielo_preprints_ore
     processors:
       fulltext:
@@ -518,7 +590,7 @@ profiles:
           enabled: false
   delft_references_scielo_preprints_ore:
     label: 'DeLFT reference models, SciELO preprints and ORE'
-    description: 'GROBID 0.9.0 with both reference models retrained as DeLFT models on SciELO preprints and ORE.'
+    description: 'GROBID with both reference models retrained as DeLFT models on SciELO preprints and ORE.'
     sequence_models: delft_references_scielo_preprints_ore
     processors:
       fulltext:
@@ -526,7 +598,7 @@ profiles:
           enabled: false
   wapiti_seg_scielo_preprints_ore:
     label: 'Wapiti segmentation, SciELO preprints and ORE'
-    description: 'GROBID 0.9.0 with the segmentation model retrained as a wapiti CRF on SciELO preprints and ORE.'
+    description: 'GROBID with the segmentation model retrained as a wapiti CRF on SciELO preprints and ORE.'
     sequence_models: wapiti_seg_scielo_preprints_ore
     processors:
       fulltext:
@@ -534,7 +606,7 @@ profiles:
           enabled: false
   delft_seg_scielo_preprints_ore:
     label: 'DeLFT segmentation, SciELO preprints and ORE'
-    description: 'GROBID 0.9.0 with the segmentation model retrained as a DeLFT model on SciELO preprints and ORE.'
+    description: 'GROBID with the segmentation model retrained as a DeLFT model on SciELO preprints and ORE.'
     sequence_models: delft_seg_scielo_preprints_ore
     processors:
       fulltext:
@@ -542,7 +614,7 @@ profiles:
           enabled: false
   delft_header_scielo_preprints_ore:
     label: 'DeLFT header, SciELO preprints and ORE'
-    description: 'GROBID 0.9.0 with the header model retrained as a DeLFT model on SciELO preprints and ORE, and the header name model from GROBID master retrained with Spanish and Portuguese names (grobidOrg/grobid@3f3f463), without the lexicon features.'
+    description: 'GROBID with the header model retrained as a DeLFT model on SciELO preprints and ORE, and the header name model from GROBID master retrained with Spanish and Portuguese names (grobidOrg/grobid@3f3f463), without the lexicon features.'
     sequence_models: delft_header_scielo_preprints_ore
     processors:
       fulltext:
@@ -550,7 +622,7 @@ profiles:
           enabled: false
   wapiti_all_scielo_preprints_ore:
     label: 'Wapiti retrained models, SciELO preprints and ORE'
-    description: 'GROBID 0.9.0 with segmentation and both reference models retrained as wapiti CRFs on SciELO preprints and ORE.'
+    description: 'GROBID with segmentation and both reference models retrained as wapiti CRFs on SciELO preprints and ORE.'
     sequence_models: wapiti_all_scielo_preprints_ore
     processors:
       fulltext:
@@ -558,12 +630,14 @@ profiles:
           enabled: false
   delft_all_scielo_preprints_ore:
     label: 'DeLFT retrained models, SciELO preprints and ORE'
-    description: 'GROBID 0.9.0 with segmentation, the header and both reference models retrained as DeLFT models on SciELO preprints and ORE, and the header name model from GROBID master retrained with Spanish and Portuguese names (grobidOrg/grobid@3f3f463), without the lexicon features.'
+    description: 'GROBID with segmentation, the header and both reference models retrained as DeLFT models on SciELO preprints and ORE, and the header name model from GROBID master retrained with Spanish and Portuguese names (grobidOrg/grobid@3f3f463), without the lexicon features.'
     sequence_models: delft_all_scielo_preprints_ore
     processors:
       fulltext:
         noise_filter:
           enabled: false
+        front:
+          select_abstracts: 'variants'
   delft_all_scielo_preprints_ore_cv:
     label: 'DeLFT retrained models, SciELO preprints and ORE, graphics located by the cv model'
     description: 'The retrained DeLFT models, with figures and tables located on the rendered page by the computer-vision model.'
@@ -572,10 +646,12 @@ profiles:
       fulltext:
         noise_filter:
           enabled: false
+        front:
+          select_abstracts: 'variants'
         use_cv_model: true
   llm_reference_segmenter:
     label: 'LLM reference segmenter'
-    description: 'GROBID 0.9.0 with the references split apart by an LLM rather than a CRF. Needs an API key.'
+    description: 'GROBID with the references split apart by an LLM rather than a CRF. Needs an API key.'
     sequence_models: llm_reference_segmenter
     processors:
       fulltext:
@@ -583,7 +659,7 @@ profiles:
           enabled: false
   llm_citation:
     label: 'LLM citation'
-    description: 'GROBID 0.9.0 with each reference parsed into fields by an LLM rather than a CRF. Needs an API key.'
+    description: 'GROBID with each reference parsed into fields by an LLM rather than a CRF. Needs an API key.'
     sequence_models: llm_citation
     processors:
       fulltext:
@@ -591,7 +667,7 @@ profiles:
           enabled: false
   llm_segmentation:
     label: 'LLM segmentation'
-    description: 'GROBID 0.9.0 with the regions of the document named by an LLM reading its text. Needs an API key.'
+    description: 'GROBID with the regions of the document named by an LLM reading its text. Needs an API key.'
     sequence_models: llm_segmentation
     processors:
       fulltext:
@@ -605,7 +681,7 @@ profiles:
           action: 'relabel'
   llm_all:
     label: 'LLM segmentation and references'
-    description: 'GROBID 0.9.0 with segmentation and both reference models served by an LLM. Needs an API key.'
+    description: 'GROBID with segmentation and both reference models served by an LLM. Needs an API key.'
     sequence_models: llm_all
     processors:
       fulltext:
@@ -615,7 +691,7 @@ profiles:
           action: 'relabel'
   llm_references:
     label: 'LLM references'
-    description: 'GROBID 0.9.0 with both reference models served by an LLM. Needs an API key.'
+    description: 'GROBID with both reference models served by an LLM. Needs an API key.'
     sequence_models: llm_references
     processors:
       fulltext:
@@ -623,19 +699,17 @@ profiles:
           enabled: false
   delft_hub:
     label: 'GROBID DeLFT models from the Hugging Face Hub'
-    description: 'GROBID 0.9.0 with the header, name, affiliation, reference-segmenter and citation models replaced by GROBID-trained DeLFT models from the Hugging Face Hub.'
+    description: 'GROBID with the header, name, affiliation, reference-segmenter and citation models replaced by GROBID-trained DeLFT models from the Hugging Face Hub.'
     sequence_models: delft_hub
     processors:
       fulltext:
         noise_filter:
           enabled: false
+        references:
+          kept_by_any_of: [title, journal, book_title, authors, collaboration, doi]
 
   # The names a deployment points at. Each tracks a profile declared above and
   # adds only its prose, so it resolves to exactly what it names and reports it.
-  grobid_crf:
-    extends: grobid_crf_0_9_0
-    label: 'GROBID CRF'
-    description: 'The CRF models GROBID ships, as a baseline. Tracks the GROBID release we build against.'
   grobid_dl:
     extends: delft_hub
     label: 'GROBID deep learning'
@@ -675,8 +749,18 @@ selectable_profiles:
 # request for a profile not already resolved is refused rather than loaded.
 max_loaded_models: 40
 
+# Render workers alive at once, across every profile. Each holds a document
+# open for as long as it serves one. Over this, a request waits.
+max_render_workers: 2
+
+# Seconds to wait for a free render worker, and for one to answer a request.
+render_timeout: 120
+
+# 0 or blank for no limit
+max_upload_bytes: 67108864
+
 # Which origins a browser page may call the API from, matched exactly, or `*`
-# for every origin. Empty permits none. See doc/cors.md.
+# for every origin. Empty permits none. See docs/cors.md.
 cors:
   allowed_origins: []
 

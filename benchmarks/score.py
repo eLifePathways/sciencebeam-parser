@@ -5,7 +5,9 @@ import json
 import logging
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Dict, Iterable, Iterator, List, Optional, Set, Tuple
+from typing import (
+    Any, Collection, Dict, Iterable, Iterator, List, Optional, Set, Tuple,
+)
 
 import yaml
 
@@ -35,7 +37,14 @@ from benchmarks.gold_presence import (
 from benchmarks.judge_setup import prepare_judge
 from benchmarks.compute_cost import aggregate_cost
 from benchmarks.llm_usage import aggregate_llm_usage, read_manifest_entries
-from benchmarks.prediction_files import iter_prediction_files, record_id_from_path
+from benchmarks.prediction_files import (
+    iter_prediction_files,
+    iter_scored_prediction_files,
+    PREDICTION_FORMATS,
+    prediction_format_from_name,
+    record_id_from_path,
+)
+from benchmarks.report_budget import COMMENT_BUDGET, dropped_corpora_note, fit
 from benchmarks.variant_match import (
     VARIANT_MATCH_KEY,
     render_variant_match_table,
@@ -258,7 +267,9 @@ def _summarise_documents(
     return result
 
 
-def _read_scored_documents(scores_dir: Path) -> List[Dict[str, dict]]:
+def _read_scored_documents(
+    scores_dir: Path, record_ids: Optional[Collection[str]] = None
+) -> List[Dict[str, dict]]:
     """What a previous run scored, which is what it left behind rather than what it would
     score now: a document whose scoring failed keeps the file of the run before it."""
     if not scores_dir.exists():
@@ -267,6 +278,7 @@ def _read_scored_documents(scores_dir: Path) -> List[Dict[str, dict]]:
     return [
         json.loads(path.read_text())["fields"]
         for path in sorted(scores_dir.glob("*.json"))
+        if record_ids is None or path.stem in record_ids
     ]
 
 
@@ -281,6 +293,9 @@ def _score_corpus(  # pylint: disable=too-many-locals
     field_sources: Dict[str, Tuple[str, str]],
     lower_case_fields: Set[str],
     xml_mapping: dict,
+    record_ids: Optional[Collection[str]] = None,
+    scored: Optional[List[str]] = None,
+    prediction_format: Optional[str] = None,
 ) -> Dict[str, Any]:
     pred_dir = run_dir / "predictions" / corpus
     scores_dir = run_dir / "scores" / corpus
@@ -293,8 +308,11 @@ def _score_corpus(  # pylint: disable=too-many-locals
     scoring_types_by_field_map = {f: [t] for f, t in field_scoring_types.items()}
     documents: List[Dict[str, dict]] = []
 
-    for pred_path in iter_prediction_files(pred_dir):
+    for pred_path in iter_scored_prediction_files(pred_dir, prediction_format):
         record_id = record_id_from_path(pred_path)
+        # The store holds predictions beyond this mode's documents.
+        if record_ids is not None and record_id not in record_ids:
+            continue
         gold_path = data_dir / corpus / f"{record_id}.jats.xml"
 
         if not gold_path.exists():
@@ -326,6 +344,8 @@ def _score_corpus(  # pylint: disable=too-many-locals
         }, indent=2))
 
         documents.append(fields)
+        if scored is not None:
+            scored.append(record_id)
 
     return _summarise_documents(documents, field_names, field_measures)
 
@@ -362,9 +382,9 @@ def _unique_methods(aggregated: List[dict]) -> List[str]:
     return methods
 
 
-def _f1_from_aggregated(
+def _scores_from_aggregated(
     aggregated: List[dict], field: str, field_type: str, method: str
-) -> Optional[float]:
+) -> Dict[str, float]:
     for entry in aggregated:
         if entry.get("scoring_type", "string") != field_type:
             continue
@@ -372,12 +392,24 @@ def _f1_from_aggregated(
             continue
         return entry.get("summary_scores", {}).get("by-field", {}).get(
             field, {}
-        ).get("scores", {}).get("f1")
-    return None
+        ).get("scores", {})
+    return {}
+
+
+def _f1_from_aggregated(
+    aggregated: List[dict], field: str, field_type: str, method: str
+) -> Optional[float]:
+    return _scores_from_aggregated(aggregated, field, field_type, method).get("f1")
 
 
 def _fmt_f1(f1: Optional[float]) -> str:
     return f"{f1:.3f}" if f1 is not None else "—"
+
+
+def _fmt_precision_recall(scores: Dict[str, float]) -> str:
+    if "precision" not in scores or "recall" not in scores:
+        return "—"
+    return f"{scores['precision']:.3f} / {scores['recall']:.3f}"
 
 
 def _score_row(
@@ -392,6 +424,22 @@ def _score_row(
     extract something that is not there."""
     cells = "".join(
         " " + _fmt_f1(_f1_from_aggregated(aggregated, field, field_type, method)) + " |"
+        for method in methods
+    )
+    return f"| {field} | {field_type} | {docs} |" + cells
+
+
+def _precision_recall_row(
+    field: str,
+    field_type: str,
+    docs: str,
+    aggregated: List[dict],
+    methods: List[str],
+) -> str:
+    cells = "".join(
+        " " + _fmt_precision_recall(
+            _scores_from_aggregated(aggregated, field, field_type, method)
+        ) + " |"
         for method in methods
     )
     return f"| {field} | {field_type} | {docs} |" + cells
@@ -422,64 +470,112 @@ def _render_produced_table(
     ]
 
 
-def _render_report(  # pylint: disable=too-many-locals
+def _field_rows(
+    result: Dict[str, Any],
+    field_names: List[str],
+    field_scoring_types: Dict[str, str],
+) -> List[Tuple[str, str, str, List[dict]]]:
+    """Every row a corpus table has, as field, type, docs label and what to read it from."""
+    n = result.get("n", 0)
+    aggregated = result.get("aggregated") or []
+    presence_by_field = result.get(GOLD_PRESENCE_KEY) or {}
+    conditional = result.get(GOLD_PRESENT_AGGREGATED_KEY) or []
+    rows = []
+    for field in field_names:
+        field_type = field_scoring_types.get(field, "string")
+        presence = presence_by_field.get(field)
+        split = bool(
+            presence and presence["n_gold"] and is_split_worth_reporting([presence])
+        )
+        n_docs = presence["n"] if presence else n
+        rows.append((
+            field, field_type, f"all {n_docs}" if split else str(n_docs),
+            aggregated if has_gold(presence) else [],
+        ))
+        if split and presence:
+            rows.append((field, field_type, f"gold {presence['n_gold']}", conditional))
+    return rows
+
+
+def _corpus_section(
+    corpus: str,
+    result: Dict[str, Any],
+    field_names: List[str],
+    field_scoring_types: Dict[str, str],
+    precision_recall: bool = False,
+) -> List[str]:
+    n = result.get("n", 0)
+    aggregated = result.get("aggregated")
+    lines = [f"### {corpus} ({n} docs)", ""]
+    if not aggregated:
+        return lines + ["_No results._", ""]
+
+    unique_methods = _unique_methods(aggregated)
+    rows = _field_rows(result, field_names, field_scoring_types)
+    lines.append(
+        "| Field | Type | Docs |" + "".join(f" {m} F1 |" for m in unique_methods)
+    )
+    lines.append("|---|---|---|" + "---|" * len(unique_methods))
+    lines += [_score_row(*row, unique_methods) for row in rows]
+    lines.append("")
+
+    if precision_recall:
+        lines += [
+            "Precision and recall behind those figures:",
+            "",
+            "| Field | Type | Docs |" + "".join(f" {m} P / R |" for m in unique_methods),
+            "|---|---|---|" + "---|" * len(unique_methods),
+            *[_precision_recall_row(*row, unique_methods) for row in rows],
+            "",
+        ]
+
+    lines += _render_produced_table(result, field_names)
+    lines += render_variant_match_table(result.get(VARIANT_MATCH_KEY) or {}, field_names)
+    return lines
+
+
+def _render_report(
     corpus_results: Dict[str, Any],
     field_names: List[str],
     field_scoring_types: Dict[str, str],
     run_record: Optional[dict],
+    budget: Optional[int] = None,
+    report_location: str = "",
 ) -> str:
-    lines = ["## ScienceBeam Parser Evaluation", ""]
+    head = ["## ScienceBeam Parser Evaluation", ""]
 
     if run_record:
         image = run_record.get("parser_image") or "local"
         cfg = run_record.get("profile") or run_record.get("parser_config") or "default"
         mode = run_record.get("mode", "?")
-        lines += [f"**Image:** `{image}`  **Config:** `{cfg}`  **Mode:** {mode}", ""]
+        head += [f"**Image:** `{image}`  **Config:** `{cfg}`  **Mode:** {mode}", ""]
         coverage = _coverage_note(run_record)
         if coverage:
-            lines += [coverage, ""]
+            head += [coverage, ""]
 
-    for corpus, result in corpus_results.items():
-        n = result.get("n", 0)
-        aggregated = result.get("aggregated")
-        lines.append(f"### {corpus} ({n} docs)")
-        lines.append("")
+    sections = [
+        (corpus, _corpus_section(
+            corpus, result, field_names, field_scoring_types,
+            precision_recall=budget is None,
+        ))
+        for corpus, result in corpus_results.items()
+    ]
+    if budget is None:
+        return "\n".join(head + [line for _, block in sections for line in block])
+    return fit(
+        head, sections, budget,
+        lambda dropped: dropped_corpora_note(dropped, report_location),
+    )
 
-        if not aggregated:
-            lines += ["_No results._", ""]
-            continue
 
-        unique_methods = _unique_methods(aggregated)
-        presence_by_field = result.get(GOLD_PRESENCE_KEY) or {}
-
-        conditional = result.get(GOLD_PRESENT_AGGREGATED_KEY) or []
-        lines.append(
-            "| Field | Type | Docs |" + "".join(f" {m} F1 |" for m in unique_methods)
-        )
-        lines.append("|---|---|---|" + "---|" * len(unique_methods))
-
-        for field in field_names:
-            field_type = field_scoring_types.get(field, "string")
-            presence = presence_by_field.get(field)
-            split = bool(
-                presence and presence["n_gold"] and is_split_worth_reporting([presence])
-            )
-            n_docs = presence["n"] if presence else n
-            lines.append(_score_row(
-                field, field_type, f"all {n_docs}" if split else str(n_docs),
-                aggregated if has_gold(presence) else [], unique_methods,
-            ))
-            if split and presence:
-                lines.append(_score_row(
-                    field, field_type, f"gold {presence['n_gold']}",
-                    conditional, unique_methods,
-                ))
-
-        lines.append("")
-        lines += _render_produced_table(result, field_names)
-        lines += render_variant_match_table(result.get(VARIANT_MATCH_KEY) or {}, field_names)
-
-    return "\n".join(lines)
+def _only_format(run_dir: Path, corpora: Iterable[str]) -> Optional[str]:
+    """The format of every prediction in a run, where they share one."""
+    formats = {
+        prediction_format_from_name(path.name)
+        for corpus in corpora
+        for path in iter_prediction_files(run_dir / "predictions" / corpus)
+    }
+    return formats.pop() if len(formats) == 1 else None
 
 
 def run_score(  # pylint: disable=too-many-locals,too-many-arguments,too-many-positional-arguments
@@ -490,7 +586,11 @@ def run_score(  # pylint: disable=too-many-locals,too-many-arguments,too-many-po
     split_override: Optional[str] = None,
     include: Optional[Iterable[str]] = None,
     from_scores: bool = False,
+    report_location: str = "",
+    record_ids: Optional[Collection[Tuple[str, str]]] = None,
+    prediction_format: Optional[str] = None,
 ) -> None:
+    """Score a run's predictions; `record_ids` limits it to a mode's documents."""
     xml_mapping = prepare_judge()
     field_names: List[str] = config["fields"]
     scoring_cfg = config.get("scoring", {})
@@ -524,22 +624,33 @@ def run_score(  # pylint: disable=too-many-locals,too-many-arguments,too-many-po
     )
 
     corpus_results: Dict[str, Any] = {}
+    scored_documents: Dict[str, List[str]] = {}
     for corpus in corpora:
+        wanted = None if record_ids is None else {
+            record_id for record_corpus, record_id in record_ids if record_corpus == corpus
+        }
         if from_scores:
             # Summarising what a run already scored, which is all this needs: the gold it
             # was scored against may no longer be cached, and re-scoring would not change
             # a figure.
             LOGGER.info("Summarising corpus %r from its score files...", corpus)
+            scores_dir = run_dir / "scores" / corpus
             corpus_results[corpus] = _summarise_documents(
-                _read_scored_documents(run_dir / "scores" / corpus),
-                field_names, field_measures,
+                _read_scored_documents(scores_dir, wanted), field_names, field_measures,
             )
+            scored_documents[corpus] = [
+                path.stem for path in sorted(scores_dir.glob("*.json"))
+                if wanted is None or path.stem in wanted
+            ]
             continue
         LOGGER.info("Scoring corpus %r (split=%s)...", corpus, split)
+        scored_documents[corpus] = []
         corpus_results[corpus] = _score_corpus(
             corpus, data_dir / split, run_dir, field_names, all_measures, field_measures,
-            field_scoring_types, field_sources, lower_case_fields, xml_mapping
+            field_scoring_types, field_sources, lower_case_fields, xml_mapping,
+            wanted, scored_documents[corpus], prediction_format,
         )
+    scored_format = prediction_format or _only_format(run_dir, corpora)
 
     manifest_entries = read_manifest_entries(run_dir)
     llm_usage = aggregate_llm_usage(manifest_entries, corpora)
@@ -555,6 +666,11 @@ def run_score(  # pylint: disable=too-many-locals,too-many-arguments,too-many-po
             if sources != (field, field)
         },
         "corpora": corpus_results,
+        # What a comparison intersects, so every column is scored on the same documents.
+        "scored_documents": {
+            corpus: sorted(ids) for corpus, ids in scored_documents.items()
+        },
+        **({"prediction_format": scored_format} if scored_format else {}),
         **({"llm_usage": llm_usage} if llm_usage else {}),
         **({"cost": cost} if cost else {}),
     }, indent=2))
@@ -563,7 +679,14 @@ def run_score(  # pylint: disable=too-many-locals,too-many-arguments,too-many-po
     report_path = out_path or run_dir / "report.md"
     report_path.write_text(report)
 
-    LOGGER.info("Report written to %s", report_path)
+    comment = _render_report(
+        corpus_results, field_names, field_scoring_types, run_record,
+        COMMENT_BUDGET, report_location,
+    )
+    comment_path = report_path.with_name(f"{report_path.stem}-comment.md")
+    comment_path.write_text(comment)
+
+    LOGGER.info("Report written to %s (comment: %s)", report_path, comment_path)
     print(report)
 
 
@@ -589,6 +712,10 @@ def main(argv: Optional[List[str]] = None) -> None:
         metavar="CORPUS",
         help="Also score an opt-in corpus, repeatable. Ignored where run.json lists corpora",
     )
+    parser.add_argument(
+        "--prediction-format", choices=PREDICTION_FORMATS, default=None,
+        help="Score this format where a run holds more than one",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -604,6 +731,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         split_override=args.split,
         include=args.include_corpus,
         from_scores=args.from_scores,
+        prediction_format=args.prediction_format,
     )
 
 

@@ -19,9 +19,9 @@ from sciencebeam_parser.document.layout_document import (
     LayoutDocument,
     LayoutLine,
     LayoutPage,
+    LayoutPageCoordinates,
     join_layout_tokens,
 )
-from sciencebeam_parser.config.config import UnknownProfileError
 from sciencebeam_parser.models.data import LabeledLayoutModelData, LayoutModelData
 from sciencebeam_parser.document.tei.common import get_tei_xpath_text_content_list
 from sciencebeam_parser.models.data import DEFAULT_DOCUMENT_FEATURES_CONTEXT
@@ -65,8 +65,6 @@ from sciencebeam_parser.training.cli.generate_data import (
     TrainingDataDocumentContext,
     _split_references_by_jats_instance,
     generate_training_data_for_layout_document,
-    DEFAULT_GENERATION_PROFILE,
-    get_generation_config,
     main,
 )
 from sciencebeam_parser.training.quality.record import (
@@ -1416,6 +1414,13 @@ class TestSplitReferencesByJatsInstance:
 # ── ReferenceSegmenterModelTrainingDataGenerator JATS label fn ───────────────
 
 
+def _line_at(text: str, x: float, y: float, height: float = 10) -> LayoutLine:
+    """A line the page sets at one place, so that two can be read as one row."""
+    return LayoutLine.for_text(text, coordinates=LayoutPageCoordinates(
+        x=x, y=y, width=len(text), height=height, page_number=1
+    ))
+
+
 def _make_md(line: LayoutLine, token_idx: int = 0) -> LayoutModelData:
     return LayoutModelData(
         data_line='token feats',
@@ -1739,6 +1744,276 @@ class TestReferenceSegmenterJatsLabelFn:
         for idx in range(1, len(line2.tokens)):
             assert label_fn(annotated, {}, _make_md(line2, idx)) == '<reference>'
 
+    def test_a_printed_number_opens_an_entry_the_deposit_did_not_match(self):
+        # The journal prints "2." in front of the second entry, and the deposit
+        # states it in a form nothing on the page matches, so the aligner marks
+        # none of its tokens.  The page still says where the entry begins.
+        line1 = LayoutLine.for_text('1. Egret A. Wading in the reeds.')
+        line2 = LayoutLine.for_text('2. Bittern B. Counting herons.')
+        refs_doc = LayoutDocument(pages=[LayoutPage(blocks=[
+            LayoutBlock(lines=[line1, line2])
+        ])])
+        annotated = JatsAnnotatedLayoutDocument(layout_document=refs_doc)
+        annotated.declared_reference_count = 2
+        for t in line1.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=1)
+
+        label_fn = ReferenceSegmenterModelTrainingDataGenerator().get_jats_label_fn()
+        assert label_fn is not None
+
+        for idx in range(len(line1.tokens)):
+            label_fn(annotated, {}, _make_md(line1, idx))
+        assert label_fn(annotated, {}, _make_md(line2, 0)) == 'B-<label>'
+        # the dot after a bare number is not part of the label
+        assert label_fn(annotated, {}, _make_md(line2, 1)) == '<reference>'
+        assert label_fn(annotated, {}, _make_md(line2, 2)) == '<reference>'
+
+    def test_a_page_range_at_the_head_of_a_line_opens_nothing(self):
+        # The entry wraps onto a line beginning with the pages it ran out of
+        # room for.  The list holds two entries, so "11-19." is no entry's number.
+        line1 = LayoutLine.for_text('1. Egret A. Wading in the reeds. Journal')
+        line2 = LayoutLine.for_text('11-19.')
+        refs_doc = LayoutDocument(pages=[LayoutPage(blocks=[
+            LayoutBlock(lines=[line1, line2])
+        ])])
+        annotated = JatsAnnotatedLayoutDocument(layout_document=refs_doc)
+        annotated.declared_reference_count = 2
+        for t in line1.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=1)
+
+        label_fn = ReferenceSegmenterModelTrainingDataGenerator().get_jats_label_fn()
+        assert label_fn is not None
+
+        for idx in range(len(line1.tokens)):
+            label_fn(annotated, {}, _make_md(line1, idx))
+        assert label_fn(annotated, {}, _make_md(line2, 0)) == '<reference>'
+
+    def test_a_list_that_numbers_nothing_opens_on_no_number(self):
+        # The list is set author-year and numbers no entry, so the page range the
+        # second entry wraps onto is not a number it could have printed.
+        line1 = LayoutLine.for_text('Egret, A. (2019). Wading in the reeds. Marsh Notes')
+        line2 = LayoutLine.for_text('11-19). Reedbed Press.')
+        refs_doc = LayoutDocument(pages=[LayoutPage(blocks=[
+            LayoutBlock(lines=[line1, line2])
+        ])])
+        annotated = JatsAnnotatedLayoutDocument(layout_document=refs_doc)
+        annotated.declared_reference_count = 20
+        for t in line1.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=1)
+
+        label_fn = ReferenceSegmenterModelTrainingDataGenerator().get_jats_label_fn()
+        assert label_fn is not None
+
+        for idx in range(len(line1.tokens)):
+            label_fn(annotated, {}, _make_md(line1, idx))
+        assert label_fn(annotated, {}, _make_md(line2, 0)) == '<reference>'
+
+    def test_the_first_entry_takes_the_number_printed_in_front_of_it(self):
+        # The deposit states no label for any entry, and the list prints one in
+        # front of every one of them, the first included.
+        line1 = LayoutLine.for_text('1. Egret A. Wading in the reeds.')
+        line2 = LayoutLine.for_text('2. Bittern B. Counting herons.')
+        refs_doc = LayoutDocument(pages=[LayoutPage(blocks=[
+            LayoutBlock(lines=[line1, line2])
+        ])])
+        annotated = JatsAnnotatedLayoutDocument(layout_document=refs_doc)
+        annotated.declared_reference_count = 2
+        for t in line1.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=1)
+        for t in line2.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=2)
+
+        label_fn = ReferenceSegmenterModelTrainingDataGenerator().get_jats_label_fn()
+        assert label_fn is not None
+
+        assert label_fn(annotated, {}, _make_md(line1, 0)) == 'B-<label>'
+        assert label_fn(annotated, {}, _make_md(line1, 1)) == '<reference>'
+
+    def test_a_number_an_entry_already_carries_opens_nothing(self):
+        # The second entry wraps so that the tail of a name the journal writes
+        # with a number starts a line, and the entry that number belongs to is
+        # printed further down the list.
+        line1 = LayoutLine.for_text('1. Egret A. Wading in the reeds. Marsh-')
+        line2 = LayoutLine.for_text('2) Survey. Reedbed Press.')
+        line3 = LayoutLine.for_text('2. Bittern B. Counting herons.')
+        refs_doc = LayoutDocument(pages=[LayoutPage(blocks=[
+            LayoutBlock(lines=[line1, line2, line3])
+        ])])
+        annotated = JatsAnnotatedLayoutDocument(layout_document=refs_doc)
+        annotated.declared_reference_count = 2
+        for t in line1.tokens + line2.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=1)
+        for t in line3.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=2)
+
+        label_fn = ReferenceSegmenterModelTrainingDataGenerator().get_jats_label_fn()
+        assert label_fn is not None
+
+        for idx in range(len(line1.tokens)):
+            label_fn(annotated, {}, _make_md(line1, idx))
+        assert label_fn(annotated, {}, _make_md(line2, 0)) == '<reference>'
+
+    def test_a_doi_at_the_head_of_a_line_opens_nothing(self):
+        # The entry wraps onto the line its identifier begins, and what follows
+        # the "10." there is the rest of the number rather than a reference.
+        line1 = LayoutLine.for_text('1. Egret A. Wading in the reeds. doi:')
+        line2 = LayoutLine.for_text('10.5678/marsh.2019.114')
+        refs_doc = LayoutDocument(pages=[LayoutPage(blocks=[
+            LayoutBlock(lines=[line1, line2])
+        ])])
+        annotated = JatsAnnotatedLayoutDocument(layout_document=refs_doc)
+        annotated.declared_reference_count = 20
+        for t in line1.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=1)
+
+        label_fn = ReferenceSegmenterModelTrainingDataGenerator().get_jats_label_fn()
+        assert label_fn is not None
+
+        for idx in range(len(line1.tokens)):
+            label_fn(annotated, {}, _make_md(line1, idx))
+        assert label_fn(annotated, {}, _make_md(line2, 0)) == '<reference>'
+
+    def test_a_number_the_list_has_opened_on_already_opens_nothing(self):
+        # The second entry wraps onto a line beginning with the volume and the
+        # pages, and "1" opened the first entry, so it is not an entry's number.
+        line1 = LayoutLine.for_text('1. Egret A. Wading in the reeds.')
+        line2 = LayoutLine.for_text('2. Bittern B. Counting herons. Marsh Notes')
+        line3 = LayoutLine.for_text('1. 20-28.')
+        refs_doc = LayoutDocument(pages=[LayoutPage(blocks=[
+            LayoutBlock(lines=[line1, line2, line3])
+        ])])
+        annotated = JatsAnnotatedLayoutDocument(layout_document=refs_doc)
+        annotated.declared_reference_count = 2
+        for t in line1.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=1)
+        for t in line2.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=2)
+
+        label_fn = ReferenceSegmenterModelTrainingDataGenerator().get_jats_label_fn()
+        assert label_fn is not None
+
+        for line in (line1, line2):
+            for idx in range(len(line.tokens)):
+                label_fn(annotated, {}, _make_md(line, idx))
+        assert label_fn(annotated, {}, _make_md(line3, 0)) == '<reference>'
+
+    def test_a_number_with_the_line_to_itself_opens_the_entry_below_it(self):
+        # The list sets each number on a line of its own, and the aligner marked
+        # the second entry only from the line beneath its number.
+        line1 = LayoutLine.for_text('1. Egret A. Wading in the reeds.')
+        line2 = LayoutLine.for_text('2.')
+        line3 = LayoutLine.for_text('Bittern B. Counting herons.')
+        refs_doc = LayoutDocument(pages=[LayoutPage(blocks=[
+            LayoutBlock(lines=[line1, line2, line3])
+        ])])
+        annotated = JatsAnnotatedLayoutDocument(layout_document=refs_doc)
+        annotated.declared_reference_count = 2
+        for t in line1.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=1)
+        for t in line3.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=2)
+
+        label_fn = ReferenceSegmenterModelTrainingDataGenerator().get_jats_label_fn()
+        assert label_fn is not None
+
+        for idx in range(len(line1.tokens)):
+            label_fn(annotated, {}, _make_md(line1, idx))
+        assert label_fn(annotated, {}, _make_md(line2, 0)) == 'B-<label>'
+        assert label_fn(annotated, {}, _make_md(line2, 1)) == '<reference>'
+        # the reference the number numbers joins it rather than opening a second
+        assert label_fn(annotated, {}, _make_md(line3, 0)) == '<reference>'
+
+    def test_an_entry_opened_on_its_own_number_waits_for_its_reference(self):
+        # Nothing the deposit states matches the line under the number, so the
+        # entry it opened has to hold that line until the one the aligner marked.
+        line1 = LayoutLine.for_text('1. Egret A. Wading in the reeds.')
+        line2 = LayoutLine.for_text('2.')
+        line3 = LayoutLine.for_text('Bittern B. Counting herons in the')
+        line4 = LayoutLine.for_text('Journal of Marsh Birds.')
+        refs_doc = LayoutDocument(pages=[LayoutPage(blocks=[
+            LayoutBlock(lines=[line1, line2, line3, line4])
+        ])])
+        annotated = JatsAnnotatedLayoutDocument(layout_document=refs_doc)
+        annotated.declared_reference_count = 2
+        for t in line1.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=1)
+        for t in line4.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=2)
+
+        label_fn = ReferenceSegmenterModelTrainingDataGenerator().get_jats_label_fn()
+        assert label_fn is not None
+
+        for idx in range(len(line1.tokens)):
+            label_fn(annotated, {}, _make_md(line1, idx))
+        assert label_fn(annotated, {}, _make_md(line2, 0)) == 'B-<label>'
+        for idx in range(len(line3.tokens)):
+            label_fn(annotated, {}, _make_md(line3, idx))
+        assert label_fn(annotated, {}, _make_md(line4, 0)) == '<reference>'
+
+    def test_the_next_number_the_list_prints_ends_that_wait(self):
+        # The deposit states nothing the second entry's lines match, so the wait
+        # it began would otherwise take the third entry into it.
+        line1 = LayoutLine.for_text('1. Egret A. Wading in the reeds.')
+        line2 = LayoutLine.for_text('2.')
+        line3 = LayoutLine.for_text('3.')
+        line4 = LayoutLine.for_text('Bittern B. Counting herons.')
+        refs_doc = LayoutDocument(pages=[LayoutPage(blocks=[
+            LayoutBlock(lines=[line1, line2, line3, line4])
+        ])])
+        annotated = JatsAnnotatedLayoutDocument(layout_document=refs_doc)
+        annotated.declared_reference_count = 3
+        for t in line1.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=1)
+        for t in line4.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=2)
+
+        label_fn = ReferenceSegmenterModelTrainingDataGenerator().get_jats_label_fn()
+        assert label_fn is not None
+
+        for idx in range(len(line1.tokens)):
+            label_fn(annotated, {}, _make_md(line1, idx))
+        assert label_fn(annotated, {}, _make_md(line2, 0)) == 'B-<label>'
+        assert label_fn(annotated, {}, _make_md(line2, 1)) == '<reference>'
+        assert label_fn(annotated, {}, _make_md(line3, 0)) == 'B-<label>'
+
+    def test_a_mark_on_a_row_of_its_own_joins_no_reference(self):
+        # A full stop the page prints below the last entry, nothing beside it.
+        line1 = _line_at('Egret A. Wading in the reeds.', x=70, y=100)
+        line2 = _line_at('.', x=70, y=130)
+        refs_doc = LayoutDocument(pages=[LayoutPage(blocks=[
+            LayoutBlock(lines=[line1, line2])
+        ])])
+        annotated = JatsAnnotatedLayoutDocument(layout_document=refs_doc)
+        for t in line1.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=1)
+
+        label_fn = ReferenceSegmenterModelTrainingDataGenerator().get_jats_label_fn()
+        assert label_fn is not None
+
+        for idx in range(len(line1.tokens)):
+            label_fn(annotated, {}, _make_md(line1, idx))
+        assert label_fn(annotated, {}, _make_md(line2, 0)) is None
+
+    def test_a_mark_beside_the_rest_of_its_row_stays_in_the_reference(self):
+        # A font change cuts the ampersand between two names into a line of its
+        # own, which the page still sets across the row the names are on.
+        line1 = _line_at('Egret, A.,', x=70, y=100)
+        line2 = _line_at('&', x=180, y=100)
+        line3 = _line_at('Bittern, B.', x=200, y=100)
+        refs_doc = LayoutDocument(pages=[LayoutPage(blocks=[
+            LayoutBlock(lines=[line1, line2, line3])
+        ])])
+        annotated = JatsAnnotatedLayoutDocument(layout_document=refs_doc)
+        for t in line1.tokens + line3.tokens:
+            annotated.set_token_label(t, JatsFieldNames.REFERENCE, instance_id=1)
+
+        label_fn = ReferenceSegmenterModelTrainingDataGenerator().get_jats_label_fn()
+        assert label_fn is not None
+
+        for idx in range(len(line1.tokens)):
+            label_fn(annotated, {}, _make_md(line1, idx))
+        assert label_fn(annotated, {}, _make_md(line2, 0)) == '<reference>'
+
     def test_unannotated_line_between_references_is_gap_filled(self):
         # "DOI:" may appear on a line by itself with no annotated reference tokens
         # (JATS only stores the DOI value, not the "DOI:" prefix).  Returning None
@@ -1891,42 +2166,6 @@ class TestNameCitationModelJatsPath:
         result_text = _doc_text(result[0])
         assert 'Smith' in result_text
         assert 'Jones' in result_text
-
-
-class TestGetGenerationConfig:
-    def test_should_generate_under_grobid_crf_when_none_is_named(self):
-        """Not the profile the service serves, which moves for reasons of its own."""
-        config = get_generation_config(None)
-        assert config.get_active_profile_name() == DEFAULT_GENERATION_PROFILE
-        assert (
-            config.resolve_profile(None)['models']
-            == config.resolve_profile('grobid_crf_0_9_0')['models']
-        )
-
-    def test_should_select_the_profile_the_parser_will_resolve(self):
-        # Not a merged overlay: ScienceBeamParser resolves the default profile
-        # against whatever configuration it is handed, so a `models:` written
-        # here would be resolved over and never reach a generator.
-        config = get_generation_config('biorxiv_elife')
-        assert config.props['profile'] == 'biorxiv_elife'
-        assert config.get_active_profile_name() == 'biorxiv_elife'
-
-    def test_should_resolve_to_the_feature_configuration_the_generator_uses(self):
-        assert (
-            get_generation_config(None)
-            .resolve_profile().props['models']['segmentation']['use_first_token_of_block']
-        ) is True
-        assert (
-            get_generation_config('biorxiv_elife')
-            .resolve_profile().props['models']['segmentation']['use_first_token_of_block']
-        ) is False
-
-    def test_should_accept_a_profile_alias(self):
-        assert get_generation_config('grobid_crf').props['profile'] == 'grobid_crf'
-
-    def test_should_fail_on_an_unknown_profile(self):
-        with pytest.raises(UnknownProfileError):
-            get_generation_config('not-a-profile')
 
 
 @log_on_exception

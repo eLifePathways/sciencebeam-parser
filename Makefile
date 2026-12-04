@@ -9,7 +9,29 @@ PYTHON = PATH=$(VENV)/bin:$$PATH $(VENV)/bin/python
 
 ARGS =
 
-NOT_SLOW_PYTEST_ARGS = -m 'not slow'
+# The modules whose subject is delft or torch, and which therefore import one at
+# collection: four seconds whether or not their tests are selected.
+UNIT_PYTEST_IGNORE = \
+	--ignore=tests/cv_models \
+	--ignore=tests/models/delft_model_impl_test.py \
+	--ignore=tests/service/api/models_router_test.py \
+	--ignore=tests/training/cli/generate_delft_data_test.py \
+	--ignore=tests/training/cli/generate_delft_data_quality_test.py
+
+UNIT_PYTEST_ARGS = -m 'not slow and not integration' $(UNIT_PYTEST_IGNORE)
+
+UI_TESTS = tests/service/static
+
+# More than four workers loses to the delft import each one pays; 0 runs in this
+# process, which is what names each file as it goes.
+PYTEST_WORKERS ?= 4
+ifeq ($(PYTEST_WORKERS),0)
+PYTEST_PARALLEL_ARGS =
+else
+PYTEST_PARALLEL_ARGS = -n $(PYTEST_WORKERS) --dist worksteal
+endif
+
+PYTEST_DURATIONS_ARGS = --durations=20 --durations-min=0.2
 
 SCIENCEBEAM_PARSER_PORT = 8080
 
@@ -186,7 +208,16 @@ dev-lint: dev-flake8 dev-pylint dev-mypy
 
 
 dev-pytest:
-	$(PYTHON) -m pytest -p no:cacheprovider $(ARGS)
+	$(PYTHON) -m pytest -p no:cacheprovider $(PYTEST_PARALLEL_ARGS) $(PYTEST_DURATIONS_ARGS) \
+		--ignore=$(UI_TESTS) $(ARGS)
+
+
+dev-ui-tests:
+	$(PYTHON) -m pytest -p no:cacheprovider $(PYTEST_DURATIONS_ARGS) $(UI_TESTS) $(ARGS)
+
+
+dev-pytest-unit:
+	$(PYTHON) -m pytest -p no:cacheprovider $(PYTEST_PARALLEL_ARGS) $(PYTEST_DURATIONS_ARGS) $(UNIT_PYTEST_ARGS) $(ARGS)
 
 
 dev-watch:
@@ -195,7 +226,7 @@ dev-watch:
 		--runner=$(VENV)/bin/python \
 		. \
 		-m pytest \
-		$(NOT_SLOW_PYTEST_ARGS) \
+		$(UNIT_PYTEST_ARGS) $(PYTEST_PARALLEL_ARGS) $(PYTEST_DURATIONS_ARGS) \
 		-p no:cacheprovider -p no:warnings $(ARGS)
 
 
@@ -205,10 +236,11 @@ dev-watch-slow:
 		--runner=$(VENV)/bin/python \
 		. \
 		-m pytest \
+		$(PYTEST_PARALLEL_ARGS) $(PYTEST_DURATIONS_ARGS) \
 		-p no:cacheprovider -p no:warnings $(ARGS)
 
 
-dev-test: dev-lint dev-pytest
+dev-test: dev-lint dev-pytest dev-ui-tests
 
 
 dev-start:
@@ -266,9 +298,9 @@ dev-script-end-to-end-tests:
 
 dev-build-python-readme:
 	$(PYTHON) scripts/dev/update_readme.py \
-		--source=./doc/python_library.md \
-		--target=./doc/generated_python_library.md \
-		--source-base-path=doc \
+		--source=./docs/python_library.md \
+		--target=./docs/generated_python_library.md \
+		--source-base-path=docs \
 		--link-prefix=https://github.com/eLifePathways/sciencebeam-parser/blob/main
 
 
@@ -297,6 +329,14 @@ dev-benchmark-score:
 
 dev-benchmark-compare:
 	$(PYTHON) -m benchmarks.report \
+		$(ARGS)
+
+
+# Shows what each dataset repo's newest release changes; APPLY=1 writes the new pins.
+dev-benchmark-update-dataset:
+	$(PYTHON) -m benchmarks.update_dataset_cli \
+		--config $(BENCHMARK_CONFIG) \
+		$(if $(filter 1,$(APPLY)),--apply) \
 		$(ARGS)
 
 
@@ -530,6 +570,10 @@ docker-benchmark-score:
 
 docker-benchmark-compare:
 	$(MAKE) PYTHON="$(DOCKER_DEV_PYTHON)" dev-benchmark-compare
+
+
+docker-benchmark-update-dataset:
+	$(MAKE) PYTHON="$(DOCKER_DEV_PYTHON)" dev-benchmark-update-dataset
 
 
 docker-comparison:

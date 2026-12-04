@@ -65,6 +65,8 @@ class JatsFieldNames:
     ORCID = 'orcid'
     DOI = 'doi'
     PUBLICATION_DATE = 'publication_date'
+    HISTORY_DATE = 'history_date'
+    SUBJECT_CLASSIFICATION = 'subject_classification'
     SELF_CITATION = 'self_citation'
 
 
@@ -78,6 +80,11 @@ class JatsSubFieldNames:
     REFERENCE_AUTHOR = 'reference-author'
     REFERENCE_ARTICLE_TITLE = 'reference-article-title'
     REFERENCE_SOURCE = 'reference-source'
+    REFERENCE_BOOK_TITLE = 'reference-book-title'
+    REFERENCE_REPOSITORY = 'reference-repository'
+    REFERENCE_COLLABORATION = 'reference-collaboration'
+    REFERENCE_ORGANISATION = 'reference-organisation'
+    REFERENCE_SERIES = 'reference-series'
     REFERENCE_YEAR = 'reference-year'
     REFERENCE_VOLUME = 'reference-volume'
     REFERENCE_ISSUE = 'reference-issue'
@@ -86,6 +93,8 @@ class JatsSubFieldNames:
     REFERENCE_DOI = 'reference-doi'
     REFERENCE_PMID = 'reference-pmid'
     REFERENCE_PMCID = 'reference-pmcid'
+    REFERENCE_ARXIV = 'reference-arxiv'
+    REFERENCE_ISSN = 'reference-issn'
     REFERENCE_WEB = 'reference-web'
     REFERENCE_LABEL = 'reference-label'
     REFERENCE_PUBLISHER_NAME = 'reference-publisher-name'
@@ -156,6 +165,13 @@ SEGMENTATION_LABEL_BY_FIELD: Dict[str, str] = {
     # history and in the citation the renderer composes.
     JatsFieldNames.DOI:                    '<header>',
     JatsFieldNames.PUBLICATION_DATE:       '<header>',
+    # A journal prints when it received and accepted the article with the
+    # front matter, and GROBID's corpus holds such a line in `<front>` 349
+    # times against two anywhere else.
+    JatsFieldNames.HISTORY_DATE:           '<header>',
+    # A subject classification is set with the keywords, which GROBID's
+    # corpus holds in `<front>` four times out of four.
+    JatsFieldNames.SUBJECT_CLASSIFICATION: '<header>',
     JatsFieldNames.SELF_CITATION:          '<header>',
     JatsFieldNames.REVIEWER:               '<header>',
     JatsFieldNames.REVIEWER_AFF:           '<header>',
@@ -251,6 +267,11 @@ CITATION_LABEL_BY_SUB_FIELD: Dict[str, str] = {
     JatsSubFieldNames.REFERENCE_AUTHOR:          '<author>',
     JatsSubFieldNames.REFERENCE_ARTICLE_TITLE:   '<title>',
     JatsSubFieldNames.REFERENCE_SOURCE:          '<journal>',
+    JatsSubFieldNames.REFERENCE_BOOK_TITLE:      '<booktitle>',
+    JatsSubFieldNames.REFERENCE_REPOSITORY:      '<publisher>',
+    JatsSubFieldNames.REFERENCE_COLLABORATION:   '<collaboration>',
+    JatsSubFieldNames.REFERENCE_ORGANISATION:    '<publisher>',
+    JatsSubFieldNames.REFERENCE_SERIES:          '<series>',
     JatsSubFieldNames.REFERENCE_YEAR:            '<date>',
     JatsSubFieldNames.REFERENCE_VOLUME:          '<volume>',
     JatsSubFieldNames.REFERENCE_ISSUE:           '<issue>',
@@ -259,6 +280,8 @@ CITATION_LABEL_BY_SUB_FIELD: Dict[str, str] = {
     JatsSubFieldNames.REFERENCE_DOI:             IDENTIFIER_LABEL,
     JatsSubFieldNames.REFERENCE_PMID:            IDENTIFIER_LABEL,
     JatsSubFieldNames.REFERENCE_PMCID:           IDENTIFIER_LABEL,
+    JatsSubFieldNames.REFERENCE_ARXIV:           IDENTIFIER_LABEL,
+    JatsSubFieldNames.REFERENCE_ISSN:            IDENTIFIER_LABEL,
     JatsSubFieldNames.REFERENCE_WEB:             '<web>',
     JatsSubFieldNames.REFERENCE_LABEL:           '<note>',
     JatsSubFieldNames.REFERENCE_PUBLISHER_NAME:  '<publisher>',

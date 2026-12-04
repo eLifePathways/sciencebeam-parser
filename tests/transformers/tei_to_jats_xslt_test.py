@@ -11,7 +11,35 @@ from lxml import etree
 from lxml.builder import ElementMaker
 
 from sciencebeam_parser.utils.xml import get_text_content
-from sciencebeam_parser.document.semantic_document import SemanticDocument
+from sciencebeam_parser.document.layout_document import LayoutBlock, LayoutFont, LayoutToken
+from sciencebeam_parser.document.semantic_document import (
+    SemanticAffiliationAddress,
+    SemanticAuthor,
+    SemanticBookTitle,
+    SemanticCountry,
+    SemanticDepartment,
+    SemanticDocument,
+    SemanticExternalIdentifier,
+    SemanticExternalIdentifierTypes,
+    SemanticGivenName,
+    SemanticHeading,
+    SemanticInstitution,
+    SemanticLabel,
+    SemanticMarker,
+    SemanticJournal,
+    SemanticNote,
+    SemanticRawReferenceText,
+    SemanticReference,
+    SemanticSectionTypes,
+    SemanticSurname,
+    SemanticTitle,
+    SemanticVolume
+)
+from sciencebeam_parser.document.tei.author import (
+    get_tei_affiliation_for_semantic_affiliation_address_element
+)
+from sciencebeam_parser.document.tei.factories import DEFAULT_TEI_ELEMENT_FACTORY_CONTEXT
+from sciencebeam_parser.document.tei.references import get_tei_reference_element
 from sciencebeam_parser.document.tei.attribution import DocumentAttribution
 from sciencebeam_parser.document.tei_document import get_tei_for_semantic_document
 from sciencebeam_parser.transformers.xslt import XsltTransformerWrapper
@@ -126,7 +154,9 @@ def _tei(  # pylint: disable=too-many-arguments
     back: Optional[etree.ElementBase] = None,
     references: Optional[List[etree.ElementBase]] = None,
     application: Optional[etree.ElementBase] = None,
-    abstracts: Optional[List[Any]] = None
+    abstracts: Optional[List[Any]] = None,
+    abstract_headings: Optional[List[Any]] = None,
+    text_language: Optional[str] = None
 ) -> etree.ElementBase:
     if authors is None:
         authors = []
@@ -140,6 +170,8 @@ def _tei(  # pylint: disable=too-many-arguments
             )
         )
     tei_text = TEI_E.text()
+    if text_language:
+        tei_text.attrib[XML_LANG] = text_language
     if body is not None:
         tei_text.append(body)
     if back is None:
@@ -161,10 +193,22 @@ def _tei(  # pylint: disable=too-many-arguments
     teiHeader = TEI_E.teiHeader(fileDesc)
     if abstracts is not None:
         teiHeader.append(TEI_E.profileDesc(*[
-            TEI_E.abstract(TEI_E.p(abstract[0]), **{XML_LANG: abstract[1]})
+            TEI_E.abstract(TEI_E.div(TEI_E.p(abstract[0])), **{XML_LANG: abstract[1]})
             if isinstance(abstract, tuple)
-            else TEI_E.abstract(TEI_E.p(abstract))
+            else TEI_E.abstract(TEI_E.div(TEI_E.p(abstract)))
             for abstract in abstracts
+        ]))
+    if abstract_headings is not None:
+        teiHeader.append(TEI_E.profileDesc(*[
+            element
+            for heading, abstract in abstract_headings
+            for element in (
+                [TEI_E.abstract(TEI_E.div(
+                    TEI_E.head(*_as_list(heading)), TEI_E.p(*_as_list(abstract))
+                ))]
+                if heading
+                else [TEI_E.abstract(TEI_E.div(TEI_E.p(*_as_list(abstract))))]
+            )
         ]))
     if application is not None:
         teiHeader.append(TEI_E.encodingDesc(TEI_E.appInfo(application)))
@@ -172,6 +216,10 @@ def _tei(  # pylint: disable=too-many-arguments
         teiHeader,
         tei_text
     )
+
+
+def _as_list(content: Any) -> list:
+    return content if isinstance(content, list) else [content]
 
 
 def _application(
@@ -211,6 +259,15 @@ def _author_affiliation(**kwargs):
     affiliation = TEI_E.affiliation()
     if 'key' in props:
         affiliation.attrib['key'] = props['key']
+    if 'raw' in props:
+        label, text = props['raw']
+        note = TEI_E.note(type='raw_affiliation')
+        if label:
+            note.append(TEI_E.label(label))
+            note[-1].tail = text
+        else:
+            note.text = text
+        affiliation.append(note)
     if 'department' in props:
         affiliation.append(TEI_E.orgName(props['department'], type='department'))
     if 'laboratory' in props:
@@ -267,8 +324,10 @@ def _reference(**kwargs):  # pylint: disable=too-many-branches
         ))
     if 'page' in props:
         imprint.append(TEI_E.biblScope(props['page'], unit='page'))
+    if 'label' in props:
+        bibl_struct.insert(0, TEI_E.note(props['label'], type='label'))
     if 'doi' in props:
-        monogr.append(TEI_E.idno(props['doi'], type='doi'))
+        analytic.append(TEI_E.idno(props['doi'], type='DOI'))
     if 'article_authors' in props:
         for author in props['article_authors']:
             analytic.append(_author(
@@ -284,6 +343,40 @@ def _reference(**kwargs):  # pylint: disable=too-many-branches
                 email=None
             ))
     return bibl_struct
+
+
+def _printed_reference(printed: str, *children) -> etree.ElementBase:
+    return TEI_E.biblStruct(
+        {'{http://www.w3.org/XML/1998/namespace}id': 'b0'},
+        TEI_E.note(printed, type='raw_reference'),
+        *children
+    )
+
+
+def _person(surname: str, *forenames: str) -> etree.ElementBase:
+    return TEI_E.author(TEI_E.persName(
+        TEI_E.surname(surname), *[TEI_E.forename(forename) for forename in forenames]
+    ))
+
+
+def _italic(text: str) -> etree.ElementBase:
+    return TEI_E.hi({'rend': 'italic'}, text)
+
+
+def _formatted_paragraph_of(
+    tei_to_jats_xslt_fn, paragraph: etree.ElementBase, parameters: Optional[dict] = None
+) -> str:
+    jats = etree.fromstring(tei_to_jats_xslt_fn(
+        _tei(body=TEI_E.body(TEI_E.div(paragraph))), parameters
+    ))
+    p = _get_item(jats, 'body/sec/p')
+    return etree.tostring(p, encoding='unicode', with_tail=False).split('>', 1)[1][:-len('</p>')]
+
+
+def _mixed_citation_of(tei_to_jats_xslt_fn, bibl_struct) -> str:
+    jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(references=[bibl_struct])))
+    mixed_citation = _get_item(jats, 'back/ref-list/ref/mixed-citation')
+    return etree.tostring(mixed_citation, encoding='unicode', with_tail=False).split('>', 1)[1]
 
 
 def _xpath(xml, xpath: str):
@@ -313,12 +406,36 @@ def _get_custom_meta_value_by_name(jats) -> dict:
         get_text_content(_get_item(custom_meta, 'meta-name')):
             get_text_content(_get_item(custom_meta, 'meta-value'))
         for custom_meta in _xpath(
-            jats, 'front/article-meta/custom-meta-group/custom-meta'
+            jats, 'processing-meta/custom-meta-group/custom-meta'
         )
     }
 
 
 class TestTeiToJatsXslt:
+    class TestDeclaration:
+        def test_should_declare_jats_1_4_archiving(self, tei_to_jats_xslt_fn):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei()))
+            docinfo = jats.getroottree().docinfo
+            assert docinfo.public_id == (
+                '-//NLM//DTD JATS (Z39.96) Journal Archiving and Interchange DTD'
+                ' v1.4 20241031//EN'
+            )
+            assert docinfo.system_url == (
+                'https://jats.nlm.nih.gov/archiving/1.4/JATS-archivearticle1-4.dtd'
+            )
+            assert jats.attrib.get('dtd-version') == '1.4'
+
+        def test_should_name_the_tag_set_in_processing_meta_before_the_front(
+            self, tei_to_jats_xslt_fn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei()))
+            processing_meta = jats[0]
+            assert processing_meta.tag == 'processing-meta'
+            assert processing_meta.attrib == {
+                'tagset-family': 'jats', 'base-tagset': 'archiving'
+            }
+            assert jats[1].tag == 'front'
+
     class TestAttribution:
         def test_should_translate_version_profile_and_digest(self, tei_to_jats_xslt_fn):
             jats = etree.fromstring(tei_to_jats_xslt_fn(
@@ -346,7 +463,7 @@ class TestTeiToJatsXslt:
                 _tei(application=_application()),
                 {'output_parameters': 'true'}
             ))
-            assert len(_xpath(jats, 'front/article-meta/custom-meta-group')) == 1
+            assert len(_xpath(jats, 'processing-meta/custom-meta-group')) == 1
             assert set(_get_custom_meta_value_by_name(jats)) == {
                 'sciencebeam-parser-version',
                 'sciencebeam-parser-profile',
@@ -359,7 +476,7 @@ class TestTeiToJatsXslt:
             self, tei_to_jats_xslt_fn
         ):
             jats = etree.fromstring(tei_to_jats_xslt_fn(_tei()))
-            assert _xpath(jats, 'front/article-meta/custom-meta-group') == []
+            assert _xpath(jats, 'processing-meta/custom-meta-group') == []
 
         def test_should_agree_with_the_tei_the_parser_produced(self, tei_to_jats_xslt_fn):
             attribution = DocumentAttribution(
@@ -404,6 +521,35 @@ class TestTeiToJatsXslt:
                 for node in jats.xpath('front/article-meta/abstract')
             ] == [VALUE_1]
 
+        def test_should_give_the_abstract_the_heading_noted_before_it(
+                self, tei_to_jats_xslt_fn):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(abstract_headings=[
+                ('Abstract', VALUE_1), ('Plain language summary', VALUE_2)
+            ])))
+            assert [
+                get_text_content(node)
+                for node in jats.xpath('front/article-meta/abstract/title')
+            ] == ['Abstract', 'Plain language summary']
+
+        def test_should_add_no_title_where_no_heading_was_noted(
+                self, tei_to_jats_xslt_fn):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(abstract_headings=[
+                (None, VALUE_1)
+            ])))
+            assert jats.xpath('front/article-meta/abstract/title') == []
+            assert [
+                get_text_content(node)
+                for node in jats.xpath('front/article-meta/abstract')
+            ] == [VALUE_1]
+
+        def test_should_keep_the_empty_abstract_where_the_tei_has_none(
+                self, tei_to_jats_xslt_fn):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei()))
+            assert [
+                get_text_content(node)
+                for node in jats.xpath('front/article-meta/abstract')
+            ] == ['']
+
         def test_should_keep_the_language_of_each_abstract(self, tei_to_jats_xslt_fn):
             jats = etree.fromstring(tei_to_jats_xslt_fn(
                 _tei(abstracts=[(VALUE_1, 'en'), (VALUE_2, 'pt')])
@@ -412,6 +558,17 @@ class TestTeiToJatsXslt:
                 node.attrib.get(XML_LANG)
                 for node in jats.xpath('front/article-meta/abstract')
             ] == ['en', 'pt']
+
+        def test_should_leave_the_language_off_an_abstract_in_the_text_s_language(
+            self, tei_to_jats_xslt_fn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(
+                text_language='pt', abstracts=[(VALUE_1, 'pt'), (VALUE_2, 'en')]
+            )))
+            assert [
+                node.attrib.get(XML_LANG)
+                for node in jats.xpath('front/article-meta/abstract')
+            ] == [None, 'en']
 
         def test_should_not_add_a_language_the_tei_does_not_declare(
                 self, tei_to_jats_xslt_fn):
@@ -439,30 +596,68 @@ class TestTeiToJatsXslt:
                 jats, 'front/article-meta/title-group/article-title'
             ) == VALUE_1
 
-        def test_should_translate_a_further_title_as_a_translation(self, tei_to_jats_xslt_fn):
+        def test_should_give_each_title_a_title_group_in_its_language(
+            self, tei_to_jats_xslt_fn
+        ):
             jats = etree.fromstring(tei_to_jats_xslt_fn(
                 _tei(titleStmt=TEI_E.titleStmt(
                     TEI_E.title(VALUE_1, **{XML_LANG: 'pt'}),
                     TEI_E.title(VALUE_2, **{XML_LANG: 'en'})
                 ))
             ))
-            assert _get_text(
-                jats, 'front/article-meta/title-group/article-title'
-            ) == VALUE_1
-            trans_group = jats.find(
-                'front/article-meta/title-group/trans-title-group'
-            )
-            assert trans_group.attrib[XML_LANG] == 'en'
-            assert _get_text(trans_group, 'trans-title') == VALUE_2
+            assert [
+                (title_group.get(XML_LANG), _get_text(title_group, 'article-title'))
+                for title_group in jats.findall('front/article-meta/title-group')
+            ] == [('pt', VALUE_1), ('en', VALUE_2)]
+            assert jats.xpath('//trans-title-group') == []
 
-        def test_should_translate_the_language_of_the_title(self, tei_to_jats_xslt_fn):
+        def test_should_leave_the_language_off_a_title_in_the_text_s_language(
+            self, tei_to_jats_xslt_fn
+        ):
             jats = etree.fromstring(tei_to_jats_xslt_fn(
-                _tei(titleStmt=TEI_E.titleStmt(
-                    TEI_E.title(VALUE_1, **{XML_LANG: 'pt'})
+                _tei(text_language='pt', titleStmt=TEI_E.titleStmt(
+                    TEI_E.title(VALUE_1, **{XML_LANG: 'pt'}),
+                    TEI_E.title(VALUE_2, **{XML_LANG: 'en'})
                 ))
             ))
-            title = jats.find('front/article-meta/title-group/article-title')
-            assert title.attrib[XML_LANG] == 'pt'
+            title_groups = jats.findall('front/article-meta/title-group')
+            assert [
+                (title_group.get(XML_LANG), _get_text(title_group, 'article-title'))
+                for title_group in title_groups
+            ] == [(None, VALUE_1), ('en', VALUE_2)]
+
+        def test_should_write_no_article_type(self, tei_to_jats_xslt_fn):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei()))
+            assert 'article-type' not in jats.attrib
+
+        def test_should_declare_the_language_of_the_text_on_the_article(
+            self, tei_to_jats_xslt_fn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(
+                text_language='pt',
+                titleStmt=TEI_E.titleStmt(TEI_E.title(VALUE_1, **{XML_LANG: 'pt'}))
+            )))
+            assert jats.attrib[XML_LANG] == 'pt'
+            title_group = jats.find('front/article-meta/title-group')
+            assert XML_LANG not in title_group.attrib
+
+        def test_should_keep_the_language_of_a_title_in_another_language(
+            self, tei_to_jats_xslt_fn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(
+                text_language='en',
+                titleStmt=TEI_E.titleStmt(TEI_E.title(VALUE_1, **{XML_LANG: 'pt'}))
+            )))
+            title_group = jats.find('front/article-meta/title-group')
+            assert title_group.attrib[XML_LANG] == 'pt'
+
+        def test_should_declare_no_language_where_the_text_declares_none(
+            self, tei_to_jats_xslt_fn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(
+                titleStmt=TEI_E.titleStmt(TEI_E.title(VALUE_1, **{XML_LANG: 'pt'}))
+            )))
+            assert XML_LANG not in jats.attrib
 
         def test_should_leave_the_language_off_a_title_without_one(self, tei_to_jats_xslt_fn):
             jats = etree.fromstring(tei_to_jats_xslt_fn(
@@ -470,8 +665,8 @@ class TestTeiToJatsXslt:
                     TEI_E.title(VALUE_1)
                 ))
             ))
-            title = jats.find('front/article-meta/title-group/article-title')
-            assert XML_LANG not in title.attrib
+            title_group = jats.find('front/article-meta/title-group')
+            assert XML_LANG not in title_group.attrib
 
         def test_should_not_include_title_attributes_in_transformed_title_value(
                 self, tei_to_jats_xslt_fn):
@@ -551,23 +746,23 @@ class TestTeiToJatsXslt:
             )
             assert person.xpath('./email') == []
 
-        def test_should_add_contrib_type_person_attribute(self, tei_to_jats_xslt_fn):
+        def test_should_add_contrib_type_author_attribute(self, tei_to_jats_xslt_fn):
             jats = etree.fromstring(tei_to_jats_xslt_fn(
                 _tei(authors=[_author()])
             ))
             person = _get_item(
                 jats, 'front/article-meta/contrib-group/contrib'
             )
-            assert person.attrib.get('contrib-type') == 'person'
+            assert person.attrib.get('contrib-type') == 'author'
 
-        def test_should_add_content_type_author_attribute_to_contrib_group(
+        def test_should_not_add_content_type_to_contrib_group(
             self, tei_to_jats_xslt_fn
         ):
             jats = etree.fromstring(tei_to_jats_xslt_fn(
                 _tei(authors=[_author()])
             ))
-            person = _get_item(jats, 'front/article-meta/contrib-group')
-            assert person.attrib.get('content-type') == 'author'
+            contrib_group = _get_item(jats, 'front/article-meta/contrib-group')
+            assert 'content-type' not in contrib_group.attrib
 
         def test_should_translate_multiple_authors(self, tei_to_jats_xslt_fn):
             jats = etree.fromstring(tei_to_jats_xslt_fn(
@@ -605,7 +800,7 @@ class TestTeiToJatsXslt:
                 ).attrib.get('rid') == AFFILIATION_1['key']
             )
 
-            aff = _get_item(jats, 'front/article-meta/aff')
+            aff = _get_item(jats, 'front/article-meta/contrib-group/aff')
             assert aff.attrib.get('id') == AFFILIATION_1['key']
             assert (
                 _get_text(
@@ -634,7 +829,7 @@ class TestTeiToJatsXslt:
                 ])
             ))
 
-            aff = _get_item(jats, 'front/article-meta/aff')
+            aff = _get_item(jats, 'front/article-meta/contrib-group/aff')
             assert aff.xpath('institution[@content-type="orgname"]') == []
             assert aff.xpath('institution[@content-type="orgdiv1"]') == []
             assert aff.xpath('institution[@content-type="orgdiv2"]') == []
@@ -651,7 +846,7 @@ class TestTeiToJatsXslt:
             )
             assert person.xpath('./xref[@ref-type="aff"]') == []
 
-            assert jats.xpath('front/article-meta/aff') == []
+            assert jats.xpath('front/article-meta/contrib-group/aff') == []
 
         def test_should_add_multiple_affiliations(self, tei_to_jats_xslt_fn):
             jats = etree.fromstring(tei_to_jats_xslt_fn(
@@ -673,9 +868,25 @@ class TestTeiToJatsXslt:
                 ).attrib.get('rid') == AFFILIATION_2['key']
             )
 
-            affs = jats.xpath('front/article-meta/aff')
+            affs = jats.xpath('front/article-meta/contrib-group/aff')
             assert affs[0].attrib.get('id') == AFFILIATION_1['key']
             assert affs[1].attrib.get('id') == AFFILIATION_2['key']
+
+        def test_should_place_affiliations_in_the_contrib_group_after_the_contributors(
+            self, tei_to_jats_xslt_fn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(
+                _tei(authors=[
+                    _author(affiliation=_author_affiliation(**AFFILIATION_1)),
+                    _author(affiliation=_author_affiliation(**AFFILIATION_2))
+                ])
+            ))
+
+            contrib_group = _get_item(jats, 'front/article-meta/contrib-group')
+            assert [child.tag for child in contrib_group] == [
+                'contrib', 'contrib', 'aff', 'aff'
+            ]
+            assert jats.xpath('front/article-meta/aff') == []
 
         def test_should_add_a_shared_affiliation_once_with_an_xref_from_each_author(
             self, tei_to_jats_xslt_fn
@@ -694,7 +905,7 @@ class TestTeiToJatsXslt:
                 for person in persons
             ] == [AFFILIATION_1['key'], AFFILIATION_1['key']]
 
-            affs = jats.xpath('front/article-meta/aff')
+            affs = jats.xpath('front/article-meta/contrib-group/aff')
             assert [aff.attrib.get('id') for aff in affs] == [AFFILIATION_1['key']]
 
         def test_should_add_an_xref_for_each_affiliation_of_an_author(
@@ -710,9 +921,139 @@ class TestTeiToJatsXslt:
                 for xref in person.xpath('./xref[@ref-type="aff"]')
             ] == [AFFILIATION_1['key'], AFFILIATION_2['key']]
 
-            affs = jats.xpath('front/article-meta/aff')
+            affs = jats.xpath('front/article-meta/contrib-group/aff')
             assert [aff.attrib.get('id') for aff in affs] == [
                 AFFILIATION_1['key'], AFFILIATION_2['key']
+            ]
+
+        def test_should_keep_the_printed_affiliation_with_its_parts_tagged_in_place(
+            self, tei_to_jats_xslt_fn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(authors=[
+                _author(affiliation=_author_affiliation(**AFFILIATION_1, raw=(
+                    '1', ' Department of Science, Data Lab, Institute 1, New London, Country 1'
+                )))
+            ])))
+
+            aff = _get_item(jats, 'front/article-meta/contrib-group/aff')
+            assert _get_text(aff, 'label') == '1'
+            assert get_text_content(aff) == (
+                '1 Department of Science, Data Lab, Institute 1, New London, Country 1'
+            )
+            assert [
+                (child.tag, child.attrib.get('content-type'), child.text)
+                for child in aff
+            ] == [
+                ('label', None, '1'),
+                ('institution', 'orgdiv1', 'Department of Science'),
+                ('institution', 'orgdiv2', 'Data Lab'),
+                ('institution', 'orgname', 'Institute 1'),
+                ('city', None, 'New London'),
+                ('country', None, 'Country 1')
+            ]
+
+        def test_should_tag_parts_in_printed_order(self, tei_to_jats_xslt_fn):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(authors=[
+                _author(affiliation=_author_affiliation(
+                    key='aff1', institution='Institute 1', city='New London',
+                    raw=(None, 'New London: Institute 1')
+                ))
+            ])))
+
+            aff = _get_item(jats, 'front/article-meta/contrib-group/aff')
+            assert [child.tag for child in aff] == ['city', 'institution']
+            assert get_text_content(aff) == 'New London: Institute 1'
+
+        def test_should_tag_the_longer_part_where_two_start_together(
+            self, tei_to_jats_xslt_fn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(authors=[
+                _author(affiliation=_author_affiliation(
+                    key='aff1', institution='New London Hospital', city='New London',
+                    raw=(None, 'New London Hospital, New London')
+                ))
+            ])))
+
+            aff = _get_item(jats, 'front/article-meta/contrib-group/aff')
+            assert [(child.tag, child.text) for child in aff] == [
+                ('institution', 'New London Hospital'),
+                ('city', 'New London')
+            ]
+
+        def test_should_keep_printed_text_that_no_part_accounts_for(
+            self, tei_to_jats_xslt_fn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(authors=[
+                _author(affiliation=_author_affiliation(
+                    key='aff1', institution='Institute One', country='Country 1',
+                    raw=(None, 'Institute 1, Country 1')
+                ))
+            ])))
+
+            aff = _get_item(jats, 'front/article-meta/contrib-group/aff')
+            assert [child.tag for child in aff] == ['country']
+            assert get_text_content(aff) == 'Institute 1, Country 1'
+
+        def test_should_separate_parts_where_the_printed_text_is_missing(
+            self, tei_to_jats_xslt_fn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(authors=[
+                _author(affiliation=_author_affiliation(
+                    key='aff1', institution='Institute 1', country='Country 1'
+                ))
+            ])))
+
+            aff = _get_item(jats, 'front/article-meta/contrib-group/aff')
+            assert get_text_content(aff) == 'Institute 1, Country 1'
+
+        def test_should_give_the_author_xref_the_printed_label(self, tei_to_jats_xslt_fn):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(authors=[
+                _author(affiliation=_author_affiliation(
+                    **AFFILIATION_1, raw=('a', ' Institute 1')
+                ))
+            ])))
+
+            person = _get_item(jats, 'front/article-meta/contrib-group/contrib')
+            assert _get_text(person, './xref[@ref-type="aff"]') == 'a'
+
+        def test_should_invent_no_label(self, tei_to_jats_xslt_fn):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(authors=[
+                _author(affiliation=_author_affiliation(
+                    **AFFILIATION_1, raw=(None, 'Institute 1')
+                ))
+            ])))
+
+            person = _get_item(jats, 'front/article-meta/contrib-group/contrib')
+            assert _get_text(person, './xref[@ref-type="aff"]') == ''
+            assert jats.xpath('front/article-meta/contrib-group/aff/label') == []
+
+        def test_should_carry_the_affiliation_the_parser_produced(
+            self, tei_to_jats_xslt_fn
+        ):
+            semantic_affiliation = SemanticAffiliationAddress(content_id='aff0')
+            for semantic_content in [
+                SemanticMarker(layout_block=LayoutBlock.for_text('1')),
+                SemanticDepartment(layout_block=LayoutBlock.for_text('Department of Science')),
+                SemanticNote(layout_block=LayoutBlock.for_text(',')),
+                SemanticInstitution(layout_block=LayoutBlock.for_text('Institute 1')),
+                SemanticNote(layout_block=LayoutBlock.for_text(',')),
+                SemanticCountry(layout_block=LayoutBlock.for_text('Country 1'))
+            ]:
+                semantic_affiliation.add_content(semantic_content)
+            author = _author()
+            author.append(get_tei_affiliation_for_semantic_affiliation_address_element(
+                semantic_affiliation, context=DEFAULT_TEI_ELEMENT_FACTORY_CONTEXT
+            ))
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(authors=[author])))
+
+            person = _get_item(jats, 'front/article-meta/contrib-group/contrib')
+            assert _get_text(person, './xref[@ref-type="aff"]') == '1'
+            aff = _get_item(jats, 'front/article-meta/contrib-group/aff')
+            assert ' '.join(get_text_content(aff).split()) == (
+                '1 Department of Science , Institute 1 , Country 1'
+            )
+            assert [child.tag for child in aff] == [
+                'label', 'institution', 'institution', 'country'
             ]
 
     class TestBody:
@@ -732,61 +1073,39 @@ class TestTeiToJatsXslt:
             assert _get_text(jats, 'body/sec/title') == VALUE_1
             assert _get_text(jats, 'body/sec/p') == VALUE_2
 
-        def test_should_add_italics_formatting_to_head_and_p_divs(
-            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
-        ):
+        def test_should_add_the_printed_section_number_as_label(self, tei_to_jats_xslt_fn):
             jats = etree.fromstring(tei_to_jats_xslt_fn(
                 _tei(body=TEI_E.body(TEI_E.div(
-                    TEI_E.head(TEI_E.hi({'rend': 'italic'}, VALUE_1)),
-                    TEI_E.p(TEI_E.hi({'rend': 'italic'}, VALUE_2))
-                ))),
-                {'output_italic': 'true'}
+                    TEI_E.head(VALUE_1, n='2.1'),
+                    TEI_E.p(VALUE_2)
+                )))
             ))
-            assert _get_text(jats, 'body/sec/title/i') == VALUE_1
-            assert _get_text(jats, 'body/sec/p/i') == VALUE_2
+            sec = _get_item(jats, 'body/sec')
+            assert [child.tag for child in sec] == ['label', 'title', 'p']
+            assert _get_text(sec, 'label') == '2.1'
+            assert _get_text(sec, 'title') == VALUE_1
 
-        def test_should_not_add_italics_formatting_if_disabled(
-            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        def test_should_not_add_a_label_where_no_number_was_printed(
+            self, tei_to_jats_xslt_fn
         ):
             jats = etree.fromstring(tei_to_jats_xslt_fn(
-                _tei(body=TEI_E.body(TEI_E.div(
-                    TEI_E.head(TEI_E.hi({'rend': 'italic'}, VALUE_1)),
-                    TEI_E.p(TEI_E.hi({'rend': 'italic'}, VALUE_2))
-                ))),
-                {'output_italic': 'false'}
+                _tei(body=TEI_E.body(TEI_E.div(TEI_E.head(VALUE_1))))
             ))
+            assert jats.xpath('body/sec/label') == []
+
+        def test_should_carry_the_section_number_the_parser_produced(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            semantic_document = SemanticDocument()
+            section = semantic_document.body_section.add_new_section()
+            section.add_content(SemanticHeading([
+                SemanticLabel(layout_block=LayoutBlock.for_text('3.')),
+                SemanticNote(layout_block=LayoutBlock.for_text(VALUE_1))
+            ]))
+            tei_document = get_tei_for_semantic_document(semantic_document)
+            jats = etree.fromstring(tei_to_jats_xslt_fn(tei_document.root))
+            assert _get_text(jats, 'body/sec/label') == '3.'
             assert _get_text(jats, 'body/sec/title') == VALUE_1
-            assert not jats.xpath('body/sec/title/i')
-            assert _get_text(jats, 'body/sec/p') == VALUE_2
-            assert not jats.xpath('body/sec/p/i')
-
-        def test_should_add_bold_formatting_to_head_and_p_divs(
-            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
-        ):
-            jats = etree.fromstring(tei_to_jats_xslt_fn(
-                _tei(body=TEI_E.body(TEI_E.div(
-                    TEI_E.head(TEI_E.hi({'rend': 'bold'}, VALUE_1)),
-                    TEI_E.p(TEI_E.hi({'rend': 'bold'}, VALUE_2))
-                ))),
-                {'output_bold': 'true'}
-            ))
-            assert _get_text(jats, 'body/sec/title/b') == VALUE_1
-            assert _get_text(jats, 'body/sec/p/b') == VALUE_2
-
-        def test_should_not_add_bold_formatting_to_head_and_p_divs_if_disabled(
-            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
-        ):
-            jats = etree.fromstring(tei_to_jats_xslt_fn(
-                _tei(body=TEI_E.body(TEI_E.div(
-                    TEI_E.head(TEI_E.hi({'rend': 'bold'}, VALUE_1)),
-                    TEI_E.p(TEI_E.hi({'rend': 'bold'}, VALUE_2))
-                ))),
-                {'output_bold': 'false'}
-            ))
-            assert _get_text(jats, 'body/sec/title') == VALUE_1
-            assert not jats.xpath('body/sec/p/b')
-            assert _get_text(jats, 'body/sec/p') == VALUE_2
-            assert not jats.xpath('body/sec/p/b')
 
         def test_should_extract_figures_with_graphic_having_url(
             self,
@@ -799,7 +1118,8 @@ class TestTeiToJatsXslt:
                     ),
                     TEI_E.figure(
                         {XML_ID: 'fig_0'},
-                        TEI_E.head('Figure 1'),
+                        TEI_E.note('Figure', type='<figure_head>'),
+                        TEI_E.head('1'),
                         TEI_E.label('1'),
                         TEI_E.figDesc('Figure 1. This is the figure'),
                         TEI_E.graphic({
@@ -811,7 +1131,7 @@ class TestTeiToJatsXslt:
             assert _get_text(jats, 'body/sec/fig/@id') == 'fig_0'
             assert _get_text(jats, 'body/sec/fig/object-id') == 'fig_0'
             assert _get_text(jats, 'body/sec/fig/label') == 'Figure 1'
-            assert _get_text(jats, 'body/sec/fig/caption/title') == 'Figure 1'
+            assert jats.xpath('body/sec/fig/caption/title') == []
             assert _get_text(jats, 'body/sec/fig/caption/p') == 'Figure 1. This is the figure'
             assert _get_item(jats, 'body/sec/fig/graphic') is not None
             assert _get_text(jats, 'body/sec/fig/graphic/@xlink:href ') == 'image1.png'
@@ -820,21 +1140,50 @@ class TestTeiToJatsXslt:
             assert _get_text(jats, 'body/sec/p/xref/@rid') == 'fig_0'
             assert not _xpath(jats, '//title/title')
 
-        def test_should_extract_figures_with_graphic_not_having_url(
+        def test_should_label_a_figure_as_printed(
             self,
             tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
         ):
             jats = etree.fromstring(tei_to_jats_xslt_fn(
                 _tei(body=TEI_E.body(
                     TEI_E.figure(
-                        TEI_E.graphic()
+                        {XML_ID: 'fig_0'},
+                        TEI_E.note('Figura', type='<figure_head>'),
+                        TEI_E.head('3'),
+                        TEI_E.label('3'),
+                        TEI_E.note('.', type='<figure_head>'),
+                        TEI_E.figDesc(VALUE_1)
                     )
                 ))
             ))
-            assert _get_item(jats, 'body/sec/fig/graphic') is not None
-            assert _xpath(jats, 'body/sec/fig/graphic/@xlink:href ') == []
+            fig = _get_item(jats, 'body/sec/fig')
+            assert _get_text(fig, 'label') == 'Figura 3.'
+            assert [child.tag for child in _get_item(fig, 'caption')] == ['p']
 
-        def test_should_create_empty_graphic_for_figures_without_graphic(
+        def test_should_not_label_a_figure_without_a_printed_label(
+            self,
+            tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(
+                _tei(body=TEI_E.body(TEI_E.figure({XML_ID: 'fig_0'}, TEI_E.figDesc(VALUE_1))))
+            ))
+            assert jats.xpath('body/sec/fig/label') == []
+
+        def test_should_leave_out_a_graphic_whose_file_was_not_kept(
+            self,
+            tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(
+                _tei(body=TEI_E.body(
+                    TEI_E.figure(
+                        TEI_E.graphic(type='svg')
+                    )
+                ))
+            ))
+            assert _get_item(jats, 'body/sec/fig') is not None
+            assert jats.xpath('body/sec/fig/graphic') == []
+
+        def test_should_add_no_graphic_to_a_figure_without_one(
             self,
             tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
         ):
@@ -844,6 +1193,18 @@ class TestTeiToJatsXslt:
                 ))
             ))
             assert _get_text(jats, 'body/sec/fig/@id') == 'fig_0'
+            assert jats.xpath('body/sec/fig/graphic') == []
+
+        def test_should_create_empty_graphic_for_figures_without_graphic_if_enabled(
+            self,
+            tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(
+                _tei(body=TEI_E.body(
+                    TEI_E.figure({XML_ID: 'fig_0'})
+                )),
+                {'output_empty_figure_graphic': 'true'}
+            ))
             assert _get_item(jats, 'body/sec/fig/graphic') is not None
 
         def test_should_extract_tables(self, tei_to_jats_xslt_fn):
@@ -857,7 +1218,8 @@ class TestTeiToJatsXslt:
                             'type': 'table',
                             XML_ID: 'tab_0'
                         },
-                        TEI_E.head('Table 1'),
+                        TEI_E.note('Table', type='<figure_head>'),
+                        TEI_E.head('1'),
                         TEI_E.label('1'),
                         TEI_E.figDesc('Table 1. This is a table'),
                         TEI_E.table('Table content')
@@ -866,7 +1228,7 @@ class TestTeiToJatsXslt:
             ))
             assert _get_text(jats, 'body/sec/table-wrap/@id') == 'tab_0'
             assert _get_text(jats, 'body/sec/table-wrap/label') == 'Table 1'
-            assert _get_text(jats, 'body/sec/table-wrap/caption/title') == 'Table 1'
+            assert jats.xpath('body/sec/table-wrap/caption/title') == []
             assert _get_text(jats, 'body/sec/table-wrap/caption/p') == 'Table 1. This is a table'
             assert _get_item(jats, 'body/sec/table-wrap/table') is not None
             assert _get_item(jats, 'body/sec/table-wrap/table/tbody') is not None
@@ -906,6 +1268,194 @@ class TestTeiToJatsXslt:
             ))
             assert _get_text(jats, 'body/sec/p') == 'Some ref'
             assert not jats.xpath('body/sec/p/xref')
+
+    class TestInlineFormatting:
+        @pytest.mark.parametrize('rend,jats_element', [
+            ('italic', 'italic'), ('subscript', 'sub'), ('superscript', 'sup')
+        ])
+        def test_should_write_a_run_by_default(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn, rend: str, jats_element: str
+        ):
+            assert _formatted_paragraph_of(tei_to_jats_xslt_fn, TEI_E.p(
+                'x', TEI_E.hi({'rend': rend}, '2'), ' more'
+            )) == f'x<{jats_element}>2</{jats_element}> more'
+
+        def test_should_leave_bold_off_by_default(self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn):
+            assert _formatted_paragraph_of(tei_to_jats_xslt_fn, TEI_E.p(
+                'A ', TEI_E.hi({'rend': 'bold'}, 'word'), ' here'
+            )) == 'A word here'
+
+        def test_should_write_bold_where_it_is_turned_on(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            assert _formatted_paragraph_of(tei_to_jats_xslt_fn, TEI_E.p(
+                'A ', TEI_E.hi({'rend': 'bold'}, 'word'), ' here'
+            ), {'output_bold': 'true'}) == 'A <bold>word</bold> here'
+
+        @pytest.mark.parametrize('rend,parameter', [
+            ('italic', 'output_italic'),
+            ('bold', 'output_bold'),
+            ('subscript', 'output_subscript'),
+            ('superscript', 'output_superscript')
+        ])
+        def test_should_write_a_run_as_plain_text_where_its_style_is_turned_off(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn, rend: str, parameter: str
+        ):
+            assert _formatted_paragraph_of(tei_to_jats_xslt_fn, TEI_E.p(
+                'A ', TEI_E.hi({'rend': rend}, 'word'), ' here'
+            ), {parameter: 'false'}) == 'A word here'
+
+        def test_should_nest_runs_as_the_tei_does(self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn):
+            assert _formatted_paragraph_of(tei_to_jats_xslt_fn, TEI_E.p(
+                'Grown in ',
+                TEI_E.hi({'rend': 'italic'}, 'K', TEI_E.hi({'rend': 'subscript'}, 'm')),
+                ' medium'
+            )) == 'Grown in <italic>K<sub>m</sub></italic> medium'
+
+        def test_should_drop_a_run_covering_the_whole_field(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            assert _formatted_paragraph_of(tei_to_jats_xslt_fn, TEI_E.p(
+                ' ', TEI_E.hi({'rend': 'italic'}, 'A whole paragraph'), ' '
+            )) == ' A whole paragraph '
+
+        def test_should_keep_a_run_with_punctuation_outside_it(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            assert _formatted_paragraph_of(tei_to_jats_xslt_fn, TEI_E.p(
+                TEI_E.hi({'rend': 'italic'}, 'Quillonia'), ','
+            )) == '<italic>Quillonia</italic>,'
+
+        def test_should_keep_a_run_inside_one_covering_the_whole_field(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            assert _formatted_paragraph_of(tei_to_jats_xslt_fn, TEI_E.p(TEI_E.hi(
+                {'rend': 'italic'}, 'Rate of 10', TEI_E.hi({'rend': 'superscript'}, '5')
+            ))) == 'Rate of 10<sup>5</sup>'
+
+        def test_should_leave_a_callout_s_text_plain(self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn):
+            assert _formatted_paragraph_of(tei_to_jats_xslt_fn, TEI_E.p(
+                'Shown before', TEI_E.ref(
+                    {'type': 'bibr', 'target': '#b0'}, TEI_E.hi({'rend': 'superscript'}, '4,5')
+                ), '.'
+            )) == 'Shown before<xref ref-type="bibr" rid="b0">4,5</xref>.'
+
+        def test_should_carry_a_run_in_the_article_title(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(titleStmt=TEI_E.titleStmt(
+                TEI_E.title('Growth of ', _italic('Quillonia'), ' roots', level='a', type='main')
+            ))))
+            assert _get_text(
+                jats, 'front/article-meta/title-group/article-title/italic'
+            ) == 'Quillonia'
+
+        def test_should_carry_a_run_in_a_section_title(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(body=TEI_E.body(TEI_E.div(
+                TEI_E.head('Roots of ', _italic('Quillonia')), TEI_E.p(VALUE_1)
+            )))))
+            assert _get_text(jats, 'body/sec/title/italic') == 'Quillonia'
+
+        def test_should_carry_a_run_in_the_abstract_and_its_heading(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(abstract_headings=[(
+                ['Summary for ', _italic('Quillonia')],
+                ['Roots of ', _italic('Quillonia'), ' grow.']
+            )])))
+            assert _get_text(jats, 'front/article-meta/abstract/title/italic') == 'Quillonia'
+            assert _get_text(jats, 'front/article-meta/abstract/p/italic') == 'Quillonia'
+
+        @pytest.mark.parametrize('figure_type', [None, 'table'])
+        def test_should_carry_a_run_in_a_caption(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn, figure_type: Optional[str]
+        ):
+            figure = TEI_E.figure(
+                {XML_ID: 'fig_0'}, TEI_E.figDesc('Roots of ', _italic('Quillonia'), '.')
+            )
+            if figure_type:
+                figure.attrib['type'] = figure_type
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(body=TEI_E.body(figure))))
+            assert _get_text(jats, 'body/sec//caption/p/italic') == 'Quillonia'
+
+        def test_should_carry_a_run_in_a_reference_title_and_source(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(references=[TEI_E.biblStruct(
+                {XML_ID: 'b0'},
+                TEI_E.analytic(TEI_E.title(
+                    'Roots of ', _italic('Quillonia'), level='a', type='main'
+                )),
+                TEI_E.monogr(TEI_E.title('Bulletin of ', _italic('Quillonia'), level='j'))
+            )])))
+            citation = _get_item(jats, 'back/ref-list/ref/element-citation')
+            assert _get_text(citation, 'article-title/italic') == 'Quillonia'
+            assert _get_text(citation, 'source/italic') == 'Quillonia'
+
+        def test_should_carry_a_run_in_a_reference_s_book_title(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            reference = TEI_E.biblStruct(
+                {XML_ID: 'b0'},
+                TEI_E.analytic(TEI_E.title('Roots', level='a', type='main')),
+                TEI_E.monogr(TEI_E.title('Ferns of ', _italic('Quillonia'), level='m'))
+            )
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(references=[reference])))
+            citation = _get_item(jats, 'back/ref-list/ref/element-citation')
+            assert _get_text(citation, 'source/italic') == 'Quillonia'
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
+                'Roots. Ferns of Quillonia.',
+                TEI_E.analytic(TEI_E.title('Roots', level='a', type='main')),
+                TEI_E.monogr(TEI_E.title('Ferns of ', _italic('Quillonia'), level='m'))
+            )) == (
+                '<article-title>Roots</article-title>. '
+                '<source>Ferns of <italic>Quillonia</italic></source>.</mixed-citation>'
+            )
+
+        def test_should_carry_a_run_in_a_printed_reference_s_title_and_source(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
+                'Roots of Quillonia. Bulletin of Quillonia. 2019.',
+                TEI_E.analytic(TEI_E.title(
+                    'Roots of ', _italic('Quillonia'), level='a', type='main'
+                )),
+                TEI_E.monogr(TEI_E.title('Bulletin of ', _italic('Quillonia'), level='j'))
+            )) == (
+                '<article-title>Roots of <italic>Quillonia</italic></article-title>. '
+                '<source>Bulletin of <italic>Quillonia</italic></source>. 2019.'
+                '</mixed-citation>'
+            )
+
+        def test_should_drop_a_run_covering_a_whole_reference_source(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
+                'A title. J Timber Eng.',
+                TEI_E.monogr(TEI_E.title(_italic('J Timber Eng'), level='j'))
+            )) == 'A title. <source>J Timber Eng</source>.</mixed-citation>'
+
+        def test_should_carry_the_runs_the_parser_produced(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            semantic_document = SemanticDocument()
+            section = semantic_document.body_section.add_new_section()
+            section.add_new_paragraph().add_block_content(
+                LayoutBlock.for_tokens([
+                    LayoutToken('Roots', whitespace=' '),
+                    LayoutToken('of', whitespace=' '),
+                    LayoutToken(
+                        'Quillonia', whitespace='', font=LayoutFont('italic', is_italics=True)
+                    ),
+                    LayoutToken('.')
+                ])
+            )
+            jats = etree.fromstring(tei_to_jats_xslt_fn(
+                get_tei_for_semantic_document(semantic_document).root
+            ))
+            assert _get_text(jats, 'body/sec/p/italic') == 'Quillonia'
 
     class TestBack:
         def test_should_add_back(self, tei_to_jats_xslt_fn):
@@ -953,6 +1503,61 @@ class TestTeiToJatsXslt:
             ))
             assert _get_text(jats, 'body/sec/title') == VALUE_1
             assert _get_text(jats, 'body/sec/p') == VALUE_2
+
+        def test_should_extract_acknowledgement_head_and_p_without_inner_div_as_ack(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(
+                _tei(back=TEI_E.back(
+                    TEI_E.div(
+                        {'type': 'acknowledgement'},
+                        TEI_E.head(VALUE_1),
+                        TEI_E.p(VALUE_2)
+                    )
+                )),
+                {
+                    'acknowledgement_target': 'ack'
+                }
+            ))
+            assert _get_text(jats, 'back/ack/sec/title') == VALUE_1
+            assert _get_text(jats, 'back/ack/sec/p') == VALUE_2
+
+        def test_should_extract_acknowledgement_head_and_p_without_inner_div_as_body(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(
+                _tei(back=TEI_E.back(
+                    TEI_E.div(
+                        {'type': 'acknowledgement'},
+                        TEI_E.head(VALUE_1),
+                        TEI_E.p(VALUE_2)
+                    )
+                )),
+                {
+                    'acknowledgement_target': 'body'
+                }
+            ))
+            assert _get_text(jats, 'body/sec/title') == VALUE_1
+            assert _get_text(jats, 'body/sec/p') == VALUE_2
+
+        def test_should_extract_the_acknowledgement_the_parser_produced(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            semantic_document = SemanticDocument()
+            section = semantic_document.back_section.add_new_section(
+                SemanticSectionTypes.ACKNOWLEDGEMENT
+            )
+            section.add_heading_block(LayoutBlock.for_text(VALUE_1))
+            section.add_new_paragraph().add_block_content(LayoutBlock.for_text(VALUE_2))
+            tei_document = get_tei_for_semantic_document(semantic_document)
+            jats = etree.fromstring(tei_to_jats_xslt_fn(
+                tei_document.root,
+                {
+                    'acknowledgement_target': 'ack'
+                }
+            ))
+            assert _get_text(jats, 'back/ack/sec/title') == VALUE_1
+            assert _get_text(jats, 'back/ack/sec/p') == VALUE_2
 
         def test_should_extract_annex_head_and_p_divs_as_back_section(
             self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
@@ -1022,7 +1627,8 @@ class TestTeiToJatsXslt:
                     TEI_E.div(
                         {'type': 'annex'},
                         TEI_E.figure(
-                            TEI_E.head('Figure 1'),
+                            TEI_E.note('Figure', type='<figure_head>'),
+                            TEI_E.head('1'),
                             TEI_E.label('1'),
                             TEI_E.figDesc('Figure 1. This is the figure')
                         )
@@ -1033,7 +1639,7 @@ class TestTeiToJatsXslt:
                 }
             ))
             assert _get_text(jats, 'back/sec/fig/label') == 'Figure 1'
-            assert _get_text(jats, 'back/sec/fig/caption/title') == 'Figure 1'
+            assert jats.xpath('back/sec/fig/caption/title') == []
             assert _get_text(jats, 'back/sec/fig/caption/p') == 'Figure 1. This is the figure'
 
         def test_should_extract_annex_figures_as_body_section(
@@ -1044,7 +1650,8 @@ class TestTeiToJatsXslt:
                     TEI_E.div(
                         {'type': 'annex'},
                         TEI_E.figure(
-                            TEI_E.head('Figure 1'),
+                            TEI_E.note('Figure', type='<figure_head>'),
+                            TEI_E.head('1'),
                             TEI_E.label('1'),
                             TEI_E.figDesc('Figure 1. This is the figure')
                         )
@@ -1055,8 +1662,24 @@ class TestTeiToJatsXslt:
                 }
             ))
             assert _get_text(jats, 'body/sec/fig/label') == 'Figure 1'
-            assert _get_text(jats, 'body/sec/fig/caption/title') == 'Figure 1'
+            assert jats.xpath('body/sec/fig/caption/title') == []
             assert _get_text(jats, 'body/sec/fig/caption/p') == 'Figure 1. This is the figure'
+
+        def test_should_put_annex_figures_before_annex_sections_in_the_app(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(
+                _tei(back=TEI_E.back(
+                    TEI_E.div(
+                        {'type': 'annex'},
+                        TEI_E.div(TEI_E.head(VALUE_1), TEI_E.p(VALUE_2)),
+                        TEI_E.figure(TEI_E.head('Figure 1'))
+                    )
+                )),
+                {'annex_target': 'app'}
+            ))
+            app = _get_item(jats, 'back/app-group/app')
+            assert [child.tag for child in app] == ['title', 'fig', 'sec']
 
         def test_should_extract_annex_figures_as_app_group(
             self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
@@ -1066,7 +1689,8 @@ class TestTeiToJatsXslt:
                     TEI_E.div(
                         {'type': 'annex'},
                         TEI_E.figure(
-                            TEI_E.head('Figure 1'),
+                            TEI_E.note('Figure', type='<figure_head>'),
+                            TEI_E.head('1'),
                             TEI_E.label('1'),
                             TEI_E.figDesc('Figure 1. This is the figure')
                         )
@@ -1077,7 +1701,7 @@ class TestTeiToJatsXslt:
                 }
             ))
             assert _get_text(jats, 'back/app-group/app/fig/label') == 'Figure 1'
-            assert _get_text(jats, 'back/app-group/app/fig/caption/title') == 'Figure 1'
+            assert jats.xpath('back/app-group/app/fig/caption/title') == []
             assert _get_text(jats, 'back/app-group/app/fig/caption/p') == (
                 'Figure 1. This is the figure'
             )
@@ -1091,7 +1715,8 @@ class TestTeiToJatsXslt:
                         {'type': 'annex'},
                         TEI_E.figure(
                             {'type': 'table'},
-                            TEI_E.head('Table 1'),
+                            TEI_E.note('Table', type='<figure_head>'),
+                            TEI_E.head('1'),
                             TEI_E.label('1'),
                             TEI_E.figDesc('Table 1. This is the table')
                         )
@@ -1102,7 +1727,7 @@ class TestTeiToJatsXslt:
                 }
             ))
             assert _get_text(jats, 'back/sec/table-wrap/label') == 'Table 1'
-            assert _get_text(jats, 'back/sec/table-wrap/caption/title') == 'Table 1'
+            assert jats.xpath('back/sec/table-wrap/caption/title') == []
             assert _get_text(jats, 'back/sec/table-wrap/caption/p') == 'Table 1. This is the table'
 
         def test_should_extract_annex_tables_as_body_section(
@@ -1114,7 +1739,8 @@ class TestTeiToJatsXslt:
                         {'type': 'annex'},
                         TEI_E.figure(
                             {'type': 'table'},
-                            TEI_E.head('Table 1'),
+                            TEI_E.note('Table', type='<figure_head>'),
+                            TEI_E.head('1'),
                             TEI_E.label('1'),
                             TEI_E.figDesc('Table 1. This is the table')
                         )
@@ -1125,7 +1751,7 @@ class TestTeiToJatsXslt:
                 }
             ))
             assert _get_text(jats, 'body/sec/table-wrap/label') == 'Table 1'
-            assert _get_text(jats, 'body/sec/table-wrap/caption/title') == 'Table 1'
+            assert jats.xpath('body/sec/table-wrap/caption/title') == []
             assert _get_text(jats, 'body/sec/table-wrap/caption/p') == 'Table 1. This is the table'
 
         def test_should_extract_annex_tables_as_app_group(
@@ -1137,7 +1763,8 @@ class TestTeiToJatsXslt:
                         {'type': 'annex'},
                         TEI_E.figure(
                             {'type': 'table'},
-                            TEI_E.head('Table 1'),
+                            TEI_E.note('Table', type='<figure_head>'),
+                            TEI_E.head('1'),
                             TEI_E.label('1'),
                             TEI_E.figDesc('Table 1. This is the table')
                         )
@@ -1148,9 +1775,147 @@ class TestTeiToJatsXslt:
                 }
             ))
             assert _get_text(jats, 'back/app-group/app/table-wrap/label') == 'Table 1'
-            assert _get_text(jats, 'back/app-group/app/table-wrap/caption/title') == 'Table 1'
+            assert jats.xpath('back/app-group/app/table-wrap/caption/title') == []
             assert _get_text(jats, 'back/app-group/app/table-wrap/caption/p') == (
                 'Table 1. This is the table'
+            )
+
+    class TestMixedCitation:
+        def test_should_tag_each_part_where_it_is_printed(self, tei_to_jats_xslt_fn):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
+                'Hallgren P, Okafor N. Creep in beams. J Timber Eng. 2019;14(2):101-9.',
+                TEI_E.analytic(
+                    _person('Hallgren', 'P'),
+                    _person('Okafor', 'N'),
+                    TEI_E.title('Creep in beams', level='a', type='main')
+                ),
+                TEI_E.monogr(
+                    TEI_E.title('J Timber Eng', level='j'),
+                    TEI_E.imprint(
+                        TEI_E.biblScope('14', unit='volume'),
+                        TEI_E.biblScope('2', unit='issue'),
+                        TEI_E.biblScope({'unit': 'page', 'from': '101', 'to': '9'}),
+                        TEI_E.date('2019', type='published', when='2019')
+                    )
+                )
+            )) == (
+                '<person-group person-group-type="author">'
+                '<string-name><surname>Hallgren</surname> <given-names>P</given-names>'
+                '</string-name>, '
+                '<string-name><surname>Okafor</surname> <given-names>N</given-names>'
+                '</string-name></person-group>. '
+                '<article-title>Creep in beams</article-title>. '
+                '<source>J Timber Eng</source>. <year>2019</year>;<volume>14</volume>'
+                '(<issue>2</issue>):<fpage>101</fpage>-<lpage>9</lpage>.</mixed-citation>'
+            )
+
+        def test_should_tag_a_book_title_as_the_source(self, tei_to_jats_xslt_fn):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
+                'A Field Guide to Ferns. 2019.',
+                TEI_E.monogr(TEI_E.title('A Field Guide to Ferns', level='m'))
+            )) == '<source>A Field Guide to Ferns</source>. 2019.</mixed-citation>'
+
+        def test_should_only_tag_a_part_printed_as_a_whole_word(self, tei_to_jats_xslt_fn):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
+                'A title. 2019; 2.',
+                TEI_E.monogr(TEI_E.imprint(TEI_E.biblScope('2', unit='issue')))
+            )) == 'A title. 2019; <issue>2</issue>.</mixed-citation>'
+
+        def test_should_keep_text_no_part_accounts_for(self, tei_to_jats_xslt_fn):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
+                '. A title, in press.',
+                TEI_E.analytic(TEI_E.title('A title', level='a', type='main'))
+            )) == '. <article-title>A title</article-title>, in press.</mixed-citation>'
+
+        def test_should_tag_initials_printed_together_as_one_given_name(
+            self, tei_to_jats_xslt_fn
+        ):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
+                'Broadhead MJ. A map. J Neurosci.',
+                TEI_E.analytic(_person('Broadhead', 'M', 'J')),
+                TEI_E.monogr(TEI_E.title('J Neurosci', level='j'))
+            )) == (
+                '<person-group person-group-type="author"><string-name>'
+                '<surname>Broadhead</surname> <given-names>MJ</given-names>'
+                '</string-name></person-group>. A map. <source>J Neurosci</source>.'
+                '</mixed-citation>'
+            )
+
+        def test_should_leave_a_name_untagged_where_its_parts_are_printed_apart(
+            self, tei_to_jats_xslt_fn
+        ):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
+                'Smith and colleagues, edited by K.',
+                TEI_E.analytic(_person('Smith', 'K'))
+            )) == 'Smith and colleagues, edited by K.</mixed-citation>'
+
+        def test_should_write_a_doi_and_url_without_the_spaces_a_line_break_left(
+            self, tei_to_jats_xslt_fn
+        ):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
+                'A title. doi: 10. 1000/xyz. Available from: https://example.org/ data',
+                TEI_E.analytic(TEI_E.idno('10.1000/xyz', type='DOI')),
+                TEI_E.ref('https://example.org/data', type='url')
+            )) == (
+                'A title. doi: <pub-id pub-id-type="doi">10.1000/xyz</pub-id>. Available from: '
+                '<ext-link ext-link-type="uri"'
+                ' xlink:href="https://example.org/data">https://example.org/data</ext-link>'
+                '</mixed-citation>'
+            )
+
+        def test_should_keep_a_printed_address_the_schema_rejects_as_text(
+            self, tei_to_jats_xslt_fn
+        ):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
+                'A title. Available from: http://http://example.org/data',
+                TEI_E.ref('http://http://example.org/data', type='url')
+            )) == 'A title. Available from: http://http://example.org/data</mixed-citation>'
+
+        def test_should_keep_the_element_citation_without_the_printed_reference(
+            self, tei_to_jats_xslt_fn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(
+                _tei(references=[_reference(**REFERENCE_1)])
+            ))
+            assert [child.tag for child in _get_item(jats, 'back/ref-list/ref')] == [
+                'element-citation'
+            ]
+
+        def test_should_write_an_empty_mixed_citation_where_nothing_is_known(
+            self, tei_to_jats_xslt_fn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(references=[
+                TEI_E.biblStruct({'{http://www.w3.org/XML/1998/namespace}id': 'b0'})
+            ])))
+            ref = _get_item(jats, 'back/ref-list/ref')
+            assert [child.tag for child in ref] == ['mixed-citation']
+            assert len(ref[0]) == 0 and not ref[0].text
+
+        def test_should_tag_the_reference_the_parser_produced(self, tei_to_jats_xslt_fn):
+            semantic_reference = SemanticReference(content_id='b0')
+            semantic_reference.add_content(SemanticRawReferenceText(
+                layout_block=LayoutBlock.for_text('Smith J. A title. A Journal 12.')
+            ))
+            semantic_reference.add_content(SemanticAuthor([
+                SemanticSurname(layout_block=LayoutBlock.for_text('Smith')),
+                SemanticGivenName(layout_block=LayoutBlock.for_text('J'))
+            ]))
+            semantic_reference.add_content(
+                SemanticTitle(layout_block=LayoutBlock.for_text('A title'))
+            )
+            semantic_reference.add_content(
+                SemanticJournal(layout_block=LayoutBlock.for_text('A Journal'))
+            )
+            semantic_reference.add_content(
+                SemanticVolume(layout_block=LayoutBlock.for_text('12'))
+            )
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, get_tei_reference_element(
+                semantic_reference, context=DEFAULT_TEI_ELEMENT_FACTORY_CONTEXT
+            )) == (
+                '<person-group person-group-type="author"><string-name>'
+                '<surname>Smith</surname> <given-names>J</given-names></string-name>'
+                '</person-group>. <article-title>A title</article-title>. '
+                '<source>A Journal</source> <volume>12</volume>.</mixed-citation>'
             )
 
     class TestReferences:
@@ -1180,6 +1945,134 @@ class TestTeiToJatsXslt:
             assert _get_text(
                 element_citation, 'pub-id[@pub-id-type="doi"]'
             ) == REFERENCE_1['doi']
+
+        def test_should_take_the_source_from_a_book_title(self, tei_to_jats_xslt_fn):
+            semantic_reference = SemanticReference(content_id='b0')
+            semantic_reference.add_content(SemanticTitle(
+                layout_block=LayoutBlock.for_text('Ferns at dusk')
+            ))
+            semantic_reference.add_content(SemanticBookTitle(
+                layout_block=LayoutBlock.for_text('A Field Guide to Ferns')
+            ))
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(references=[
+                get_tei_reference_element(
+                    semantic_reference, context=DEFAULT_TEI_ELEMENT_FACTORY_CONTEXT
+                )
+            ])))
+
+            element_citation = _get_item(jats, 'back/ref-list/ref/element-citation')
+            assert _get_text(element_citation, 'article-title') == 'Ferns at dusk'
+            assert _get_text(element_citation, 'source') == 'A Field Guide to Ferns'
+
+        def test_should_carry_the_doi_the_parser_produced(self, tei_to_jats_xslt_fn):
+            semantic_reference = SemanticReference(content_id='b0')
+            semantic_reference.add_content(SemanticExternalIdentifier(
+                layout_block=LayoutBlock.for_text('10.1234/doi1'),
+                value='10.1234/doi1',
+                external_identifier_type=SemanticExternalIdentifierTypes.DOI
+            ))
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(references=[
+                get_tei_reference_element(
+                    semantic_reference, context=DEFAULT_TEI_ELEMENT_FACTORY_CONTEXT
+                )
+            ])))
+
+            assert _get_text(
+                jats, 'back/ref-list/ref/element-citation/pub-id[@pub-id-type="doi"]'
+            ) == '10.1234/doi1'
+
+        def test_should_add_the_printed_reference_number_as_label(
+            self, tei_to_jats_xslt_fn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(
+                _tei(references=[_reference(**extend_dict(REFERENCE_1, label='12'))])
+            ))
+            ref = _get_item(jats, 'back/ref-list/ref')
+            assert [child.tag for child in ref] == ['label', 'element-citation']
+            assert _get_text(ref, 'label') == '12'
+
+        def test_should_not_add_a_label_where_no_reference_number_was_printed(
+            self, tei_to_jats_xslt_fn
+        ):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(
+                _tei(references=[_reference(**REFERENCE_1)])
+            ))
+            assert jats.xpath('back/ref-list/ref/label') == []
+
+        def test_should_carry_the_reference_number_the_parser_produced(
+            self, tei_to_jats_xslt_fn
+        ):
+            semantic_reference = SemanticReference(content_id='b0')
+            semantic_reference.add_content(
+                SemanticLabel(layout_block=LayoutBlock.for_text('[4]'))
+            )
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(references=[
+                get_tei_reference_element(
+                    semantic_reference, context=DEFAULT_TEI_ELEMENT_FACTORY_CONTEXT
+                )
+            ])))
+            assert _get_text(jats, 'back/ref-list/ref/label') == '[4]'
+
+        def test_should_write_the_authors_first(self, tei_to_jats_xslt_fn):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(
+                _tei(references=[_reference(**extend_dict(
+                    REFERENCE_1, article_authors=[AUTHOR_1]
+                ))])
+            ))
+            element_citation = _get_item(jats, 'back/ref-list/ref/element-citation')
+            assert element_citation[0].tag == 'person-group'
+
+        def test_should_link_a_url_printed_in_angle_brackets(self, tei_to_jats_xslt_fn):
+            bibl_struct = _reference(id='b0')
+            bibl_struct.append(TEI_E.ref('<https://example.org/ data>', type='url'))
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(references=[bibl_struct])))
+            ext_link = _get_item(jats, 'back/ref-list/ref/element-citation/ext-link')
+            assert ext_link.attrib['{http://www.w3.org/1999/xlink}href'] == (
+                'https://example.org/data'
+            )
+            assert ext_link.text == '<https://example.org/ data>'
+
+        def test_should_link_the_url_of_a_reference(self, tei_to_jats_xslt_fn):
+            bibl_struct = _reference(id='b0')
+            bibl_struct.append(TEI_E.ref(' https://example.org/data ', type='url'))
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(references=[bibl_struct])))
+            ext_link = _get_item(jats, 'back/ref-list/ref/element-citation/ext-link')
+            assert ext_link.attrib == {
+                'ext-link-type': 'uri',
+                '{http://www.w3.org/1999/xlink}href': 'https://example.org/data'
+            }
+            assert ext_link.text == 'https://example.org/data'
+
+        @pytest.mark.parametrize('url', [
+            'http://http://example.org/data',
+            'https://example.org:8o/data',
+            'https://example.org/data%c',
+            'https://example.org/data#a#b',
+        ])
+        def test_should_write_an_address_the_schema_rejects_as_a_comment(
+            self, tei_to_jats_xslt_fn, url: str
+        ):
+            bibl_struct = _reference(id='b0')
+            bibl_struct.append(TEI_E.ref(url, type='url'))
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(references=[bibl_struct])))
+            element_citation = _get_item(jats, 'back/ref-list/ref/element-citation')
+            assert element_citation.find('ext-link') is None
+            assert element_citation.findtext('comment') == url
+
+        @pytest.mark.parametrize('url', [
+            'https://example.org:8080/data',
+            'https://user:secret@example.org/data',
+            'https://[2001:db8::1]/data',
+            'https://example.org/data%20set#part',
+        ])
+        def test_should_link_an_address_with_a_port_user_or_escape(
+            self, tei_to_jats_xslt_fn, url: str
+        ):
+            bibl_struct = _reference(id='b0')
+            bibl_struct.append(TEI_E.ref(url, type='url'))
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(references=[bibl_struct])))
+            ext_link = _get_item(jats, 'back/ref-list/ref/element-citation/ext-link')
+            assert ext_link.attrib['{http://www.w3.org/1999/xlink}href'] == url
 
         def test_should_fallback_to_collection_title_if_article_title_does_not_exist(
                 self, tei_to_jats_xslt_fn):

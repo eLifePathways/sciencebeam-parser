@@ -13,9 +13,11 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticExternalUrl,
     SemanticGivenName,
     SemanticIssue,
+    SemanticBookTitle,
     SemanticJournal,
     SemanticLabel,
     SemanticLocation,
+    SemanticNote,
     SemanticPageRange,
     SemanticPublisher,
     SemanticRawEditors,
@@ -53,6 +55,7 @@ class TestGetTeiReference:
             ]),
             SemanticRawEditors(layout_block=LayoutBlock.for_text('Editor 1')),
             SemanticJournal(layout_block=LayoutBlock.for_text('Journal 1')),
+            SemanticBookTitle(layout_block=LayoutBlock.for_text('Book Title 1')),
             SemanticVolume(layout_block=LayoutBlock.for_text('Volume 1')),
             SemanticIssue(layout_block=LayoutBlock.for_text('Issue 1')),
             SemanticPageRange(
@@ -104,6 +107,9 @@ class TestGetTeiReference:
             'tei:monogr/tei:title[@level="j"]'
         ) == ['Journal 1']
         assert tei_ref.get_xpath_text_content_list(
+            'tei:monogr/tei:title[@level="m"]'
+        ) == ['Book Title 1']
+        assert tei_ref.get_xpath_text_content_list(
             'tei:monogr/tei:imprint/tei:biblScope[@unit="volume"]'
         ) == ['Volume 1']
         assert tei_ref.get_xpath_text_content_list(
@@ -133,3 +139,74 @@ class TestGetTeiReference:
         assert tei_ref.get_xpath_text_content_list(
             'tei:monogr/tei:imprint/tei:date[not(@type)]/@when'
         ) == ['1992']
+
+
+def _get_tei_reference(*semantic_contents) -> TeiElementWrapper:
+    return TeiElementWrapper(get_tei_reference_element(
+        SemanticReference(list(semantic_contents)),
+        context=DEFAULT_TEI_ELEMENT_FACTORY_CONTEXT
+    ))
+
+
+def _author(surname: str) -> SemanticAuthor:
+    return SemanticAuthor([SemanticSurname(layout_block=LayoutBlock.for_text(surname))])
+
+
+class TestGetTeiReferenceMonograph:
+    def test_should_write_a_reference_without_journal_or_book_as_a_monograph(self):
+        tei_ref = _get_tei_reference(
+            _author('Fernley'),
+            SemanticDate(layout_block=LayoutBlock.for_text('2001'), year=2001),
+            SemanticTitle(layout_block=LayoutBlock.for_text('Ferns of the north')),
+            SemanticPublisher(layout_block=LayoutBlock.for_text('Mossby Press'))
+        )
+        assert not tei_ref.xpath('tei:analytic')
+        assert tei_ref.get_xpath_text_content_list(
+            'tei:monogr/tei:title[@level="m"][@type="main"]'
+        ) == ['Ferns of the north']
+        assert tei_ref.get_xpath_text_content_list(
+            'tei:monogr/tei:author/tei:persName/tei:surname'
+        ) == ['Fernley']
+        assert [
+            etree.QName(child.element).localname for child in tei_ref.xpath('tei:monogr/*')
+        ] == ['author', 'title', 'imprint']
+
+    def test_should_keep_an_article_title_with_a_journal(self):
+        tei_ref = _get_tei_reference(
+            _author('Fernley'),
+            SemanticTitle(layout_block=LayoutBlock.for_text('Ferns of the north')),
+            SemanticJournal(layout_block=LayoutBlock.for_text('Fern Journal'))
+        )
+        assert tei_ref.get_xpath_text_content_list(
+            'tei:analytic/tei:title[@level="a"]'
+        ) == ['Ferns of the north']
+
+    def test_should_keep_a_chapter_title_with_a_book_title(self):
+        tei_ref = _get_tei_reference(
+            SemanticTitle(layout_block=LayoutBlock.for_text('Ferns of the north')),
+            SemanticBookTitle(layout_block=LayoutBlock.for_text('Northern plants'))
+        )
+        assert tei_ref.get_xpath_text_content_list(
+            'tei:analytic/tei:title[@level="a"]'
+        ) == ['Ferns of the north']
+
+    def test_should_keep_an_article_title_in_a_series(self):
+        tei_ref = _get_tei_reference(
+            SemanticTitle(layout_block=LayoutBlock.for_text('Ferns of the north')),
+            SemanticNote(
+                layout_block=LayoutBlock.for_text('Plant Series'), note_type='<series>'
+            )
+        )
+        assert tei_ref.get_xpath_text_content_list(
+            'tei:analytic/tei:title[@level="a"]'
+        ) == ['Ferns of the north']
+
+    def test_should_put_the_authors_of_a_book_without_a_title_in_the_monograph(self):
+        tei_ref = _get_tei_reference(
+            _author('Fernley'),
+            SemanticBookTitle(layout_block=LayoutBlock.for_text('Northern plants'))
+        )
+        assert not tei_ref.xpath('tei:analytic')
+        assert tei_ref.get_xpath_text_content_list(
+            'tei:monogr/tei:author/tei:persName/tei:surname'
+        ) == ['Fernley']

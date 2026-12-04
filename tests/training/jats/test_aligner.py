@@ -1,6 +1,8 @@
 # pylint: disable=too-many-lines
 from typing import List, Optional, Sequence, Set, Tuple
 
+import pytest
+
 from sciencebeam_parser.document.layout_document import (
     LayoutBlock,
     LayoutDocument,
@@ -1590,7 +1592,16 @@ class TestLayoutDocumentJatsAligner:  # pylint: disable=too-many-public-methods
         )
         assert annotated.get_token_sub_field(al_token) != JatsSubFieldNames.REFERENCE_AUTHOR
 
-    def test_reference_source_found_when_it_precedes_parent_match_start(self):
+    @pytest.mark.parametrize('source_sub_field', [
+        JatsSubFieldNames.REFERENCE_SOURCE,
+        JatsSubFieldNames.REFERENCE_BOOK_TITLE,
+        JatsSubFieldNames.REFERENCE_REPOSITORY,
+        JatsSubFieldNames.REFERENCE_COLLABORATION,
+        JatsSubFieldNames.REFERENCE_ORGANISATION,
+    ])
+    def test_reference_source_found_when_it_precedes_parent_match_start(
+        self, source_sub_field: str
+    ):
         # The JATS parent text for a reference concatenates sub-fields in JATS element
         # order (author → article-title → source).  The PDF text may instead have the
         # source immediately after the author and before the article-title.  SW then
@@ -1619,13 +1630,12 @@ class TestLayoutDocumentJatsAligner:  # pylint: disable=too-many-public-methods
             _fv('Zorbax', JatsFieldNames.REFERENCE, JatsSubFieldNames.REFERENCE_AUTHOR),
             _fv('Article Title Here', JatsFieldNames.REFERENCE,
                 JatsSubFieldNames.REFERENCE_ARTICLE_TITLE),
-            _fv('Zorbax Research Group Source', JatsFieldNames.REFERENCE,
-                JatsSubFieldNames.REFERENCE_SOURCE),
+            _fv('Zorbax Research Group Source', JatsFieldNames.REFERENCE, source_sub_field),
         ]
         annotated = self._align(doc, fvs)
         tokens = list(doc.iter_all_tokens())
         source_token = next(t for t in tokens if t.text == 'Research')
-        assert annotated.get_token_sub_field(source_token) == JatsSubFieldNames.REFERENCE_SOURCE, (
+        assert annotated.get_token_sub_field(source_token) == source_sub_field, (
             '"Research" is part of the source that precedes the parent SW match start; '
             'the backward pre-buffer must allow the source search to reach it'
         )
@@ -2029,6 +2039,29 @@ def _paged_line(text: str, page_number: int, y: float) -> LayoutLine:
     ])
 
 
+def _blocked_doc(
+    pages: Sequence[Sequence[Sequence[Tuple[str, float]]]]
+) -> LayoutDocument:
+    """One page per entry, each page given as blocks of (text, y) lines."""
+    return LayoutDocument(pages=[
+        LayoutPage(
+            blocks=[
+                LayoutBlock(lines=[
+                    _paged_line(text, page_number, y) for text, y in block
+                ])
+                for block in blocks
+            ],
+            meta=LayoutPageMeta(
+                page_number=page_number,
+                coordinates=LayoutPageCoordinates(
+                    x=0, y=0, width=600, height=1000, page_number=page_number
+                ),
+            ),
+        )
+        for page_number, blocks in enumerate(pages, 1)
+    ])
+
+
 def _paged_doc(pages: Sequence[Sequence[Tuple[str, float]]]) -> LayoutDocument:
     """One page per entry, each line given as (text, y) on a page 1000 high."""
     return LayoutDocument(pages=[
@@ -2189,6 +2222,49 @@ class TestExtendPartialReferenceMatches:
             for token in interrupting_line.tokens
         )
 
+    def test_should_place_a_reference_the_first_pass_placed_nowhere(self):
+        # A reference the first pass placed nowhere has no instance, so the pass
+        # that looks again once the region exists is told of it separately.
+        placed_text = 'Egret A 2019 Wading in the reeds Journal of Marsh Birds 7 11 to 19'
+        missed_text = (
+            'Bittern B 2020 Counting herons at dusk across the marsh '
+            'Journal of Marsh Birds volume 8 pages 21 to 34'
+        )
+        document = _make_doc(placed_text, missed_text)
+        annotated = LayoutDocumentJatsAligner().align(
+            document, [_fv(placed_text, JatsFieldNames.REFERENCE)]
+        )
+        lines = list(document.iter_all_lines())
+        missed_line = lines[1]
+        assert not any(
+            annotated.get_token_field(token) == JatsFieldNames.REFERENCE
+            for token in missed_line.tokens
+        )
+        annotated.unmatched_reference_texts.append((9, missed_text))
+        extended = extend_partial_reference_matches(
+            annotated, document, {id(line) for line in lines}
+        )
+        assert extended
+        assert all(
+            annotated.get_token_field(token) == JatsFieldNames.REFERENCE
+            for token in missed_line.tokens
+        )
+
+    def test_should_leave_a_reference_whose_match_covers_the_entries_below(self):
+        # What the pass finds for a reference the first pass placed nowhere may
+        # sprawl over the entries printed after it, and claiming their lines
+        # would leave them with none of their own.
+        placed_text = 'Egret A 2019 Wading in the reeds Journal of Marsh Birds 7 11 to 19'
+        document = _make_doc(placed_text, 'Bittern B 2020 Counting herons at dusk')
+        annotated = LayoutDocumentJatsAligner().align(
+            document, [_fv(placed_text, JatsFieldNames.REFERENCE)]
+        )
+        lines = list(document.iter_all_lines())
+        annotated.unmatched_reference_texts.append((9, 'Egret 2019 herons'))
+        assert not extend_partial_reference_matches(
+            annotated, document, {id(line) for line in lines}
+        )
+
     def test_should_do_nothing_where_the_reference_matched_whole(self):
         document = _make_doc(self.REFERENCE_TEXT)
         annotated = LayoutDocumentJatsAligner().align(
@@ -2268,10 +2344,11 @@ class TestAnAbstractContinuedAboveTheBlockHandedOverFirst:
         ' count the herons nesting along them, and the counts were compared'
         ' with the water levels recorded at the three gauges upstream.'
     )
-    TAIL = (
-        'The birds returned to the same reed beds each year whatever the water'
-        ' had done the winter before.'
+    TAIL_LINES = (
+        'The birds returned to the same reed beds each year whatever the water',
+        'had done the winter before.',
     )
+    TAIL = ' '.join(TAIL_LINES)
     ABSTRACT = HEAD + ' ' + TAIL
     BLOCK = [
         'Corresponding author: a name and the address it is written to',
@@ -2281,11 +2358,14 @@ class TestAnAbstractContinuedAboveTheBlockHandedOverFirst:
     ]
 
     def _align(self):
-        doc = _paged_doc([
-            [('A survey of the herons of the northern marshes', 100.0)]
-            + [(self.HEAD, 200.0)],
-            [(line, 800.0 + 20 * index) for index, line in enumerate(self.BLOCK)]
-            + [(self.TAIL, 100.0)],
+        # The metadata block and the column above it are blocks of their own,
+        # which is what says the page sets one below the other.
+        doc = _blocked_doc([
+            [[('A survey of the herons of the northern marshes', 100.0)],
+             [(self.HEAD, 200.0)]],
+            [[(line, 800.0 + 20 * index) for index, line in enumerate(self.BLOCK)],
+             [(line, 100.0 + 20 * index)
+              for index, line in enumerate(self.TAIL_LINES)]],
         ])
         field_values = [
             _fv('A survey of the herons of the northern marshes', JatsFieldNames.TITLE),
@@ -3840,3 +3920,152 @@ class TestWhetherARepeatIsTheSamePrinting:
 
     def test_a_name_missing_a_part(self):
         assert not self._same('Alessandro Cavalcanti', 'Alessandro Leite Cavalcanti')
+
+
+class TestTheBoxARevisedArticleSaysWhatChangedIn:
+    """`ore` prints an amendments box in the front matter of a revised article.
+
+    The box is the publisher's and the article's own note is what it holds.  A
+    name the amendment cites inside it is a citation, not the byline again.
+    """
+
+    AMENDMENT = (
+        'Amendments from Version 1 Following the reviewers we have explained how'
+        ' the marshes were surveyed, and the counts withdrawn from this version'
+        ' are reported in a survey of their own (see protocol (Wren A, Finch B,'
+        ' et al.)).'
+    )
+
+    def _align(self):
+        # The page prints one author in the byline and cites the other only
+        # inside the box, which is where the name has nowhere else to go.
+        doc = _blocked_doc([[
+            [('A survey of the herons of the northern marshes', 100.0)],
+            [('Heron A', 140.0)],
+            [(self.AMENDMENT, 300.0),
+             ('Any further responses from the reviewers can be found', 320.0)],
+        ]])
+        field_values = [
+            _fv('A survey of the herons of the northern marshes', JatsFieldNames.TITLE),
+            _fv('Heron A', JatsFieldNames.AUTHOR),
+            _fv('Wren A', JatsFieldNames.AUTHOR),
+            _fv(self.AMENDMENT, JatsFieldNames.ARTICLE_NOTES),
+        ]
+        return doc, LayoutDocumentJatsAligner().align(doc, field_values)
+
+    def _named_lines(self, field_name: str) -> Set[str]:
+        doc, annotated = self._align()
+        return {
+            ' '.join(token.text for token in line.tokens)
+            for line in doc.iter_all_lines()
+            if any(
+                annotated.get_token_field(token) == field_name
+                for token in line.tokens
+            )
+        }
+
+    def test_the_byline_is_still_the_author(self):
+        assert 'Heron A' in self._named_lines(JatsFieldNames.AUTHOR)
+
+    def test_the_name_the_box_cites_is_not(self):
+        assert not [
+            line for line in self._named_lines(JatsFieldNames.AUTHOR)
+            if line.startswith('Amendments')
+        ]
+
+    def test_the_note_is_still_looked_for_there(self):
+        assert [
+            line for line in self._named_lines(JatsFieldNames.ARTICLE_NOTES)
+            if line.startswith('Amendments')
+        ]
+
+
+class TestIdentifiersAReferenceSets:
+    def _align(self, line: str, *sub_field_values: JatsFieldValue):
+        doc = _make_doc(line)
+        annotated = LayoutDocumentJatsAligner().align(
+            doc, [_fv(line, JatsFieldNames.REFERENCE), *sub_field_values]
+        )
+        return {
+            token.text: annotated.get_token_sub_field(token)
+            for token in doc.iter_all_tokens()
+        }
+
+    def _title(self):
+        return _fv('Ferns of the north', JatsFieldNames.REFERENCE,
+                   JatsSubFieldNames.REFERENCE_ARTICLE_TITLE)
+
+    def test_labels_a_doi_the_deposit_omits(self):
+        by_text = self._align('Ferns of the north. Fern J. doi:10.1234/fern.5', self._title())
+        assert by_text['1234'] == JatsSubFieldNames.REFERENCE_DOI
+        assert by_text['doi'] == JatsSubFieldNames.REFERENCE_DOI
+
+    def test_labels_a_doi_link_as_a_web_address_even_where_the_deposit_gives_the_doi(self):
+        by_text = self._align(
+            'Ferns of the north. Fern J. https://doi.org/10.1234/fern.5',
+            self._title(),
+            _fv('10.1234/fern.5', JatsFieldNames.REFERENCE, JatsSubFieldNames.REFERENCE_DOI),
+        )
+        assert by_text['https'] == JatsSubFieldNames.REFERENCE_WEB
+        assert by_text['1234'] == JatsSubFieldNames.REFERENCE_WEB
+
+    def test_labels_an_arxiv_id_and_an_issn(self):
+        by_text = self._align(
+            'Ferns of the north. arXiv:2101.01234. ISSN: 1234-567X', self._title()
+        )
+        assert by_text['arXiv'] == JatsSubFieldNames.REFERENCE_ARXIV
+        assert by_text['ISSN'] == JatsSubFieldNames.REFERENCE_ISSN
+
+    def test_gives_a_doi_the_deposit_gives_the_prefix_it_is_set_with(self):
+        by_text = self._align(
+            'Ferns of the north. Fern J. doi: 10.1234/fern.5', self._title(),
+            _fv('10.1234/fern.5', JatsFieldNames.REFERENCE, JatsSubFieldNames.REFERENCE_DOI),
+        )
+        assert by_text['1234'] == JatsSubFieldNames.REFERENCE_DOI
+        assert by_text['doi'] == JatsSubFieldNames.REFERENCE_DOI
+
+    def test_labels_a_doi_link_on_the_line_after_the_reference(self):
+        doc = _make_doc('Ferns of the north. Fern J.', 'https://doi.org/10.1234/fern.5')
+        annotated = LayoutDocumentJatsAligner().align(doc, [
+            _fv('Ferns of the north. Fern J.', JatsFieldNames.REFERENCE),
+            self._title(),
+        ])
+        by_text = {
+            token.text: annotated.get_token_sub_field(token) for token in doc.iter_all_tokens()
+        }
+        assert by_text['https'] == JatsSubFieldNames.REFERENCE_WEB
+
+    def test_labels_a_doi_link_the_line_breaks_as_one_web_address(self):
+        doc = _make_doc('Ferns of the north. Fern J. https://doi.org/10.1234/S0140-', '6736(20)30.')
+        annotated = LayoutDocumentJatsAligner().align(doc, [
+            _fv('Ferns of the north. Fern J. https://doi.org/10.1234/S0140- 6736(20)30.',
+                JatsFieldNames.REFERENCE),
+            self._title(),
+            _fv('10.1234/S0140-6736(20)30', JatsFieldNames.REFERENCE,
+                JatsSubFieldNames.REFERENCE_DOI),
+        ])
+        labels = {annotated.get_token_sub_field(token) for token in doc.iter_all_tokens()
+                  if token.text in {'https', '6736', '30'}}
+        assert labels == {JatsSubFieldNames.REFERENCE_WEB}
+
+    def test_continues_a_doi_the_deposit_omits_onto_the_next_line(self):
+        doc = _make_doc('Ferns of the north. doi:10.1234/fern-', 'count.5')
+        annotated = LayoutDocumentJatsAligner().align(doc, [
+            _fv('Ferns of the north. doi:10.1234/fern- count.5', JatsFieldNames.REFERENCE),
+            self._title(),
+        ])
+        labels = {annotated.get_token_sub_field(token) for token in doc.iter_all_tokens()
+                  if token.text in {'doi', 'count'}}
+        assert labels == {JatsSubFieldNames.REFERENCE_DOI}
+
+    def test_finds_no_doi_inside_a_longer_number(self):
+        by_text = self._align('Ferns of the north. https://doi.org/110.1234/fern.5', self._title())
+        assert by_text['1234'] is None
+
+    def test_labels_a_link_from_the_bracket_it_opens_with(self):
+        by_text = self._align(
+            'Ferns of the north. Available at: <http://www.example.org/ferns>', self._title(),
+            _fv('http://www.example.org/ferns', JatsFieldNames.REFERENCE,
+                JatsSubFieldNames.REFERENCE_WEB),
+        )
+        assert by_text['<http'] == JatsSubFieldNames.REFERENCE_WEB

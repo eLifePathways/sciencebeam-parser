@@ -5,7 +5,6 @@ FROM ghcr.io/astral-sh/uv:python3.11-bookworm AS base
 RUN apt-get update \
     && apt-get install --assume-yes --no-install-recommends \
         dumb-init \
-        poppler-utils \
         libgl1 \
         build-essential \
         # install LibreOffice Write to convert Word to PDF
@@ -82,7 +81,7 @@ COPY tests ./tests
 COPY test-data ./test-data
 COPY benchmarks ./benchmarks
 COPY scripts/dev ./scripts/dev
-COPY doc ./doc
+COPY docs ./docs
 COPY .flake8 .pylintrc README.md ./
 
 # temporary workaround for tesserocr https://github.com/sirfz/tesserocr/issues/165
@@ -96,9 +95,9 @@ ARG python_package_version
 RUN echo "Setting version to: $python_package_version" && \
     if [ -n "$python_package_version" ]; then uv version "$python_package_version"; fi
 RUN python scripts/dev/update_readme.py \
-    --source=./doc/python_library.md \
-    --target=./doc/generated_python_library.md \
-    --source-base-path=doc \
+    --source=./docs/python_library.md \
+    --target=./docs/generated_python_library.md \
+    --source-base-path=docs \
     --link-prefix=https://github.com/elifesciences/sciencebeam-parser/blob/main
 RUN ls -lR sciencebeam_parser/resources &&\
     uv build --verbose && \
@@ -134,7 +133,15 @@ RUN python -m mypy
 # pytest
 FROM dev AS pytest
 
-RUN python -m pytest -p no:cacheprovider
+RUN python -m pytest -p no:cacheprovider --ignore=tests/service/static
+
+
+# ui-tests
+FROM dev AS ui-tests
+
+COPY --from=node:24-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+
+RUN python -m pytest -p no:cacheprovider tests/service/static
 
 
 # end-to-end-tests
@@ -146,6 +153,8 @@ RUN ./scripts/dev/start-and-run-end-to-end-tests.sh
 # runtime image
 FROM base AS runtime
 
+# whole, because pypdfium2's dist-info carries PDFium's licence and those of its
+# dependencies, which have to ship with a binary distribution of them
 COPY --from=builder /opt/venv /opt/venv
 
 COPY sciencebeam_parser ./sciencebeam_parser
@@ -174,6 +183,8 @@ RUN apt-get update \
         tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 
+# whole, because pypdfium2's dist-info carries PDFium's licence and those of its
+# dependencies, which have to ship with a binary distribution of them
 COPY --from=builder /opt/venv /opt/venv
 
 COPY sciencebeam_parser ./sciencebeam_parser

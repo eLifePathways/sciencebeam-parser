@@ -1,6 +1,5 @@
 import json
 import re
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -24,10 +23,7 @@ RENDER_HARNESS_FILE = Path(__file__).parent / 'render_tei.mjs'
 TEI_NS = 'http://www.tei-c.org/ns/1.0'
 
 
-pytestmark = pytest.mark.skipif(
-    shutil.which('node') is None,
-    reason='node runs the reading view that the page runs in a browser'
-)
+pytestmark = pytest.mark.integration
 
 
 def run_harness(harness_file: Path, payload: Any) -> str:
@@ -173,6 +169,18 @@ class TestAffiliations:
             ('country', 'A Country')
         ]
 
+    def test_should_read_the_printed_label(self):
+        view_model = get_tei_view_model(get_tei_xml(header=(
+            '<fileDesc><sourceDesc><biblStruct><analytic><author>'
+            '<affiliation key="aff1">'
+            '<note type="raw_affiliation"><label>a</label> A University</note>'
+            '<orgName type="institution">A University</orgName>'
+            '</affiliation></author></analytic></biblStruct></sourceDesc></fileDesc>'
+        )))
+        assert without_paths(view_model['affiliations'][0]['heading']) == {
+            'label': 'label', 'text': 'a'
+        }
+
     def test_should_keep_an_affiliation_each_author_carries(self):
         view_model = get_tei_view_model(get_tei_xml(header=AUTHORS_HEADER))
         assert [
@@ -183,11 +191,56 @@ class TestAffiliations:
 class TestAbstract:
     def test_should_read_every_paragraph_of_the_abstract(self):
         view_model = get_tei_view_model(get_tei_xml(
-            header='<profileDesc><abstract><p>First.</p><p>Second.</p></abstract></profileDesc>'
+            header=(
+                '<profileDesc><abstract><div><p>First.</p><p>Second.</p></div>'
+                '</abstract></profileDesc>'
+            )
         ))
         assert get_paragraph_texts(
             view_model['abstracts'][0]['paragraphs']
         ) == ['First.', 'Second.']
+
+    def test_should_read_the_heading_noted_before_an_abstract_as_its_title(self):
+        view_model = get_tei_view_model(get_tei_xml(header=(
+            '<profileDesc>'
+            '<abstract><div><head>Plain language summary</head>'
+            '<p>The summary.</p></div></abstract>'
+            '<abstract><div><p>Another abstract.</p></div></abstract>'
+            '</profileDesc>'
+        )))
+        assert [
+            without_paths(abstract['title']) for abstract in view_model['abstracts']
+        ] == [{'label': 'head', 'text': 'Plain language summary'}, None]
+
+    def test_should_read_every_abstract_with_the_language_it_declares(self):
+        view_model = get_tei_view_model(get_tei_xml(header=(
+            '<profileDesc>'
+            '<abstract xml:lang="en"><div><p>The abstract.</p></div></abstract>'
+            '<abstract xml:lang="pt"><div><p>O resumo.</p></div></abstract>'
+            '</profileDesc>'
+        )))
+        assert [
+            (abstract.get('language'), get_paragraph_texts(abstract['paragraphs']))
+            for abstract in view_model['abstracts']
+        ] == [('en', ['The abstract.']), ('pt', ['O resumo.'])]
+
+    def test_should_carry_no_language_where_the_abstract_declares_none(self):
+        view_model = get_tei_view_model(get_tei_xml(
+            header=(
+                '<profileDesc><abstract><div><p>The abstract.</p></div></abstract>'
+                '</profileDesc>'
+            )
+        ))
+        assert 'language' not in view_model['abstracts'][0]
+
+
+class TestLanguage:
+    def test_should_read_the_language_the_text_declares(self):
+        view_model = get_tei_view_model(get_tei_xml().replace('<text>', '<text xml:lang="pt">'))
+        assert without_paths(view_model['language']) == {'label': 'xml:lang', 'text': 'pt'}
+
+    def test_should_read_no_language_where_the_text_declares_none(self):
+        assert get_tei_view_model(get_tei_xml())['language'] is None
 
 
 class TestBody:
@@ -201,6 +254,14 @@ class TestBody:
             'label': 'head', 'text': 'Methods'
         }
         assert get_paragraph_texts(section['blocks']) == ['A paragraph.']
+
+    def test_should_read_the_printed_section_number(self):
+        view_model = get_tei_view_model(get_tei_xml(
+            body='<div><head n="2.">Methods</head></div>'
+        ))
+        assert without_paths(view_model['sections'][0]['heading']) == {
+            'label': '@n', 'text': '2.'
+        }
 
     def test_should_keep_a_nested_division_inside_its_parent(self):
         view_model = get_tei_view_model(get_tei_xml(
@@ -338,6 +399,34 @@ class TestReferences:
             for name in view_model['references'][0]['authors']
         ] == [['J', 'Smith'], ['A', 'Jones']]
 
+    def test_should_read_the_printed_reference_number(self):
+        view_model = get_tei_view_model(get_tei_xml(back=(
+            '<div type="references"><listBibl><biblStruct xml:id="b0">'
+            '<note type="label">[1]</note></biblStruct></listBibl></div>'
+        )))
+        assert without_paths(view_model['references'][0]['heading']) == {
+            'label': 'note', 'text': '[1]'
+        }
+
+    def test_should_read_the_url_a_citation_links_to(self):
+        view_model = get_tei_view_model(get_tei_xml(back=(
+            '<div type="references"><listBibl><biblStruct xml:id="b0">'
+            '<ref type="url">https://example.org/data</ref></biblStruct></listBibl></div>'
+        )))
+        assert without_paths(view_model['references'][0]['url']) == {
+            'label': 'ref',
+            'text': 'https://example.org/data',
+            'href': 'https://example.org/data'
+        }
+
+    def test_should_point_a_url_printed_in_brackets_where_it_leads(self):
+        view_model = get_tei_view_model(get_tei_xml(back=(
+            '<div type="references"><listBibl><biblStruct xml:id="b0">'
+            '<ref type="url">&lt;https://example.org/ data&gt;</ref>'
+            '</biblStruct></listBibl></div>'
+        )))
+        assert view_model['references'][0]['url']['href'] == 'https://example.org/data'
+
     def test_should_read_a_page_range_the_document_gives_as_one_value(self):
         view_model = get_tei_view_model(get_tei_xml(back=(
             '<div type="references"><listBibl><biblStruct xml:id="b0">'
@@ -347,6 +436,28 @@ class TestReferences:
         reference = view_model['references'][0]
         assert reference['firstPage']['text'] == '42'
         assert reference['lastPage'] is None
+
+    def test_should_read_a_monographs_title_as_the_title_it_cites(self):
+        view_model = get_tei_view_model(get_tei_xml(back=(
+            '<div type="references"><listBibl><biblStruct xml:id="b0">'
+            '<monogr><title level="m" type="main">Ferns of the north</title>'
+            '<imprint><publisher>Mossby</publisher></imprint></monogr>'
+            '</biblStruct></listBibl></div>'
+        )))
+        reference = without_paths(view_model['references'][0])
+        assert reference['articleTitle'] == {'label': 'title', 'text': 'Ferns of the north'}
+        assert reference['source'] is None
+
+    def test_should_read_a_chapters_book_title_as_its_source(self):
+        view_model = get_tei_view_model(get_tei_xml(back=(
+            '<div type="references"><listBibl><biblStruct xml:id="b0">'
+            '<analytic><title level="a" type="main">Bracken in winter</title></analytic>'
+            '<monogr><title level="m">Ferns of the north</title></monogr>'
+            '</biblStruct></listBibl></div>'
+        )))
+        reference = without_paths(view_model['references'][0])
+        assert reference['articleTitle'] == {'label': 'title', 'text': 'Bracken in winter'}
+        assert reference['source'] == {'label': 'title', 'text': 'Ferns of the north'}
 
     def test_should_read_a_citation_that_states_almost_nothing(self):
         view_model = get_tei_view_model(get_tei_xml(back=(
@@ -361,11 +472,55 @@ class TestReferences:
 
 FULL_TEI_XML = get_tei_xml(
     header=TITLE_STMT + AUTHORS_HEADER + (
-        '<profileDesc><abstract><p>An abstract.</p></abstract></profileDesc>'
+        '<profileDesc><abstract><div><p>An abstract.</p></div></abstract></profileDesc>'
     ),
     body='<div><head>Methods</head><p>A paragraph.</p></div>' + FIGURE_BODY,
     back=REFERENCE_BACK
 )
+
+
+class TestInlineFormatting:
+    def test_should_read_the_runs_of_the_article_title(self):
+        view_model = get_tei_view_model(get_tei_xml(header=(
+            '<fileDesc><titleStmt><title level="a" type="main">'
+            'Roots of <hi rend="italic">Quillonia</hi></title></titleStmt></fileDesc>'
+        )))
+        assert without_paths(view_model['titles']) == [{
+            'label': 'title',
+            'text': 'Roots of Quillonia',
+            'runs': [{'text': 'Roots of '}, {'text': 'Quillonia', 'italic': True}]
+        }]
+
+    def test_should_read_no_runs_where_a_title_carries_no_formatting(self):
+        view_model = get_tei_view_model(get_tei_xml(header=TITLE_STMT))
+        assert 'runs' not in view_model['titles'][0]
+
+    def test_should_show_a_reference_s_title_and_source_in_italics(self):
+        html = get_rendered_tei(get_tei_xml(back=(
+            '<div type="references"><listBibl><biblStruct xml:id="b0">'
+            '<analytic><title level="a" type="main">Roots of '
+            '<hi rend="italic">Quillonia</hi></title></analytic>'
+            '<monogr><title level="j">Bulletin of <hi rend="italic">Sporia</hi></title>'
+            '</monogr></biblStruct></listBibl></div>'
+        )))
+        assert '<em>Quillonia</em>' in html
+        assert '<em>Sporia</em>' in html
+
+    def test_should_show_formatting_in_section_abstract_and_figure_titles(self):
+        html = get_rendered_tei(get_tei_xml(
+            header=(
+                '<profileDesc><abstract><div><head>Summary <hi rend="italic">a</hi></head>'
+                '<p>Text.</p></div></abstract></profileDesc>'
+            ),
+            body=(
+                '<div><head>Growth at 10<hi rend="superscript">5</hi></head><p>Text.</p>'
+                '<figure xml:id="fig_0"><head>CO<hi rend="subscript">2</hi> uptake</head>'
+                '</figure></div>'
+            )
+        ))
+        assert '<em>a</em>' in html
+        assert '<sup>5</sup>' in html
+        assert '<sub>2</sub>' in html
 
 
 class TestElementPaths:
@@ -399,6 +554,30 @@ class TestRenderedTei:
             'biblStruct'
         ]:
             assert f'data-jats="{label}"' in html
+
+    def test_should_show_the_heading_noted_before_an_abstract(self):
+        html = get_rendered_tei(get_tei_xml(header=(
+            '<profileDesc>'
+            '<abstract xml:lang="en"><div><head>Plain language summary</head>'
+            '<p>The summary.</p></div></abstract>'
+            '</profileDesc>'
+        )))
+        text_only = get_text_without_labels(html)
+        assert 'Plain language summary' in text_only
+        assert 'Abstract' not in text_only
+
+    def test_should_show_each_abstract_with_the_language_it_declares(self):
+        html = get_rendered_tei(get_tei_xml(header=(
+            '<profileDesc>'
+            '<abstract xml:lang="en"><div><p>The abstract.</p></div></abstract>'
+            '<abstract xml:lang="pt"><div><p>O resumo.</p></div></abstract>'
+            '</profileDesc>'
+        )))
+        assert 'lang="en"' in html
+        assert 'lang="pt"' in html
+        text_only = get_text_without_labels(html)
+        assert 'The abstract.' in text_only
+        assert 'O resumo.' in text_only
 
     def test_should_show_every_title_with_the_language_it_declares(self):
         html = get_rendered_tei(get_tei_xml(header=(

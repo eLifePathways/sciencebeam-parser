@@ -20,6 +20,30 @@ Modes size the sample: `smoke` (10 per corpus), `small`, `medium`, `large`,
 `plos-manuscripts` is opt-in (`--include-corpus`): those manuscripts are not
 redistributable, so reaching for them is a decision.
 
+### Dataset
+
+The other corpora are read from the `elifepathways/sciencebeam-dataset-*` repos,
+public before restricted. Each repo is pinned in `eval.yml` to a release tag and
+its commit, and a run fails if the tag has moved. Gold is the pinned tag's
+corrected `xml`. The restricted repos are private, so `HF_TOKEN` needs read access.
+
+A mode takes the first N documents of a fixed order: each repo's
+`releases/v1.0.0.csv` shuffled with the sample seed, since release order can be by
+date. Documents added later come after those, so they only reach a mode larger
+than the first release. A removed document gives its place to the next. Where a
+corpus has a public and a restricted repo, they take turns, so both count equally
+until one runs out. A smaller mode is the start of a larger one.
+
+The cache under `benchmarks/data/` records each document's commit and checksums,
+so a corrected document is fetched again. `run.json` records the documents, their
+checksums and a selection digest.
+
+`make docker-benchmark-update-dataset` shows what each newer release adds, removes
+and corrects, and how each mode changes. `APPLY=1` writes the new pins.
+
+A comparison scores each column on the documents it has. Where a column has fewer
+than the others, a warning at the top of the report says which and how many.
+
 ## Scoring
 
 Gold is JATS; predictions are TEI or JATS. sciencebeam-judge picks its field
@@ -37,6 +61,8 @@ A field's scoring type says how a side holding more than one value resolves it:
 | `partial_ulist` | optimally, padding the shorter side | may differ |
 | `best_match` | the best gold/predicted pair anywhere in either list | may differ |
 | `linked` | `affiliation_linked` only, see `benchmarks/affiliation_linking.py` | — |
+| `count` | none: compares how many values each side holds | may differ |
+| `count_exact` | none: whether the two sides hold as many values | may differ |
 
 `partial_*` scores each item rather than the list, so half a list can score well
 while the other half scores badly. `expected` and `actual` name the mapping entry
@@ -46,6 +72,45 @@ each side reads, where a field compares two different ones.
 setting its title in capitals where the JATS declares title case is describing its
 own typography, not a different title, and the two rows apart tell a model's
 reading of a title from the capitals its pages are set in.
+
+`language` compares the language the document declares its text is written in: the
+gold's `<article xml:lang>` with `<text xml:lang>` in TEI, or with
+`<article xml:lang>` in JATS, without regard to case. The parser takes it from the body's
+paragraphs. `exact` is the figure to read; `edit_sim` is scored too because the
+gold-present figures are built from it. `scielo_mx` and some of
+`scielo_preprints-jats` declare no language, so the gold-present figures are the
+ones to read; three `scielo_preprints-jats` deposits declare `po` for Portuguese
+and count as misses. Some `scielo_br` documents are the PDF of an article's English
+version, where the gold describes the Portuguese article.
+
+`affiliation_text` compares one raw affiliation string per affiliation. A
+label identifies an affiliation rather than naming it, so neither side carries
+one, and where a gold `<aff>` holds the affiliation in an
+`institution[@content-type="original"]` beside the `orgname`, `orgdiv1` and
+`country` elements a database built it from, the `original` is what is read —
+the elements beside it are the same affiliation again.
+
+It is scored by `token_set_edit_sim` as well as the two default methods: each
+side's distinct words, sorted, compared by the same edit similarity `edit_sim`
+uses. Word order and a repeated phrase stop counting, while a misspelt word
+still scores in part. The field is also scored without regard to case.
+
+`reference_title` compares the title of the work each reference cites: an article's
+or a chapter's title where there is one, in JATS `article-title` or `chapter-title`
+and in TEI `title[@level="a"]`, and otherwise the title of the book, report or page
+cited whole, which JATS gives as its `source` and TEI as a `title[@level="m"]`. A
+journal's name is not read on either side. Publishers tag a book's title either way,
+as an `article-title` or as a `source`, and the field scores it the same whichever
+they chose.
+
+Three fields say whether the reference list was divided into the right references, apart from what each reference says. `reference_count` scores the number of references: the smaller of the two counts is matched, the excess is false positives and the shortfall false negatives. `reference_count_exact` scores each document as one value, right where the counts agree, so its F1 is the share of documents whose parser found as many references as the gold has. The first weighs every reference and the second every document. A document with one reference merged and another split has the right count, so both score it as right.
+
+`reference_text` compares one string per reference, in any order: in TEI the `raw_reference`, and in JATS the `mixed-citation` where a `<ref>` has one and otherwise the text of the `<ref>`. A deposit giving a `mixed-citation` beside an `element-citation` states the reference twice, and only the first is what the page sets. Neither side carries the label. Where a deposit gives the fields of a reference but not the string the page sets, as `scielo_mx` and `scielo_preprints-jats` do, the gold text is those fields in the order the deposit lists them, and a correctly divided reference can still fall below the 0.8 threshold. On those two corpora the field measures how the deposit is written as well as how the list was divided.
+
+`reference_title_any_order` is `reference_title` scored in any order. The ordered field scores one reference missed near the top of a list as every title below it misplaced; this one does not, so the two apart separate extracting titles from dividing the list.
+
+Precision and recall sit behind every F1 in the full report, as a second table
+under each corpus. A posted comment carries the F1 table alone.
 
 ### Author–affiliation linking
 
@@ -93,6 +158,46 @@ generates.
 
 **Overall** covers only corpora every column scored, so a column missing one
 drops it from the aggregate for all of them.
+
+Each table is two sections: the fields that moved, open, and the rest, shut.
+Each names the column it was measured against and its share of the fields, so a
+run that moved everything or nothing still says which it was rather than reading
+as a table the split never reached. A field moves when any of its rows does, so a field whose
+`exact` moved and whose `levenshtein` did not is read in one place, and the
+threshold is `MOVED_THRESHOLD` in
+[`benchmarks/report_movement.py`](../benchmarks/report_movement.py), set to what
+the printed delta rounds to `+0.000` -- so a row called unmoved never carries a
+visible one.
+
+Movement is measured against one named column, because another tool's column
+differs on nearly every field whatever the run did. A benchmark run names
+`sciencebeam-parser main` under its own profile, falling back to the one
+`eval.yml` declares, and names nothing where the store holds neither -- it never
+falls back to a column that is not comparable, so a run with only a GROBID column
+beside it is not split at all. A comparison file names its own with
+`baseline: true` and `--baseline` does it for a `--summary` pair; either of those
+comparing exactly two variants needs no name, the pairing being deliberate.
+
+Where no column is named the table is not split, and says so rather than leaving
+the absence to be read as "nothing moved". `train` is where this shows: the
+predictions store holds `main` for `validation`, so a `train` run usually has no
+comparable column, and neither has a comparison of several tools. To see what a
+change moved locally, compare two runs of your own:
+
+```sh
+uv run python -m benchmarks.report \
+  --summary before=benchmarks/runs/<before>/summary.json \
+  --summary after=benchmarks/runs/<after>/summary.json
+```
+
+A PR comment is capped by GitHub at 65,536 characters, so what CI posts is a
+second file written beside the report. Its per-corpus sections carry what moved
+in that corpus and say how many fields they are not showing; whole sections are
+left out only where even that would not fit, and the ones left out are named.
+The Overall section keeps both halves. `--comment-out` writes it,
+`--comment-budget` sizes it and `--report-location` says where the full report
+is. The job summary and the run artifact always carry every corpus, both halves
+in every section.
 
 A document the parser fails on writes no prediction, and scoring iterates
 prediction files, so it is left out rather than scored zero. The report states
@@ -154,6 +259,8 @@ variants:
   - {label: grobid, tool: grobid, version: 0.9.1-crf, profile: default}
   - {label: crf, tool: sciencebeam-parser, version: main, profile: grobid_crf,
      primary: true}                       # the deltas are to this one
+  - {label: prev, tool: sciencebeam-parser, version: main, profile: delft_old,
+     baseline: true}                      # and "what moved" is against this one
   - {label: retrained, tool: sciencebeam-parser, version: main,
      profile: delft_all_scielo_preprints_ore}
 
@@ -329,8 +436,8 @@ read from the store and never generated. If `main` has never been run under that
 the column is left out, and a note at the end of the report gives the dispatch that
 stores it (`gh workflow run benchmark.yml --ref main -f profile=<profile> -f
 mode=medium`). The profile is matched by the name the store files it under, so naming
-`grobid_crf_0_9_0` does not find predictions pushed as `grobid_crf`, even though
-`grobid_crf` tracks it.
+`delft_hub` does not find predictions pushed as `grobid_dl`, even though
+`grobid_dl` tracks it.
 
 ## Where the gold does not record a field
 
@@ -370,8 +477,9 @@ that, and both are scored:
 | --- | --- | --- |
 | `abstract` | the article's own abstract, always one value | the abstract it filed as the article's own |
 | `abstract_anywhere` | the article's own abstract, always one value | any abstract it carries |
-| `abstract_any_language` | every language the document carries it in, the article's own first | any abstract it carries |
-| `abstract_all_languages` | the same | every abstract it carries, paired with the gold |
+| `abstract_any_language` | every language the document carries it in, the article's own first | the same, read from the prediction |
+| `abstract_all_languages` | the same | the same, paired with the gold |
+| `abstract_all` | every abstract the document offers, the article's own first | every abstract it carries |
 | `abstract_language` | the language each abstract is declared to be in | the language it declared for the abstract that matches |
 
 `abstract` is the headline and is literal: the article's own abstract on both
@@ -389,9 +497,17 @@ one only if it carries the same `abstract-type` and declares a different
 `abstract_any_language` credits any language, so the gap between it and the rows
 above is what not requiring the article's own is worth.
 
+The language rows read a prediction the way they read the gold: the first
+abstract, and then each one naming a language no earlier abstract named. A
+prediction carrying a plain-language summary beside the abstract in the same
+language therefore offers one value to those rows, as the document does, rather
+than being charged for a second. `abstract_all` is where such a summary is
+measured, since it reads every abstract on both sides — so an abstract the
+document does not carry is charged there, and a summary the document does carry
+is credited.
+
 `abstract_all_languages` asks the opposite question — did the prediction reproduce
-every language the document carries — and is the only abstract row that charges
-for an abstract the gold has none of. A format that can hold one abstract cannot
+every language the document carries. A format that can hold one abstract cannot
 score well on it, which is why it reads low on the multilingual corpora today. Its
 denominator counts values rather than documents, so a paper carrying four
 languages weighs four times one carrying a single abstract, and its figure is not
@@ -400,12 +516,13 @@ comparison report, a block counts how often the credited one was a translation,
 per corpus: a run that reads the translation of every multilingual paper scores
 like one that reads the article's own, and that block is where it shows.
 
-`abstract_language` scores the declaration rather than the text, and is empty
-unless the run's profile sets `abstracts_mode` to `variants` or
-`merged_by_language`: the shipped default declares no language. The
-`grobid_crf_abstract_variants` and `grobid_crf_abstract_merged_by_language`
-profiles are the default with that one setting changed, so a run against either
-and a run against the default differ in nothing else. The two sides are paired
+`abstract_language` scores the declaration rather than the text. Every profile
+declares the language of each abstract it emits, where the text names one, so
+under `front.select_abstracts: first` it scores the first abstract alone. The
+`grobid_crf_abstract_variants` and
+`grobid_crf_abstract_merged_by_language` profiles are `grobid_crf` with
+`front.select_abstracts` changed, so a run against either and a run against it
+differ in nothing else. The two sides are paired
 by the abstract's text, since neither the order nor the count can be relied on,
 and a gold abstract declaring no language is left out of the
 comparison rather than counted as a miss: `biorxiv`, `ore` and `pkp` declare
@@ -447,7 +564,54 @@ again for documents that still have no prediction; `1` never retries. CI uses
 `2`, a local run the default, so a failure stays in front of you.
 
 In CI, label a PR `benchmark:smoke` (or `:small`, `:medium`, `:large`, `:full`,
-`:plos`). Each run posts a new comment and collapses the previous ones.
+`:plos`). Adding one of these starts a run, and so does each new commit while
+one is present. A `profile:<name>` label picks the profile, and like
+`benchmark:jats` and any other label, adding it starts no run of its own: it
+applies to the next run. Each run sets a `Benchmark result` status on the PR,
+linking to the run, and posts a new comment that collapses the previous ones.
+A run started by hand on the PR's branch sets the same status, and leaves its
+report in the job summary instead of a comment.
+
+A merge to `main` keeps the medium `validation` sample, gold and PDFs, as a
+GitHub Actions cache entry, encrypted with the `BENCHMARK_SAMPLE_CACHE_PASSPHRASE`
+secret. Every run restores it before fetching, so only documents it lacks are
+read from the Hub; a change to `benchmarks/eval.yml` or to the secret starts a
+new entry. Without the secret, as in a fork's PR, a run fetches the whole sample.
+
+## Scoring the JATS
+
+The parser is scored on its TEI by default. Adding `benchmark:jats` to a PR
+that has a size label scores the PR's column on its JATS instead. The label
+does not start a run by itself. The job converts the TEI it predicted with the
+PR's stylesheet and config, through the same `TeiToJatsConverter` the service
+uses for a JATS response, and writes a `.jats.xml` beside each `.tei.xml`. A
+TEI that does not convert gets no JATS, so it is left out of the column like a
+document the parser failed on. Locally, `--prediction-format jats` does the
+same.
+
+Every other column keeps its own format: `main` and GROBID are TEI, and the
+trained JATS annotation model is JATS. Where the columns differ, the legend
+says which format each was scored on. Where the run's column and the column
+its movement is measured against differ, the report says so once above the
+tables, since the delta then includes what the conversion loses.
+
+`main` is stored as TEI only, so `--push-current` refuses
+`--prediction-format jats`.
+
+To score one run's TEI predictions against the JATS converted from them:
+
+```sh
+uv run python -m benchmarks.jats_conversion \
+  --run benchmarks/runs/<run>/train --out benchmarks/runs/<run>-formats \
+  --split train --commit <commit that produced the TEI>
+```
+
+It writes `tei/` and `jats/` runs under `--out` and a `comparison.md` with
+JATS measured against TEI. `--commit` reads the stylesheet and config from that
+commit, and this checkout's code reads them. Converting older TEI with a newer
+stylesheet can score a field at zero because the TEI's shape changed, so pass
+the commit that produced the TEI. Without `--commit`, the checkout's own
+stylesheet and config are used.
 
 ## The trained JATS annotation model
 

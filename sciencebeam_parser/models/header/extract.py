@@ -3,7 +3,7 @@ import re
 from collections import OrderedDict
 from itertools import groupby
 from typing import (
-    AbstractSet, Iterable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
+    AbstractSet, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 )
 
 from sciencebeam_parser.document.semantic_document import (
@@ -16,7 +16,9 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticRawAuthors,
     T_SemanticContentFactory
 )
+from sciencebeam_parser.document.dehyphenation import T_DehyphenateBlock, keep_layout_block
 from sciencebeam_parser.document.layout_document import (
+    EMPTY_BLOCK,
     LayoutBlock,
     LayoutLine,
     LayoutTokensText
@@ -89,29 +91,19 @@ DEFAULT_ABSTRACTS_MODE = AbstractsMode.FIRST
 
 
 class TitlesMode:
-    """What becomes of a title the model labelled as one."""
+    """Which labelled titles reach the output."""
 
-    AS_LABELLED = 'as_labelled'
-    SPLIT_BY_LANGUAGE = 'split_by_language'
+    FIRST = 'first'
+    ALL = 'all'
 
 
-TITLES_MODES = (TitlesMode.AS_LABELLED, TitlesMode.SPLIT_BY_LANGUAGE)
+TITLES_MODES = (TitlesMode.FIRST, TitlesMode.ALL)
 
-DEFAULT_TITLES_MODE = TitlesMode.SPLIT_BY_LANGUAGE
+DEFAULT_TITLES_MODE = TitlesMode.ALL
 
 
 def _get_token_count(layout_block: LayoutBlock) -> int:
     return sum(1 for _ in layout_block.iter_all_tokens())
-
-
-def get_semantic_abstract_for_layout_block(
-    layout_block: LayoutBlock,
-    with_language: bool = True
-) -> SemanticAbstract:
-    return SemanticAbstract(
-        layout_block=layout_block,
-        language=detect_language(str(LayoutTokensText(layout_block))) if with_language else None
-    )
 
 
 TITLE_SAME_TEXT_PATTERN = re.compile(r'[^0-9a-z\u00c0-\u024f]+')
@@ -290,6 +282,7 @@ def merge_abstracts_by_language(
     group it by, and guessing which group it belongs to is what detection declined to do.
     """
     blocks_by_language: "OrderedDict[str, List[LayoutBlock]]" = OrderedDict()
+    heading_by_language: Dict[str, Optional[LayoutBlock]] = {}
     order: List[Tuple[Optional[str], Optional[SemanticAbstract]]] = []
     for semantic_abstract in semantic_abstracts:
         language = semantic_abstract.language
@@ -298,6 +291,7 @@ def merge_abstracts_by_language(
             continue
         if language not in blocks_by_language:
             blocks_by_language[language] = []
+            heading_by_language[language] = semantic_abstract.heading_block
             order.append((language, None))
         blocks_by_language[language].append(semantic_abstract.merged_block)
     merged: List[SemanticAbstract] = []
@@ -308,9 +302,112 @@ def merge_abstracts_by_language(
             continue
         merged.append(SemanticAbstract(
             layout_block=LayoutBlock.merge_blocks(blocks_by_language[language]),
-            language=language
+            language=language,
+            heading_block=heading_by_language[language]
         ))
     return merged
+
+
+OTHER_LABEL = 'O'
+
+NO_ABSTRACT_YET = -1
+
+LETTER_PATTERN = re.compile(r'[^\W\d_]')
+
+
+# A heading is printed on its own line, where a grant statement or a submission
+# date labelled `<other>` beside it runs longer.
+MAX_ABSTRACT_HEADING_TOKEN_COUNT = 8
+
+
+def get_abstract_heading_block(
+    name: str,
+    layout_block: LayoutBlock
+) -> Optional[LayoutBlock]:
+    """The heading an abstract is printed under, where the block before it carries one.
+
+    A heading is printed on its own line, and the block the model labels `<other>`
+    above an abstract often runs a word count or a doi into it from the line above.
+    """
+    if name != OTHER_LABEL or not layout_block.lines:
+        return None
+    heading_block = LayoutBlock(lines=layout_block.lines[-1:])
+    if not 0 < _get_token_count(heading_block) <= MAX_ABSTRACT_HEADING_TOKEN_COUNT:
+        return None
+    if not LETTER_PATTERN.search(str(LayoutTokensText(heading_block))):
+        return None
+    return heading_block
+
+
+def _iter_page_numbers(layout_block: LayoutBlock) -> Iterable[int]:
+    return (
+        token.coordinates.page_number
+        for token in layout_block.iter_all_tokens()
+        if token.coordinates is not None
+    )
+
+
+def _opens_mid_sentence(layout_block: LayoutBlock) -> bool:
+    text = str(LayoutTokensText(layout_block)).lstrip()
+    return bool(text) and text[:1].islower()
+
+
+def _ends_unfinished(layout_block: LayoutBlock) -> bool:
+    text = str(LayoutTokensText(layout_block)).rstrip().rstrip(')]"\u201d\u2019')
+    return bool(text) and text[-1:] not in {'.', '!', '?'}
+
+
+def is_abstract_continuation(
+    layout_block: LayoutBlock,
+    previous_abstract_block: LayoutBlock,
+    has_heading_above: bool
+) -> bool:
+    """Whether the block is the rest of the abstract before it, cut where the page broke.
+
+    A sentence runs across the cut, so the abstract stops unfinished and the block
+    opens mid-sentence. A title in another language opens the same way, and the
+    abstract above it does not stop mid-sentence.
+    """
+    if has_heading_above or not _opens_mid_sentence(layout_block):
+        return False
+    if not _ends_unfinished(previous_abstract_block):
+        return False
+    page_numbers = sorted(_iter_page_numbers(layout_block))
+    previous_page_numbers = sorted(_iter_page_numbers(previous_abstract_block))
+    if not page_numbers or not previous_page_numbers:
+        return False
+    previous_end_page = previous_page_numbers[-1]
+    return page_numbers[0] in (previous_end_page, previous_end_page + 1)
+
+
+def join_continued_abstracts(
+    entity_tokens: List[Tuple[str, LayoutBlock]]
+) -> List[Tuple[str, LayoutBlock]]:
+    """The same sequence, with a block continuing an abstract joined to that abstract."""
+    joined: List[Tuple[str, LayoutBlock]] = []
+    abstract_index = NO_ABSTRACT_YET
+    previous_name = ''
+    previous_block = EMPTY_BLOCK
+    for name, layout_block in entity_tokens:
+        if name == '<abstract>' and abstract_index != NO_ABSTRACT_YET:
+            abstract_block = joined[abstract_index][1]
+            if is_abstract_continuation(
+                layout_block,
+                abstract_block,
+                get_abstract_heading_block(previous_name, previous_block) is not None
+            ):
+                joined[abstract_index] = (
+                    name, LayoutBlock.merge_blocks([abstract_block, layout_block])
+                )
+                previous_name = name
+                previous_block = layout_block
+                continue
+        joined.append((name, layout_block))
+        if name == '<abstract>':
+            abstract_index = len(joined) - 1
+        previous_name = name
+        previous_block = layout_block
+    return joined
 
 
 def is_abstract_variant(
@@ -354,8 +451,10 @@ def get_cleaned_abstract_layout_block(
 
 def _get_semantic_titles(
     title_blocks: Sequence[Tuple[LayoutBlock, str]],
-    titles_mode: str,
-    document_languages: AbstractSet[str]
+    select_titles: str,
+    split_titles_by_language: bool,
+    document_languages: AbstractSet[str],
+    dehyphenate_block: T_DehyphenateBlock = keep_layout_block
 ) -> List[SemanticTitle]:
     """The titles to yield, named among the languages the document carries elsewhere.
 
@@ -363,8 +462,10 @@ def _get_semantic_titles(
     the document is written in and a title is too short to say so on its own.
     """
     semantic_titles: List[SemanticTitle] = []
+    if select_titles == TitlesMode.FIRST:
+        title_blocks = title_blocks[:1]
     for layout_block, trailing in title_blocks:
-        if titles_mode == TitlesMode.AS_LABELLED:
+        if not split_titles_by_language:
             parts = [(
                 layout_block,
                 _get_language(layout_block.lines, document_languages)
@@ -373,7 +474,7 @@ def _get_semantic_titles(
             parts = list(iter_titles_split_by_language(layout_block, document_languages))
         for index, (title_block, language) in enumerate(parts):
             semantic_titles.append(SemanticTitle(
-                layout_block=title_block,
+                layout_block=dehyphenate_block(title_block),
                 trailing_text=trailing if index == len(parts) - 1 else '',
                 language=language
             ))
@@ -387,23 +488,32 @@ class HeaderSemanticExtractor(SimpleModelSemanticExtractor):
     def iter_semantic_content_for_entity_blocks(  # noqa pylint: disable=too-many-branches,too-many-locals
         self,
         entity_tokens: Iterable[Tuple[str, LayoutBlock]],
-        abstracts_mode: str = DEFAULT_ABSTRACTS_MODE,
-        titles_mode: str = DEFAULT_TITLES_MODE,
+        select_abstracts: str = DEFAULT_ABSTRACTS_MODE,
+        select_titles: str = DEFAULT_TITLES_MODE,
+        split_titles_by_language: bool = True,
+        join_abstract_continuations: bool = True,
+        dehyphenate_block: T_DehyphenateBlock = keep_layout_block,
         **kwargs
     ) -> Iterable[SemanticContentWrapper]:
-        entity_tokens = list(entity_tokens)
+        entity_tokens = (
+            join_continued_abstracts(list(entity_tokens)) if join_abstract_continuations
+            else list(entity_tokens)
+        )
         LOGGER.debug('entity_tokens: %s', entity_tokens)
-        carry_variants = abstracts_mode != AbstractsMode.FIRST
-        merge_by_language = abstracts_mode == AbstractsMode.MERGED_BY_LANGUAGE
+        carry_variants = select_abstracts != AbstractsMode.FIRST
+        merge_by_language = select_abstracts == AbstractsMode.MERGED_BY_LANGUAGE
         primary_abstract_block: Optional[LayoutBlock] = None
         title_blocks: List[Tuple[LayoutBlock, str]] = []
         document_languages: Set[str] = set()
         semantic_abstracts: List[SemanticAbstract] = []
         aff_address: Optional[SemanticRawAffiliationAddress] = None
         next_previous_label: str = ''
+        next_previous_block: LayoutBlock = EMPTY_BLOCK
         for name, layout_block in entity_tokens:
             previous_label = next_previous_label
+            previous_block = next_previous_block
             next_previous_label = name
+            next_previous_block = layout_block
             if name == '<title>':
                 title_blocks.append(_split_trailing_title_punct(layout_block))
                 continue
@@ -421,8 +531,12 @@ class HeaderSemanticExtractor(SimpleModelSemanticExtractor):
                     carry_variants
                     and is_abstract_variant(abstract_layout_block, primary_abstract_block)
                 ):
-                    semantic_abstract = get_semantic_abstract_for_layout_block(
-                        abstract_layout_block, with_language=carry_variants
+                    semantic_abstract = SemanticAbstract(
+                        layout_block=dehyphenate_block(abstract_layout_block),
+                        language=abstract_language,
+                        heading_block=get_abstract_heading_block(
+                            previous_label, previous_block
+                        )
                     )
                     if primary_abstract_block is None:
                         primary_abstract_block = abstract_layout_block
@@ -454,6 +568,9 @@ class HeaderSemanticExtractor(SimpleModelSemanticExtractor):
         if aff_address is not None:
             yield aff_address
         yield from iter_titles_printed_once(
-            _get_semantic_titles(title_blocks, titles_mode, document_languages)
+            _get_semantic_titles(
+                title_blocks, select_titles, split_titles_by_language, document_languages,
+                dehyphenate_block
+            )
         )
         yield from merge_abstracts_by_language(semantic_abstracts)

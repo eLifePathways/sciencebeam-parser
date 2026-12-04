@@ -8,20 +8,13 @@ from lxml import etree
 from fastapi import APIRouter, Depends, Query, Response
 from fastapi.responses import FileResponse
 
-from sciencebeam_trainer_delft.sequence_labelling.reader import load_data_crf_lines
-from sciencebeam_trainer_delft.sequence_labelling.tag_formatter import (
-    TagOutputFormats,
-    TagLabelFormats,
-    iter_format_tag_result
-)
-
 from sciencebeam_parser.app.parser import (
     ScienceBeamParser,
     ScienceBeamParserSessionSource,
     normalize_layout_document
 )
 from sciencebeam_parser.app.profiles import ProfileBundle
-from sciencebeam_parser.document.layout_document import LayoutDocument
+from sciencebeam_parser.document.layout_document import LayoutBlock, LayoutDocument
 from sciencebeam_parser.document.layout_noise_filter import (
     get_noise_blocks,
     remove_noise_blocks,
@@ -42,6 +35,7 @@ from sciencebeam_parser.external.pdfalto.parser import parse_alto_root
 from sciencebeam_parser.external.pdfalto.wrapper import PdfAltoWrapper
 from sciencebeam_parser.models.data import AppFeaturesContext, DocumentFeaturesContext
 from sciencebeam_parser.models.model import Model
+from sciencebeam_parser.models.name.extract import split_name_lists_at_et_al
 from sciencebeam_parser.service.api.dependencies import (
     get_profile_bundle,
     get_sciencebeam_parser_session_source_dependency_factory
@@ -53,16 +47,24 @@ LOGGER = logging.getLogger(__name__)
 
 
 class ModelOutputFormats:
+    """What the `output_format` parameter accepts.
+
+    All but `raw_data` are passed to delft's formatter, whose own values they
+    have to equal; `models_router_test` holds them to it.
+    """
     RAW_DATA = 'raw_data'
+    JSON = 'json'
+    DATA = 'data'
+    XML = 'xml'
 
 
-DEFAULT_MODEL_OUTPUT_FORMAT = TagOutputFormats.JSON
+DEFAULT_MODEL_OUTPUT_FORMAT = ModelOutputFormats.JSON
 
 VALID_MODEL_OUTPUT_FORMATS = [
-    TagOutputFormats.JSON,
+    ModelOutputFormats.JSON,
     ModelOutputFormats.RAW_DATA,
-    TagOutputFormats.DATA,
-    TagOutputFormats.XML
+    ModelOutputFormats.DATA,
+    ModelOutputFormats.XML
 ]
 
 
@@ -216,6 +218,8 @@ class ModelResponseRouterFactory:
             if output_format == ModelOutputFormats.RAW_DATA:
                 response_content = '\n'.join(data_lines) + '\n'
             else:
+                # pylint: disable-next=import-outside-toplevel
+                from sciencebeam_trainer_delft.sequence_labelling.reader import load_data_crf_lines
                 texts, features = load_data_crf_lines(data_lines)
                 LOGGER.info('texts length: %d', len(texts))
                 if not len(texts):  # pylint: disable=len-as-condition
@@ -226,6 +230,10 @@ class ModelResponseRouterFactory:
                         output_format=None
                     )
                 LOGGER.debug('tag_result: %s', tag_result)
+                # pylint: disable-next=import-outside-toplevel
+                from sciencebeam_trainer_delft.sequence_labelling.tag_formatter import (
+                    TagLabelFormats, iter_format_tag_result
+                )
                 formatted_tag_result_iterable = iter_format_tag_result(
                     tag_result,
                     output_format=output_format,
@@ -236,7 +244,7 @@ class ModelResponseRouterFactory:
                     model_name=self.model_name
                 )
                 response_content = ''.join(formatted_tag_result_iterable)
-                if output_format == TagOutputFormats.JSON:
+                if output_format == ModelOutputFormats.JSON:
                     response_type = 'application/json'
             LOGGER.debug('response_content: %r', response_content)
         return Response(
@@ -350,7 +358,7 @@ class NameHeaderModelRouterFactory(SegmentedModelRouterFactory):
         profile_bundle: ProfileBundle
     ) -> Iterable[LayoutDocument]:
         header_model = profile_bundle.fulltext_models.header_model
-        merge_raw_authors = profile_bundle.fulltext_processor_config.merge_raw_authors
+        merge_author_blocks = profile_bundle.fulltext_processor_config.front.merge_author_blocks
         header_layout_document = self.filter_layout_document_by_segmentation_label(
             layout_document, '<header>', profile_bundle
         )
@@ -367,8 +375,8 @@ class NameHeaderModelRouterFactory(SegmentedModelRouterFactory):
             )).iter_by_type(SemanticRawAuthors)
         )
         LOGGER.info('semantic_raw_authors_list count: %d', len(semantic_raw_authors_list))
-        LOGGER.info('merge_raw_authors: %s', merge_raw_authors)
-        if merge_raw_authors:
+        LOGGER.info('merge_author_blocks: %s', merge_author_blocks)
+        if merge_author_blocks:
             return [
                 LayoutDocument.for_blocks([
                     block
@@ -487,8 +495,8 @@ class NameCitationModelRouterFactory(SegmentedModelRouterFactory):
                 app_features_context=self.app_features_context
             )
         )
-        raw_authors = [
-            raw_author
+        raw_authors_by_reference = [
+            list(ref.iter_by_type(SemanticRawAuthors))
             for citation_labeled_layout_tokens in citation_labeled_layout_tokens_list
             for ref in (
                 citation_model.iter_semantic_content_for_labeled_layout_tokens(
@@ -496,11 +504,15 @@ class NameCitationModelRouterFactory(SegmentedModelRouterFactory):
                 )
             )
             if isinstance(ref, SemanticReference)
-            for raw_author in ref.iter_by_type(SemanticRawAuthors)
         ]
         return [
-            LayoutDocument.for_blocks([raw_author.merged_block]).remove_empty_blocks()
-            for raw_author in raw_authors
+            LayoutDocument.for_blocks([LayoutBlock.for_tokens(name_tokens)])
+            for raw_authors in raw_authors_by_reference
+            for name_tokens, _ in split_name_lists_at_et_al([
+                list(raw_author.merged_block.iter_all_tokens())
+                for raw_author in raw_authors
+            ])
+            if name_tokens
         ]
 
 

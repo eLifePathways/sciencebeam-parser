@@ -2,7 +2,7 @@
 import logging
 import os
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, List
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -12,6 +12,7 @@ from sciencebeam_parser.document.layout_document import (
     LayoutDocument,
     LayoutGraphic,
     LayoutLineMeta,
+    LayoutLink,
     LayoutPage,
     LayoutPageCoordinates,
     LayoutPageMeta
@@ -22,9 +23,12 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticCaption,
     SemanticCountry,
     SemanticEditor,
+    SemanticExternalIdentifier,
+    SemanticExternalIdentifierTypes,
     SemanticFigure,
     SemanticFigureCitation,
     SemanticGraphic,
+    SemanticHeading,
     SemanticInstitution,
     SemanticInvalidReference,
     SemanticLabel,
@@ -41,11 +45,20 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticTitle,
     iter_by_semantic_type_recursively
 )
+from sciencebeam_parser.models.citation.extract import DEFAULT_REFERENCE_KEPT_BY_ANY_OF
 from sciencebeam_parser.processors.fulltext import processor as processor_module
 from sciencebeam_parser.processors.fulltext.processor import (
     FullTextProcessor,
     FullTextProcessorConfig,
     FullTextProcessorDocumentContext
+)
+from sciencebeam_parser.processors.fulltext.config import (
+    ExtractConfig,
+    FrontConfig,
+    ReferencesConfig
+)
+from sciencebeam_parser.processors.fulltext.reference_links import (
+    give_fragment_link_dois_to_previous_references
 )
 from tests.processors.fulltext.model_mocks import MockFullTextModels
 from tests.test_utils import log_on_exception
@@ -255,7 +268,7 @@ class TestFullTextProcessor:
         ])
         fulltext_processor = FullTextProcessor(
             fulltext_models_mock,
-            config=FullTextProcessorConfig(merge_raw_authors=True)
+            config=FullTextProcessorConfig(front=FrontConfig(merge_author_blocks=True))
         )
         header_block = authors_block
 
@@ -445,7 +458,7 @@ class TestFullTextProcessor:
         ])])
         semantic_document = FullTextProcessor(
             fulltext_models_mock,
-            config=FullTextProcessorConfig(deduplicate_raw_authors=False)
+            config=FullTextProcessorConfig(front=FrontConfig(deduplicate_authors=False))
         ).get_semantic_document_for_layout_document(layout_document=layout_document)
         authors = semantic_document.front.authors
         assert len(authors) == 2
@@ -479,7 +492,7 @@ class TestFullTextProcessor:
         ])])
         semantic_document = FullTextProcessor(
             fulltext_models_mock,
-            config=FullTextProcessorConfig(merge_raw_authors=True)
+            config=FullTextProcessorConfig(front=FrontConfig(merge_author_blocks=True))
         ).get_semantic_document_for_layout_document(layout_document=layout_document)
         authors = semantic_document.front.authors
         assert len(authors) == 1
@@ -639,7 +652,7 @@ class TestFullTextProcessorAffiliation:
         ref_block = LayoutBlock.merge_blocks([label_block, ref_text_block])
         fulltext_processor = FullTextProcessor(
             fulltext_models_mock,
-            FullTextProcessorConfig(extract_citation_fields=False)
+            FullTextProcessorConfig(extract=ExtractConfig(reference_fields=False))
         )
 
         segmentation_model_mock = fulltext_models_mock.segmentation_model_mock
@@ -688,7 +701,7 @@ class TestFullTextProcessorAffiliation:
         ref_block = LayoutBlock.merge_blocks([label_block, ref_text_block])
         fulltext_processor = FullTextProcessor(
             fulltext_models_mock,
-            FullTextProcessorConfig(extract_citation_fields=True)
+            FullTextProcessorConfig(extract=ExtractConfig(reference_fields=True))
         )
 
         segmentation_model_mock = fulltext_models_mock.segmentation_model_mock
@@ -745,6 +758,93 @@ class TestFullTextProcessorAffiliation:
         assert len(ref_citations) == 1
         assert ref_citations[0].target_content_id == 'b0'
 
+    def test_should_take_the_reference_doi_from_a_link_over_it(
+        self, fulltext_models_mock: MockFullTextModels
+    ):
+        label_block = LayoutBlock.for_text('1')
+        ref_title_block = _get_layout_block_for_text('Reference Title 1', COORDINATES_1)
+        ref_block = LayoutBlock.merge_blocks([label_block, ref_title_block])
+        fulltext_processor = FullTextProcessor(
+            fulltext_models_mock,
+            FullTextProcessorConfig(extract=ExtractConfig(reference_fields=True))
+        )
+        fulltext_models_mock.segmentation_model_mock.update_label_by_layout_block(
+            ref_block, '<references>'
+        )
+        reference_segmenter_model_mock = fulltext_models_mock.reference_segmenter_model_mock
+        reference_segmenter_model_mock.update_label_by_layout_block(label_block, '<label>')
+        reference_segmenter_model_mock.update_label_by_layout_block(
+            ref_title_block, '<reference>'
+        )
+        fulltext_models_mock.citation_model_mock.update_label_by_layout_block(
+            ref_title_block, '<title>'
+        )
+        layout_document = LayoutDocument(pages=[LayoutPage(
+            blocks=[ref_block],
+            links=[LayoutLink(
+                uri='https://doi.org/10.12345/fern.2001', coordinates_list=[COORDINATES_1]
+            )]
+        )])
+        semantic_document = fulltext_processor.get_semantic_document_for_layout_document(
+            layout_document=layout_document
+        )
+        ref = next(iter(semantic_document.iter_by_type_recursively(SemanticReference)))
+        assert [
+            identifier.value for identifier in ref.iter_by_type(SemanticExternalIdentifier)
+        ] == ['10.12345/fern.2001']
+
+    @pytest.mark.parametrize('fragment_link_doi,reference_kept_by_any_of,expected_dois', [
+        ('previous_reference', ['title', 'doi'], [['10.12345/fern.2001']]),
+        ('previous_reference', list(DEFAULT_REFERENCE_KEPT_BY_ANY_OF), [['10.12345/fern.2001']]),
+        ('own_reference', ['title', 'doi'], [[], ['10.12345/fern.2001']])
+    ])
+    def test_should_place_the_doi_of_a_link_that_is_all_a_reference_has(
+        self,
+        fulltext_models_mock: MockFullTextModels,
+        fragment_link_doi: str,
+        reference_kept_by_any_of: List[str],
+        expected_dois: List[List[str]]
+    ):
+        label_block = LayoutBlock.for_text('1')
+        ref_title_block = _get_layout_block_for_text(
+            'Ferns of the north', COORDINATES_1._replace(y=400)
+        )
+        fragment_block = _get_layout_block_for_text('Publisher Full Text', COORDINATES_1)
+        ref_block = LayoutBlock.merge_blocks([label_block, ref_title_block, fragment_block])
+        fulltext_processor = FullTextProcessor(
+            fulltext_models_mock,
+            FullTextProcessorConfig(
+                extract=ExtractConfig(reference_fields=True),
+                references=ReferencesConfig(
+                    kept_by_any_of=reference_kept_by_any_of,
+                    fragment_link_doi=fragment_link_doi
+                )
+            )
+        )
+        fulltext_models_mock.segmentation_model_mock.update_label_by_layout_block(
+            ref_block, '<references>'
+        )
+        reference_segmenter_model_mock = fulltext_models_mock.reference_segmenter_model_mock
+        reference_segmenter_model_mock.update_label_by_layout_block(label_block, '<label>')
+        reference_segmenter_model_mock.update_label_by_layout_block(ref_title_block, '<reference>')
+        reference_segmenter_model_mock.update_label_by_layout_block(fragment_block, '<reference>')
+        citation_model_mock = fulltext_models_mock.citation_model_mock
+        citation_model_mock.update_label_by_layout_block(ref_title_block, '<title>')
+        citation_model_mock.update_label_by_layout_block(fragment_block, '<publisher>')
+        layout_document = LayoutDocument(pages=[LayoutPage(
+            blocks=[ref_block],
+            links=[LayoutLink(
+                uri='https://doi.org/10.12345/fern.2001', coordinates_list=[COORDINATES_1]
+            )]
+        )])
+        semantic_document = fulltext_processor.get_semantic_document_for_layout_document(
+            layout_document=layout_document
+        )
+        assert [
+            [identifier.value for identifier in ref.iter_by_type(SemanticExternalIdentifier)]
+            for ref in semantic_document.iter_by_type_recursively(SemanticReference)
+        ] == expected_dois
+
     def test_should_extract_invalid_reference_from_document(
         self, fulltext_models_mock: MockFullTextModels
     ):
@@ -756,7 +856,7 @@ class TestFullTextProcessorAffiliation:
         ref_block = ref_text_block
         fulltext_processor = FullTextProcessor(
             fulltext_models_mock,
-            FullTextProcessorConfig(extract_citation_fields=True)
+            FullTextProcessorConfig(extract=ExtractConfig(reference_fields=True))
         )
 
         segmentation_model_mock = fulltext_models_mock.segmentation_model_mock
@@ -816,7 +916,7 @@ class TestFullTextProcessorAffiliation:
         ref_block = LayoutBlock.merge_blocks([ref_text_block])
         fulltext_processor = FullTextProcessor(
             fulltext_models_mock,
-            FullTextProcessorConfig(extract_citation_fields=True)
+            FullTextProcessorConfig(extract=ExtractConfig(reference_fields=True))
         )
 
         segmentation_model_mock = fulltext_models_mock.segmentation_model_mock
@@ -861,6 +961,88 @@ class TestFullTextProcessorAffiliation:
         assert authors[0].given_name_text == given_name_block.text
         assert authors[0].surname_text == surname_block.text
 
+    def test_should_not_parse_names_from_et_al_on(
+        self, fulltext_models_mock: MockFullTextModels
+    ):
+        authors_tokens = list(LayoutBlock.for_text('Ada Fernley, et al. ').iter_all_tokens())
+        given_name_block = LayoutBlock.for_tokens(authors_tokens[:1])
+        surname_block = LayoutBlock.for_tokens(authors_tokens[1:2])
+        et_al_block = LayoutBlock.for_tokens(authors_tokens[3:])
+        authors_block = LayoutBlock.for_tokens(authors_tokens)
+        title_block = LayoutBlock.for_text('Ferns of the north ')
+        later_authors_block = LayoutBlock.for_text('Bo Mossby')
+        ref_text_block = LayoutBlock.merge_blocks([
+            authors_block, title_block, later_authors_block
+        ])
+        ref_block = LayoutBlock.merge_blocks([ref_text_block])
+        fulltext_processor = FullTextProcessor(
+            fulltext_models_mock,
+            FullTextProcessorConfig(extract=ExtractConfig(reference_fields=True))
+        )
+        fulltext_models_mock.segmentation_model_mock.update_label_by_layout_block(
+            ref_block, '<references>'
+        )
+        fulltext_models_mock.reference_segmenter_model_mock.update_label_by_layout_block(
+            ref_text_block, '<reference>'
+        )
+        citation_model_mock = fulltext_models_mock.citation_model_mock
+        citation_model_mock.update_label_by_layout_block(authors_block, '<author>')
+        citation_model_mock.update_label_by_layout_block(title_block, '<title>')
+        citation_model_mock.update_label_by_layout_block(later_authors_block, '<author>')
+        name_citation_model_mock = fulltext_models_mock.name_citation_model_mock
+        name_citation_model_mock.update_label_by_layout_block(given_name_block, '<forename>')
+        name_citation_model_mock.update_label_by_layout_block(surname_block, '<surname>')
+        name_citation_model_mock.update_label_by_layout_block(et_al_block, '<surname>')
+        name_citation_model_mock.update_label_by_layout_block(later_authors_block, '<surname>')
+
+        semantic_document = fulltext_processor.get_semantic_document_for_layout_document(
+            layout_document=LayoutDocument(pages=[LayoutPage(blocks=[ref_block])])
+        )
+        assert semantic_document is not None
+        ref = next(iter(
+            semantic_document.back_section.iter_by_type_recursively(SemanticReference)
+        ))
+        authors = list(ref.iter_by_type(SemanticAuthor))
+        assert [author.surname_text for author in authors] == ['Fernley']
+        assert 'et al.' in ref.get_text()
+        assert 'Bo Mossby' in ref.get_text()
+
+    @pytest.mark.parametrize(
+        'reference_kept_by_any_of,expected_type',
+        [(['title', 'url'], SemanticReference), (['title'], SemanticInvalidReference)]
+    )
+    def test_should_keep_reference_only_with_a_configured_field(
+        self,
+        fulltext_models_mock: MockFullTextModels,
+        reference_kept_by_any_of: List[str],
+        expected_type: type
+    ):
+        url_block = LayoutBlock.for_text('https://ferns.test/map')
+        fulltext_processor = FullTextProcessor(
+            fulltext_models_mock,
+            FullTextProcessorConfig(
+                extract=ExtractConfig(reference_fields=True),
+                references=ReferencesConfig(kept_by_any_of=reference_kept_by_any_of)
+            )
+        )
+        fulltext_models_mock.segmentation_model_mock.update_label_by_layout_block(
+            url_block, '<references>'
+        )
+        fulltext_models_mock.reference_segmenter_model_mock.update_label_by_layout_block(
+            url_block, '<reference>'
+        )
+        fulltext_models_mock.citation_model_mock.update_label_by_layout_block(
+            url_block, '<web>'
+        )
+        semantic_document = fulltext_processor.get_semantic_document_for_layout_document(
+            layout_document=LayoutDocument(pages=[LayoutPage(blocks=[url_block])])
+        )
+        reference_list = list(semantic_document.back_section.iter_by_type(SemanticReferenceList))
+        assert [
+            type(ref) for ref in reference_list[0]
+            if isinstance(ref, (SemanticReference, SemanticInvalidReference))
+        ] == [expected_type]
+
     def test_should_extract_editor_names_from_references_fields(
         self, fulltext_models_mock: MockFullTextModels
     ):
@@ -877,9 +1059,11 @@ class TestFullTextProcessorAffiliation:
         fulltext_processor = FullTextProcessor(
             fulltext_models_mock,
             FullTextProcessorConfig(
-                extract_citation_fields=True,
-                extract_citation_authors=False,
-                extract_citation_editors=True
+                extract=ExtractConfig(
+                    reference_fields=True,
+                    reference_authors=False,
+                    reference_editors=True
+                )
             )
         )
 
@@ -953,9 +1137,11 @@ class TestFullTextProcessorAffiliation:
         fulltext_processor = FullTextProcessor(
             fulltext_models_mock,
             FullTextProcessorConfig(
-                extract_figure_fields=True,
-                extract_graphic_bounding_boxes=True,
-                extract_graphic_assets=True
+                extract=ExtractConfig(
+                    figure_fields=True,
+                    graphics=True,
+                    graphic_assets=True
+                )
             )
         )
 
@@ -1050,10 +1236,12 @@ class TestFullTextProcessorAffiliation:
         fulltext_processor = FullTextProcessor(
             fulltext_models_mock,
             FullTextProcessorConfig(
-                use_cv_model=True,
-                extract_figure_fields=True,
-                extract_graphic_bounding_boxes=True,
-                extract_graphic_assets=True
+                extract=ExtractConfig(
+                    figure_fields=True,
+                    graphics=True,
+                    graphic_assets=True
+                ),
+                use_cv_model=True
             )
         )
         processor_document_context = FullTextProcessorDocumentContext(
@@ -1125,7 +1313,7 @@ class TestFullTextProcessorAffiliation:
         fulltext_block = LayoutBlock.merge_blocks([citation_block, figure_block])
         fulltext_processor = FullTextProcessor(
             fulltext_models_mock,
-            FullTextProcessorConfig(extract_table_fields=True)
+            FullTextProcessorConfig(extract=ExtractConfig(table_fields=True))
         )
 
         segmentation_model_mock = fulltext_models_mock.segmentation_model_mock
@@ -1195,9 +1383,11 @@ class TestFullTextProcessorAffiliation:
         fulltext_processor = FullTextProcessor(
             fulltext_models_mock,
             FullTextProcessorConfig(
-                extract_figure_fields=True,
-                extract_graphic_bounding_boxes=True,
-                extract_graphic_assets=True
+                extract=ExtractConfig(
+                    figure_fields=True,
+                    graphics=True,
+                    graphic_assets=True
+                )
             )
         )
         segmentation_model_mock = fulltext_models_mock.segmentation_model_mock
@@ -1266,10 +1456,12 @@ class TestFullTextProcessorAffiliation:
         fulltext_processor = FullTextProcessor(
             fulltext_models_mock,
             FullTextProcessorConfig(
-                use_cv_model=True,
-                extract_figure_fields=True,
-                extract_graphic_bounding_boxes=True,
-                extract_graphic_assets=True
+                extract=ExtractConfig(
+                    figure_fields=True,
+                    graphics=True,
+                    graphic_assets=True
+                ),
+                use_cv_model=True
             )
         )
         processor_document_context = FullTextProcessorDocumentContext(
@@ -1322,3 +1514,108 @@ class TestFullTextProcessorAffiliation:
         assert get_cv_document_graphic_provider_mock.call_args[1]['page_numbers'] == [
             _coordinates.page_number
         ]
+
+
+FERN_DOI = '10.12345/fern.2001'
+
+
+def _raw_reference(text: str, y: float, label: str = '') -> SemanticRawReference:
+    block = _get_layout_block_for_text(text, COORDINATES_1._replace(y=y))
+    raw_reference = SemanticRawReference([SemanticRawReferenceText(layout_block=block)])
+    if label:
+        raw_reference.add_content(SemanticLabel(layout_block=LayoutBlock.for_text(label)))
+    return raw_reference
+
+
+def _dois(ref: SemanticReference) -> List[str]:
+    return [
+        str(identifier.value) for identifier in ref.iter_by_type(SemanticExternalIdentifier)
+    ]
+
+
+class TestFullTextProcessorFragmentLinkDoiConfig:
+    def test_should_refuse_an_unknown_place_for_a_link_doi(self):
+        with pytest.raises(ValueError, match='own-reference'):
+            FullTextProcessor(
+                MockFullTextModels(),
+                FullTextProcessorConfig(
+                    references=ReferencesConfig(fragment_link_doi='own-reference')
+                )
+            )
+
+
+class TestGiveFragmentLinkDoisToPreviousReferences:
+    FRAGMENT_LINKS = [LayoutLink(
+        uri=f'https://doi.org/{FERN_DOI}', coordinates_list=[COORDINATES_1._replace(y=300)]
+    )]
+
+    def test_should_give_the_doi_to_the_reference_just_before(self):
+        previous = SemanticReference()
+        give_fragment_link_dois_to_previous_references([
+            (_raw_reference('Ferns of the north', y=100), previous),
+            (_raw_reference('Publisher Full Text', y=300), SemanticInvalidReference())
+        ], self.FRAGMENT_LINKS)
+        assert _dois(previous) == [FERN_DOI]
+
+    def test_should_not_give_the_doi_past_another_dropped_reference(self):
+        previous = SemanticReference()
+        give_fragment_link_dois_to_previous_references([
+            (_raw_reference('Ferns of the north', y=100), previous),
+            (_raw_reference('Page 12', y=200), SemanticInvalidReference()),
+            (_raw_reference('Publisher Full Text', y=300), SemanticInvalidReference())
+        ], self.FRAGMENT_LINKS)
+        assert not _dois(previous)
+
+    def test_should_give_the_doi_past_another_split_off_line(self):
+        previous = SemanticReference()
+        give_fragment_link_dois_to_previous_references([
+            (_raw_reference('Ferns of the north', y=100), previous),
+            (_raw_reference('PubMed Abstract', y=200), SemanticInvalidReference()),
+            (_raw_reference('Publisher Full Text', y=300), SemanticInvalidReference())
+        ], self.FRAGMENT_LINKS)
+        assert _dois(previous) == [FERN_DOI]
+
+    def test_should_not_give_the_doi_across_a_heading(self):
+        previous = SemanticReference()
+        give_fragment_link_dois_to_previous_references([
+            (_raw_reference('Ferns of the north', y=100), previous),
+            SemanticHeading(layout_block=LayoutBlock.for_text('Further reading')),
+            (_raw_reference('Publisher Full Text', y=300), SemanticInvalidReference())
+        ], self.FRAGMENT_LINKS)
+        assert not _dois(previous)
+
+    def test_should_give_the_doi_past_a_note(self):
+        previous = SemanticReference()
+        give_fragment_link_dois_to_previous_references([
+            (_raw_reference('Ferns of the north', y=100), previous),
+            SemanticNote(layout_block=LayoutBlock.for_text('Page 12'), note_type='other'),
+            (_raw_reference('Publisher Full Text', y=300), SemanticInvalidReference())
+        ], self.FRAGMENT_LINKS)
+        assert _dois(previous) == [FERN_DOI]
+
+    def test_should_keep_the_doi_the_previous_reference_has(self):
+        previous = SemanticReference([SemanticExternalIdentifier(
+            value='10.5678/moss',
+            external_identifier_type=SemanticExternalIdentifierTypes.DOI
+        )])
+        give_fragment_link_dois_to_previous_references([
+            (_raw_reference('Ferns of the north', y=100), previous),
+            (_raw_reference('Publisher Full Text', y=300), SemanticInvalidReference())
+        ], self.FRAGMENT_LINKS)
+        assert _dois(previous) == ['10.5678/moss']
+
+    def test_should_not_give_away_the_doi_of_a_reference_with_a_year(self):
+        previous = SemanticReference()
+        give_fragment_link_dois_to_previous_references([
+            (_raw_reference('Ferns of the north', y=100), previous),
+            (_raw_reference('Mossby B. 2020. Moss of the south', y=300), SemanticInvalidReference())
+        ], self.FRAGMENT_LINKS)
+        assert not _dois(previous)
+
+    def test_should_not_give_away_the_doi_of_a_numbered_reference(self):
+        previous = SemanticReference()
+        give_fragment_link_dois_to_previous_references([
+            (_raw_reference('Ferns of the north', y=100), previous),
+            (_raw_reference('Mossby of the south', y=300, label='2'), SemanticInvalidReference())
+        ], self.FRAGMENT_LINKS)
+        assert not _dois(previous)
