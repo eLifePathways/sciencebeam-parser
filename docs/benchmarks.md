@@ -436,8 +436,8 @@ read from the store and never generated. If `main` has never been run under that
 the column is left out, and a note at the end of the report gives the dispatch that
 stores it (`gh workflow run benchmark.yml --ref main -f profile=<profile> -f
 mode=medium`). The profile is matched by the name the store files it under, so naming
-`grobid_crf_0_9_0` does not find predictions pushed as `grobid_crf`, even though
-`grobid_crf` tracks it.
+`delft_hub` does not find predictions pushed as `grobid_dl`, even though
+`grobid_dl` tracks it.
 
 ## Where the gold does not record a field
 
@@ -520,7 +520,7 @@ like one that reads the article's own, and that block is where it shows.
 declares the language of each abstract it emits, where the text names one, so
 under `front.select_abstracts: first` it scores the first abstract alone. The
 `grobid_crf_abstract_variants` and
-`grobid_crf_abstract_merged_by_language` profiles are `grobid_crf_0_9_0` with
+`grobid_crf_abstract_merged_by_language` profiles are `grobid_crf` with
 `front.select_abstracts` changed, so a run against either and a run against it
 differ in nothing else. The two sides are paired
 by the abstract's text, since neither the order nor the count can be relied on,

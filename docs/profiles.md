@@ -7,8 +7,9 @@ one a deployment serves — `recommended` as shipped, overridable with
 
 ## Which profile to point at
 
-Five profiles are names rather than combinations: each tracks a profile declared
-beside it, and what it tracks changes between releases.
+Five profiles are the names to point a deployment at, and what they serve changes
+between releases. Four track a profile declared beside it; `grobid_crf` is itself
+the combination, and its label names the GROBID release its models come from.
 
 | name | what it serves |
 | --- | --- |
@@ -126,7 +127,7 @@ curl --fail --show-error 'http://localhost:8080/api/profiles'
     {
       "name": "delft_all_scielo_preprints_ore",
       "label": "DeLFT retrained models, SciELO preprints and ORE",
-      "description": "GROBID 0.9.0 with segmentation, the header and both reference models retrained as DeLFT models on SciELO preprints and ORE.",
+      "description": "GROBID with segmentation, the header and both reference models retrained as DeLFT models on SciELO preprints and ORE.",
       "alias_names": [],
       "is_default": false,
       "tracks": null
@@ -171,7 +172,7 @@ The text comes from the profile itself:
 profiles:
   llm_references:
     label: 'LLM references'
-    description: 'GROBID 0.9.0 with both reference models served by an LLM. Needs an API key.'
+    description: 'GROBID with both reference models served by an LLM. Needs an API key.'
     sequence_models: llm_references
 ```
 

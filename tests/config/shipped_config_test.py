@@ -2,6 +2,7 @@ import copy
 import dataclasses
 from functools import cache
 import os
+import re
 from pathlib import Path
 from typing import Dict, List, Optional
 from unittest.mock import MagicMock
@@ -30,16 +31,18 @@ CONFIG_PATH = (
     / 'sciencebeam_parser' / 'resources' / 'default_config' / 'config.yml'
 )
 
-SHARED_BASE_PROFILE = 'grobid_crf_0_9_0'
+SHARED_BASE_PROFILE = 'grobid_crf'
 
 # The names a deployment points at, and the profile each one currently names.
 POINTER_PROFILES: Dict[str, str] = {
-    'grobid_crf': 'grobid_crf_0_9_0',
     'grobid_dl': 'delft_hub',
     'recommended': 'delft_all_scielo_preprints_ore',
     'recommended_cv': 'delft_all_scielo_preprints_ore_cv',
     'lightweight': 'wapiti_all_scielo_preprints_ore',
 }
+
+# The names a deployment points at that are a combination themselves.
+SELECTABLE_COMBINATIONS = {'grobid_crf'}
 
 # Profiles combining single-model profiles, and the profile each model comes from.
 COMBINED_PROFILES: Dict[str, Dict[str, str]] = {
@@ -86,7 +89,7 @@ COMPOSED_MODEL_PARAMS = sorted({
 # The profile serving models from the Hugging Face Hub, and the base it extends.
 HUB_PROFILE = 'delft_hub'
 
-HUB_PROFILE_BASE = 'grobid_crf_0_9_0'
+HUB_PROFILE_BASE = 'grobid_crf'
 
 # The models whose features `feature_flavour` selects, and where the ones GROBID trained live
 FEATURE_FLAVOUR_MODEL_NAMES = ('segmentation', 'header', 'reference_segmenter', 'citation')
@@ -130,11 +133,11 @@ ABSTRACTS_MODE_PROFILES = [
 ]
 
 
-ABSTRACTS_MODE_BASE_PROFILE = 'grobid_crf_0_9_0'
+ABSTRACTS_MODE_BASE_PROFILE = 'grobid_crf'
 
 
 class TestAbstractsModeProfiles:
-    """Each exists to be compared with `grobid_crf_0_9_0`, so one setting may differ."""
+    """Each exists to be compared with `grobid_crf`, so one setting may differ."""
 
     @pytest.mark.parametrize('profile_name', ABSTRACTS_MODE_PROFILES)
     def test_should_differ_from_its_base_profile_in_front_abstracts_only(
@@ -193,7 +196,7 @@ class TestAsGrobidProfile:
 
 
 CV_PROFILE_PAIRS = [
-    ('grobid_crf_cv', 'grobid_crf_0_9_0'),
+    ('grobid_crf_cv', 'grobid_crf'),
     ('delft_all_scielo_preprints_ore_cv', 'delft_all_scielo_preprints_ore')
 ]
 
@@ -273,9 +276,9 @@ class TestShippedPointerProfiles:
         )
 
     def test_should_attribute_a_benchmark_run_where_it_already_attributed_it(self):
-        """`grobid_crf` named a profile through an alias and now names one directly."""
+        """Runs pushed as `grobid_crf` are filed under `grobid_crf`."""
         config = AppConfig(get_shipped_config())
-        assert config.get_pinned_profile_name('grobid_crf') == 'grobid_crf_0_9_0'
+        assert config.get_pinned_profile_name('grobid_crf') == 'grobid_crf'
 
     def test_should_fit_every_selectable_profile_under_the_model_cap(self):
         """A deployment taking the shipped config holds all of them without refusing one."""
@@ -293,6 +296,31 @@ class TestShippedPointerProfiles:
         assert config.is_profile_pointer(config.get('profile'))
 
 
+def _iter_strings(value) -> List[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for item in value.values() for s in _iter_strings(item)]
+    if isinstance(value, list):
+        return [s for item in value for s in _iter_strings(item)]
+    return []
+
+
+class TestShippedGrobidRelease:
+    def test_should_name_in_its_label_the_grobid_release_its_models_and_lexicons_come_from(self):
+        tags = {
+            match.group(1)
+            for value in _iter_strings([
+                get_shipped_config()['sequence_model_profiles']['grobid_crf'],
+                get_shipped_config()['lookup']
+            ])
+            for match in [re.search(r'/kermitt2/grobid/(?:raw/)?([^/]+)/grobid-home/', value)]
+            if match
+        }
+        label = get_shipped_config()['profiles']['grobid_crf']['label']
+        assert tags == {label.rsplit(' ', 1)[-1]}
+
+
 class TestShippedProfilesOnlyChangeWhatIsPerRequest:
     def test_should_only_set_keys_a_profile_may_set(self):
         AppConfig(get_shipped_config()).validate_profiles()
@@ -308,19 +336,21 @@ class TestShippedProfilesOnlyChangeWhatIsPerRequest:
 
     def test_should_declare_the_user_facing_profiles_selectable(self):
         """What a deployment offers is the set of names, not the set of combinations."""
-        assert set(get_shipped_config()['selectable_profiles']) == set(POINTER_PROFILES)
+        assert set(get_shipped_config()['selectable_profiles']) == (
+            set(POINTER_PROFILES) | SELECTABLE_COMBINATIONS
+        )
 
     def test_should_serve_the_profile_every_selectable_pointer_names(self):
         """Attribution reports the pinned profile, which a caller must then be able to send."""
         assert set(get_shipped_selectable_profile_names()) == (
-            set(POINTER_PROFILES) | set(POINTER_PROFILES.values())
+            set(POINTER_PROFILES) | set(POINTER_PROFILES.values()) | SELECTABLE_COMBINATIONS
         )
 
 
 class TestShippedProfilesShareTheirModels:
     """What holding more than one shipped profile costs.
 
-    The `wapiti_*` and `llm_*` profiles extend `grobid_crf_0_9_0` and change one
+    The `wapiti_*` and `llm_*` profiles extend `grobid_crf` and change one
     or two models of ten, so a process serving several of them holds one
     instance per distinct configuration rather than ten per profile.
     """

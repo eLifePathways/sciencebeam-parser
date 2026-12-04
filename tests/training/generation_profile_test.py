@@ -15,7 +15,7 @@ class TestGetGenerationConfig:
         assert config.get_active_profile_name() == DEFAULT_GENERATION_PROFILE
         assert (
             config.resolve_profile(None)['models']
-            == config.resolve_profile('grobid_crf_0_9_0')['models']
+            == config.resolve_profile('grobid_crf')['models']
         )
 
     def test_should_select_the_profile_the_parser_will_resolve(self):
