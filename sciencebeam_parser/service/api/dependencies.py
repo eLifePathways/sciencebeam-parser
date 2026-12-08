@@ -20,6 +20,7 @@ from sciencebeam_parser.app.parser import (
     ScienceBeamParserSessionSource
 )
 from sciencebeam_parser.app.profiles import (
+    FIXED_PROFILE_HEADER_NAME,
     ProfileBundle,
     ProfileNotSelectableError,
     ProfileRegistry,
@@ -153,6 +154,10 @@ def get_profile_bundle(
     profile: Annotated[
         Optional[str],
         Query(alias=PROFILE_PARAMETER_NAME, description=PROFILE_QUERY_DESCRIPTION)
+    ] = None,
+    fixed_profile: Annotated[
+        Optional[str],
+        Header(alias=FIXED_PROFILE_HEADER_NAME, include_in_schema=False)
     ] = None
 ) -> ProfileBundle:
     """Which models and processor config serve this request.
@@ -161,6 +166,21 @@ def get_profile_bundle(
     parameter each route remembers to declare: a route that quietly ignored it
     would make a comparison read as a null result rather than as a mistake.
     """
+    if fixed_profile is not None:
+        if not fixed_profile:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f'The {FIXED_PROFILE_HEADER_NAME} header names no profile.',
+            )
+        if profile is not None and profile != fixed_profile:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f'The {FIXED_PROFILE_HEADER_NAME} header fixes the profile;'
+                    f' the {PROFILE_PARAMETER_NAME!r} parameter may only repeat it.'
+                ),
+            )
+        profile = fixed_profile
     try:
         bundle = profile_registry.get_bundle(profile)
     except (UnknownProfileError, ProfileNotSelectableError) as exc:
