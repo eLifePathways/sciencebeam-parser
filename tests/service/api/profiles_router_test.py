@@ -3,13 +3,17 @@
 Its own module rather than part of `app_test`, which has as much of the API as
 one file should carry.
 """
+import json
 from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
 import httpx2
 import pytest
 
-from sciencebeam_parser.app.profiles import ProfileDescription
+from sciencebeam_parser.app.profiles import (
+    FIXED_PROFILE_HEADER_NAME,
+    ProfileDescription
+)
 from sciencebeam_parser.service.api.app import create_api_app
 
 
@@ -148,3 +152,9 @@ class TestSelectableProfilesInTheSchema:
         self, test_client: TestClient
     ):
         assert test_client.get('/openapi.json').status_code == 200
+
+    def test_should_leave_the_fixed_profile_header_out(
+        self, sciencebeam_parser_mock: MagicMock
+    ):
+        schema = create_api_app(sciencebeam_parser=sciencebeam_parser_mock).openapi()
+        assert FIXED_PROFILE_HEADER_NAME not in json.dumps(schema)
