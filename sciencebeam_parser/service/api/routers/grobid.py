@@ -46,19 +46,19 @@ def create_grobid_router() -> APIRouter:
         },
     )
     def process_header_document_api(
-        source: Annotated[
-            ScienceBeamParserSessionSource,
-            Depends(
-                get_sciencebeam_parser_session_source_dependency_factory(
-                    FullTextProcessorConfig.get_for_header_document
-                )
-            )
-        ],
         response_media_type: Annotated[
             str,
             Depends(
                 assert_and_get_first_accept_matching_media_type_factory(
                     [MediaTypes.TEI_XML, MediaTypes.JATS_XML]
+                )
+            )
+        ],
+        source: Annotated[
+            ScienceBeamParserSessionSource,
+            Depends(
+                get_sciencebeam_parser_session_source_dependency_factory(
+                    FullTextProcessorConfig.get_for_header_document
                 )
             )
         ],
@@ -77,18 +77,18 @@ def create_grobid_router() -> APIRouter:
         },
     )
     def process_fulltext_document_api(
-        source: Annotated[
-            ScienceBeamParserSessionSource,
-            Depends(
-                get_sciencebeam_parser_session_source_dependency_factory()
-            )
-        ],
         response_media_type: Annotated[
             str,
             Depends(
                 assert_and_get_first_accept_matching_media_type_factory(
                     [MediaTypes.TEI_XML, MediaTypes.JATS_XML]
                 )
+            )
+        ],
+        source: Annotated[
+            ScienceBeamParserSessionSource,
+            Depends(
+                get_sciencebeam_parser_session_source_dependency_factory()
             )
         ],
     ) -> FileResponse:
@@ -106,19 +106,19 @@ def create_grobid_router() -> APIRouter:
         },
     )
     def process_references_api(
-        source: Annotated[
-            ScienceBeamParserSessionSource,
-            Depends(
-                get_sciencebeam_parser_session_source_dependency_factory(
-                    get_for_references
-                )
-            )
-        ],
         response_media_type: Annotated[
             str,
             Depends(
                 assert_and_get_first_accept_matching_media_type_factory(
                     [MediaTypes.TEI_XML, MediaTypes.JATS_XML]
+                )
+            )
+        ],
+        source: Annotated[
+            ScienceBeamParserSessionSource,
+            Depends(
+                get_sciencebeam_parser_session_source_dependency_factory(
+                    get_for_references
                 )
             )
         ],
@@ -137,18 +137,18 @@ def create_grobid_router() -> APIRouter:
         },
     )
     def process_pdf_to_tei_assets_zip(
-        source: Annotated[
-            ScienceBeamParserSessionSource,
-            Depends(
-                get_sciencebeam_parser_session_source_dependency_factory()
-            )
-        ],
         response_media_type: Annotated[
             str,
             Depends(
                 assert_and_get_first_accept_matching_media_type_factory(
                     [MediaTypes.TEI_ZIP, MediaTypes.JATS_ZIP]
                 )
+            )
+        ],
+        source: Annotated[
+            ScienceBeamParserSessionSource,
+            Depends(
+                get_sciencebeam_parser_session_source_dependency_factory()
             )
         ],
     ) -> FileResponse:

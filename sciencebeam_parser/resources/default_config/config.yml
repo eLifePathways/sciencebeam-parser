@@ -757,6 +757,15 @@ render_timeout: 120
 # 0 or blank for no limit
 max_upload_bytes: 67108864
 
+# How many documents are processed at once. Past `max_active`, up to
+# `max_queued` more wait for up to `queue_timeout_seconds`; the rest are a 503.
+# Health checks and other routes that process no document are not counted.
+# `max_active` 0 or blank for no limit. See docs/document-concurrency.md.
+document_concurrency:
+  max_active: 0
+  max_queued: 0
+  queue_timeout_seconds: 60
+
 # Which origins a browser page may call the API from, matched exactly, or `*`
 # for every origin. Empty permits none. See docs/cors.md.
 cors:

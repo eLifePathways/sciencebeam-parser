@@ -1,7 +1,8 @@
 import logging
-from typing import Annotated, Iterator, Optional, Sequence
-from fastapi import APIRouter, Depends, Query
+from typing import Annotated, AsyncIterator, Iterator, Optional, Sequence
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
 from sciencebeam_parser.app.parser import (
     ScienceBeamParser,
@@ -24,6 +25,7 @@ from sciencebeam_parser.service.api.routers.docs import (
     TEI_AND_JATS_ZIP_CONTENT_DOC
 )
 from sciencebeam_parser.service.api.routers.utils import get_processed_source_to_response_media_type
+from sciencebeam_parser.service.document_concurrency import hold_document_slot
 from sciencebeam_parser.utils.data_wrapper import MediaDataWrapper
 from sciencebeam_parser.utils.media_types import MediaTypes
 from sciencebeam_parser.utils.text import parse_comma_separated_value
@@ -75,8 +77,9 @@ def get_convert_sciencebeam_parser_session_dependency_factory(
 
 def get_convert_sciencebeam_parser_session_source_dependency_factory(
 ) -> ScienceBeamParserSessionSourceDependencyFactory:
-    def get_source(
+    async def get_source(
         *,
+        request: Request,
         session: Annotated[
             ScienceBeamParserSession,
             Depends(
@@ -84,8 +87,13 @@ def get_convert_sciencebeam_parser_session_source_dependency_factory(
             )
         ],
         data_wrapper: Annotated[MediaDataWrapper, Depends(get_media_data_wrapper)],
-    ) -> Iterator[ScienceBeamParserSessionSource]:
-        yield get_session_source_for_data_wrapper(session, data_wrapper)
+    ) -> AsyncIterator[ScienceBeamParserSessionSource]:
+        # Taken here, once the upload has arrived and every parameter is valid,
+        # so neither a slow upload nor a request bound to fail holds a slot.
+        async with hold_document_slot(request):
+            yield await run_in_threadpool(
+                get_session_source_for_data_wrapper, session, data_wrapper
+            )
 
     return get_source
 
@@ -108,18 +116,18 @@ def create_convert_router() -> APIRouter:
         },
     )
     def process_convert_api(
-        source: Annotated[
-            ScienceBeamParserSessionSource,
-            Depends(
-                get_convert_sciencebeam_parser_session_source_dependency_factory()
-            )
-        ],
         response_media_type: Annotated[
             str,
             Depends(
                 assert_and_get_first_accept_matching_media_type_factory(
                     list(CONVERT_RESPONSE_MEDIA_TYPES)
                 )
+            )
+        ],
+        source: Annotated[
+            ScienceBeamParserSessionSource,
+            Depends(
+                get_convert_sciencebeam_parser_session_source_dependency_factory()
             )
         ],
     ) -> FileResponse:

@@ -1,6 +1,9 @@
 import logging
-from typing import Annotated, Callable, Iterator, Optional, Protocol, Sequence
+from typing import (
+    Annotated, AsyncIterator, Callable, Iterator, Optional, Protocol, Sequence
+)
 
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile as StarletteUploadFile
 from fastapi import (
     Depends,
@@ -28,6 +31,7 @@ from sciencebeam_parser.app.profiles import (
     record_request_profile
 )
 from sciencebeam_parser.config.config import UnknownProfileError
+from sciencebeam_parser.service.document_concurrency import hold_document_slot
 from sciencebeam_parser.processors.fulltext.config import FullTextProcessorConfig
 from sciencebeam_parser.utils.data_wrapper import (
     MediaDataWrapper,
@@ -45,7 +49,7 @@ class ScienceBeamParserSessionDependencyFactory(Protocol):
 
 
 class ScienceBeamParserSessionSourceDependencyFactory(Protocol):
-    def __call__(self, *args, **kwargs) -> Iterator[ScienceBeamParserSessionSource]:
+    def __call__(self, *args, **kwargs) -> AsyncIterator[ScienceBeamParserSessionSource]:
         pass
 
 
@@ -267,8 +271,9 @@ def get_sciencebeam_parser_session_source_dependency_factory(
     get_fulltext_processor_config: Optional[GetFullTextProcessorConfig] = None,
     **session_kwargs,
 ) -> ScienceBeamParserSessionSourceDependencyFactory:
-    def get_source(
+    async def get_source(
         *,
+        request: Request,
         session: Annotated[
             ScienceBeamParserSession,
             Depends(
@@ -278,8 +283,13 @@ def get_sciencebeam_parser_session_source_dependency_factory(
             )
         ],
         data_wrapper: Annotated[MediaDataWrapper, Depends(get_media_data_wrapper)],
-    ) -> Iterator[ScienceBeamParserSessionSource]:
-        yield get_session_source_for_data_wrapper(session, data_wrapper)
+    ) -> AsyncIterator[ScienceBeamParserSessionSource]:
+        # Taken here, once the upload has arrived and every parameter is valid,
+        # so neither a slow upload nor a request bound to fail holds a slot.
+        async with hold_document_slot(request):
+            yield await run_in_threadpool(
+                get_session_source_for_data_wrapper, session, data_wrapper
+            )
 
     return get_source
 
