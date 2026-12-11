@@ -12,7 +12,7 @@ from sciencebeam_trainer_delft.utils.io import is_external_location
 
 from sciencebeam_parser.app.parser import ScienceBeamParser
 from sciencebeam_parser.app.profiles import get_selectable_profile_names
-from sciencebeam_parser.baking.fetch import ArtefactKinds, fetch_artefacts
+from sciencebeam_parser.baking.fetch import ArtefactKinds
 from sciencebeam_parser.config.config import AppConfig
 from sciencebeam_parser.models.model_impl_factory import EngineNames, get_engine_name_for_config
 from sciencebeam_parser.processors.fulltext.config import FullTextProcessorConfig
@@ -25,8 +25,6 @@ from sciencebeam_parser.service.server import (
 
 LOGGER = logging.getLogger(__name__)
 
-
-DEFAULT_MANIFEST_PATH = 'docker/baked-artefacts.json'
 
 # the alternatives `WapitiModelAdapter.load_from` tries, in its order
 WAPITI_MODEL_FILE_NAMES = ('model.wapiti.gz', 'model.wapiti')
@@ -106,38 +104,11 @@ def get_artefact_entries(base_config: AppConfig, profile_names: Sequence[str]) -
     return list(entries_by_key.values())
 
 
-def without_checksum(entry: dict) -> dict:
-    return {key: value for key, value in entry.items() if key != 'sha256'}
-
-
-def load_manifest(manifest_path: str) -> dict:
-    return json.loads(Path(manifest_path).read_text(encoding='utf-8'))
-
-
-def update_manifest(manifest_path: str, download_dir: str, hf_home: str, licence_dir: str):
-    """Writes the artefacts the shipped configuration names, each with the sha256 fetched now.
-
-    The licences are kept as the manifest lists them: nothing in the configuration names them.
-    """
+def write_artefact_list(output_path: str):
     base_config = get_base_app_config()
-    manifest = load_manifest(manifest_path) if os.path.exists(manifest_path) else {}
-    licence_entries = [
-        without_checksum(entry)
-        for entry in manifest.get('artefacts', [])
-        if entry['kind'] == ArtefactKinds.LICENCE
-    ]
-    profile_names = get_baked_profile_names(base_config)
-    entries = fetch_artefacts(
-        get_artefact_entries(base_config, profile_names) + licence_entries,
-        download_dir=download_dir,
-        hf_home=hf_home,
-        licence_dir=licence_dir,
-        update_checksums=True
-    )
-    Path(manifest_path).write_text(
-        json.dumps({'profiles': profile_names, 'artefacts': entries}, indent=2) + '\n',
-        encoding='utf-8'
-    )
+    entries = get_artefact_entries(base_config, get_baked_profile_names(base_config))
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    Path(output_path).write_text(json.dumps(entries, indent=2) + '\n', encoding='utf-8')
 
 
 class ArtefactsWrittenError(RuntimeError):
@@ -191,11 +162,10 @@ def warm_and_fail_if_written(artefacts_dir: str):
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest='command', required=True)
-    update_parser = subparsers.add_parser('update-manifest')
-    update_parser.add_argument('--manifest', default=DEFAULT_MANIFEST_PATH)
-    update_parser.add_argument('--download-dir', required=True)
-    update_parser.add_argument('--hf-home', required=True)
-    update_parser.add_argument('--licence-dir', required=True)
+    list_parser = subparsers.add_parser(
+        'list', help='write the artefacts the selectable profiles fetch, as JSON'
+    )
+    list_parser.add_argument('--output', required=True)
     warm_parser = subparsers.add_parser('warm')
     warm_parser.add_argument('--artefacts-dir')
     warm_output_group = warm_parser.add_mutually_exclusive_group()
@@ -213,13 +183,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 def main(argv: Optional[Sequence[str]] = None):
     args = parse_args(argv)
-    if args.command == 'update-manifest':
-        update_manifest(
-            args.manifest,
-            download_dir=args.download_dir,
-            hf_home=args.hf_home,
-            licence_dir=args.licence_dir
-        )
+    if args.command == 'list':
+        write_artefact_list(args.output)
     elif args.written_files_dir:
         warm_and_copy_written_files(args.artefacts_dir, args.written_files_dir)
     elif args.fail_if_written:

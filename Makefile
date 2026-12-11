@@ -243,15 +243,6 @@ dev-watch-slow:
 dev-test: dev-lint dev-pytest dev-ui-tests
 
 
-BAKED_ARTEFACTS_DIR = data/baked-artefacts
-
-dev-update-baked-artefacts:
-	$(PYTHON) -m sciencebeam_parser.baking.bake update-manifest \
-		--download-dir "$(BAKED_ARTEFACTS_DIR)/downloads" \
-		--hf-home "$(BAKED_ARTEFACTS_DIR)/huggingface" \
-		--licence-dir "$(BAKED_ARTEFACTS_DIR)/licences"
-
-
 dev-start:
 	SCIENCEBEAM_DELFT_MAX_SEQUENCE_LENGTH=$(SCIENCEBEAM_DELFT_MAX_SEQUENCE_LENGTH) \
 	SCIENCEBEAM_DELFT_INPUT_WINDOW_STRIDE=$(SCIENCEBEAM_DELFT_INPUT_WINDOW_STRIDE) \

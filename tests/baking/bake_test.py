@@ -1,3 +1,4 @@
+import json
 import os
 import time
 from pathlib import Path
@@ -5,36 +6,23 @@ from pathlib import Path
 import pytest
 
 from sciencebeam_parser.baking.bake import (
-    DEFAULT_MANIFEST_PATH,
     copy_files_changed_since,
-    get_artefact_entries,
-    get_baked_profile_names,
     iter_cv_model_entries,
     iter_sequence_model_entries,
-    load_manifest,
-    without_checksum
+    write_artefact_list
 )
 from sciencebeam_parser.baking.fetch import ArtefactKinds
 from sciencebeam_parser.config.config import AppConfig
-from sciencebeam_parser.service.server import get_base_app_config
 
 
-class TestShippedManifest:
-    def test_should_list_what_the_shipped_configuration_fetches(self):
-        base_config = get_base_app_config()
-        manifest = load_manifest(DEFAULT_MANIFEST_PATH)
-        profile_names = get_baked_profile_names(base_config)
-        message = f'{DEFAULT_MANIFEST_PATH} is out of date: run `make dev-update-baked-artefacts`'
-        assert manifest['profiles'] == profile_names, message
-        assert [
-            without_checksum(entry)
-            for entry in manifest['artefacts']
-            if entry['kind'] != ArtefactKinds.LICENCE
-        ] == get_artefact_entries(base_config, profile_names), message
-
-    def test_should_have_a_checksum_for_every_artefact(self):
-        manifest = load_manifest(DEFAULT_MANIFEST_PATH)
-        assert all(entry.get('sha256') for entry in manifest['artefacts'])
+class TestWriteArtefactList:
+    def test_should_list_the_shipped_configuration_without_a_network(self, tmp_path: Path):
+        output_path = tmp_path / 'artefacts.json'
+        write_artefact_list(str(output_path))
+        entries = json.loads(output_path.read_text(encoding='utf-8'))
+        assert {entry['kind'] for entry in entries} == {
+            ArtefactKinds.FILE, ArtefactKinds.DELFT_MODEL, ArtefactKinds.HF_SNAPSHOT
+        }
 
 
 class TestIterSequenceModelEntries:

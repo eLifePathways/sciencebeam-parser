@@ -79,7 +79,6 @@ COPY delft ./delft
 
 COPY tests ./tests
 COPY test-data ./test-data
-COPY docker/baked-artefacts.json ./docker/baked-artefacts.json
 COPY benchmarks ./benchmarks
 COPY scripts/dev ./scripts/dev
 COPY docs ./docs
@@ -148,16 +147,25 @@ FROM dev AS end-to-end-tests
 RUN ./scripts/dev/start-and-run-end-to-end-tests.sh
 
 
+# baked-artefacts-list
+FROM builder AS baked-artefacts-list
+
+COPY sciencebeam_parser ./sciencebeam_parser
+RUN python -m sciencebeam_parser.baking.bake list --output /opt/baked-artefacts-list/artefacts.json
+
+
 # baked-artefacts-fetch
-# Takes the manifest and the one module that fetches it, so that the layer is
-# reused until the manifest or the dependencies change.
+# Takes the list and the one module that fetches it, not the package: the list
+# is copied by content, so the fetch is reused until the artefacts change.
 FROM builder AS baked-artefacts-fetch
 
 ENV BAKED_ARTEFACTS_DIR=/opt/sciencebeam_parser/artefacts
 
-COPY docker/baked-artefacts.json sciencebeam_parser/baking/fetch.py /opt/baked-artefacts-fetch/
+COPY docker/baked-artefact-licences.json sciencebeam_parser/baking/fetch.py /opt/baked-artefacts-fetch/
+COPY --from=baked-artefacts-list /opt/baked-artefacts-list/artefacts.json /opt/baked-artefacts-fetch/
 RUN python /opt/baked-artefacts-fetch/fetch.py \
-    --manifest /opt/baked-artefacts-fetch/baked-artefacts.json \
+    --artefacts /opt/baked-artefacts-fetch/artefacts.json \
+    --licences /opt/baked-artefacts-fetch/baked-artefact-licences.json \
     --download-dir "${BAKED_ARTEFACTS_DIR}/downloads" \
     --hf-home "${BAKED_ARTEFACTS_DIR}/huggingface" \
     --licence-dir "${BAKED_ARTEFACTS_DIR}/licences"
