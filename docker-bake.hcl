@@ -13,15 +13,6 @@ target "sciencebeam-parser" {
   }
 }
 
-target "sciencebeam-parser-cv" {
-  context    = "."
-  dockerfile = "Dockerfile"
-  target     = "runtime-cv"
-  contexts = {
-    "builder" = "target:builder"
-  }
-}
-
 target "sciencebeam-parser-dev" {
   context    = "."
   dockerfile = "Dockerfile"
@@ -74,5 +65,5 @@ target "python-dist" {
 }
 
 group "default" {
-  targets = ["runtime", "runtime-cv"]
+  targets = ["sciencebeam-parser"]
 }

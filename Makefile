@@ -275,12 +275,6 @@ dev-start-no-debug-logging-auto-reload:
 		--port $(SCIENCEBEAM_PARSER_PORT)
 
 
-dev-start-no-debug-logging-auto-reload-with-cv-and-ocr:
-	SCIENCEBEAM_PARSER__PROCESSORS__FULLTEXT__USE_CV_MODEL=true \
-	SCIENCEBEAM_PARSER__PROCESSORS__FULLTEXT__USE_OCR_MODEL=true \
-	$(MAKE) dev-start-no-debug-logging-auto-reload
-
-
 dev-end-to-end:
 	curl --fail --show-error \
 		--form "file=@$(EXAMPLE_PDF_DOCUMENT);filename=$(EXAMPLE_PDF_DOCUMENT)" \
@@ -532,8 +526,7 @@ docker-buildx-bake-build-all:
 		pytest \
 		end-to-end-tests \
 		python-dist \
-		sciencebeam-parser \
-		sciencebeam-parser-cv
+		sciencebeam-parser
 
 
 docker-buildx-python-dist:
@@ -679,8 +672,11 @@ docker-end-to-end-doc-to-jats: docker-start-and-wait-for-api
 
 docker-end-to-end: docker-end-to-end-pdfalto docker-end-to-end-doc-to-jats
 
-docker-end-to-end-cv:
-	$(MAKE) DOCKER_SCIENCEBEAM_PARSER_HOST=sciencebeam-parser-cv docker-end-to-end
+docker-end-to-end-cv: docker-start-and-wait-for-api
+	$(DOCKER_DEV_RUN) curl --fail --show-error --silent \
+		--form "file=@$(EXAMPLE_PDF_DOCUMENT);filename=$(EXAMPLE_PDF_DOCUMENT)" \
+		--output /dev/null \
+		"$(DOCKER_CONVERT_API_URL)?profile=recommended_cv"
 
 
 ci-build-all:
