@@ -7,7 +7,7 @@ from huggingface_hub.constants import HF_HUB_CACHE
 from transformers import AutoImageProcessor, AutoModelForObjectDetection
 
 from sciencebeam_parser.utils.bounding_box import BoundingBox
-from sciencebeam_parser.utils.download import raising_artefact_not_baked_when_unwritable
+from sciencebeam_parser.utils.download import raising_artefact_not_in_image_when_unwritable
 from sciencebeam_parser.utils.lazy import LazyLoaded
 from sciencebeam_parser.cv_models.cv_model import (
     DEFAULT_MAX_OVERLAP_RATIO,
@@ -73,7 +73,7 @@ class TransformersComputerVisionModel(ComputerVisionModel):
 
     def _load_pipeline(self) -> _ObjectDetectionPipeline:
         LOGGER.info('loading model: %r (revision %r)', self.model_path, self.revision)
-        with raising_artefact_not_baked_when_unwritable(self.model_path, HF_HUB_CACHE):
+        with raising_artefact_not_in_image_when_unwritable(self.model_path, HF_HUB_CACHE):
             pipeline = _ObjectDetectionPipeline(
                 image_processor=AutoImageProcessor.from_pretrained(
                     self.model_path, revision=self.revision

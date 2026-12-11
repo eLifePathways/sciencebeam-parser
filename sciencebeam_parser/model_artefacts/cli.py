@@ -1,4 +1,4 @@
-"""The artefacts an image bakes for its selectable profiles, and the warm-up that lays them out."""
+"""The model artefacts of the selectable profiles, and the warm-up that lays them out."""
 import argparse
 import json
 import logging
@@ -12,7 +12,7 @@ from sciencebeam_trainer_delft.utils.io import is_external_location
 
 from sciencebeam_parser.app.parser import ScienceBeamParser
 from sciencebeam_parser.app.profiles import get_selectable_profile_names
-from sciencebeam_parser.baking.fetch import ArtefactKinds
+from sciencebeam_parser.model_artefacts.fetch import ArtefactKinds
 from sciencebeam_parser.config.config import AppConfig
 from sciencebeam_parser.models.model_impl_factory import EngineNames, get_engine_name_for_config
 from sciencebeam_parser.processors.fulltext.config import FullTextProcessorConfig
@@ -30,7 +30,7 @@ LOGGER = logging.getLogger(__name__)
 WAPITI_MODEL_FILE_NAMES = ('model.wapiti.gz', 'model.wapiti')
 
 
-def get_baked_profile_names(base_config: AppConfig) -> List[str]:
+def get_image_profile_names(base_config: AppConfig) -> List[str]:
     config = get_app_config(base_config)
     return get_selectable_profile_names(config, get_default_profile_name(base_config))
 
@@ -66,7 +66,7 @@ def iter_cv_model_entries(config: AppConfig) -> Iterable[dict]:
         return
     revision = cv_model_config.get('revision')
     if not revision:
-        raise ValueError(f'cv model {path!r} has no revision to bake')
+        raise ValueError(f'cv model {path!r} has no revision to pin in the image')
     yield {'kind': ArtefactKinds.HF_SNAPSHOT, 'repo_id': path, 'revision': revision}
 
 
@@ -95,7 +95,7 @@ def get_artefact_entries(base_config: AppConfig, profile_names: Sequence[str]) -
         base_config.resolve_profile(name) for name in profile_names
     ]
     if is_external_location(configs[0].get('pdfalto', {}).get('path') or ''):
-        raise ValueError('a pdfalto binary fetched from a URL is not baked')
+        raise ValueError('a pdfalto binary fetched from a URL cannot be built into the image')
     for entry in iter_lookup_entries(configs[0]):
         entries_by_key.setdefault(json.dumps(entry, sort_keys=True), entry)
     for config in configs[1:]:
@@ -135,7 +135,7 @@ def get_licence_entries(licences_config: dict, artefact_entries: Sequence[dict])
 
 def write_artefact_list(output_path: str):
     base_config = get_base_app_config()
-    artefact_entries = get_artefact_entries(base_config, get_baked_profile_names(base_config))
+    artefact_entries = get_artefact_entries(base_config, get_image_profile_names(base_config))
     licence_entries = get_licence_entries(
         get_app_config(base_config).get('licences', {}), artefact_entries
     )
@@ -191,7 +191,7 @@ def warm_and_fail_if_written(artefacts_dir: str):
     warm()
     written_files = list(iter_files_changed_since(artefacts_dir, started))
     if written_files:
-        raise ArtefactsWrittenError(f'loading the baked models wrote {written_files!r}')
+        raise ArtefactsWrittenError(f'loading the models in the image wrote {written_files!r}')
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:

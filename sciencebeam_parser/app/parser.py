@@ -53,7 +53,7 @@ from sciencebeam_parser.processors.fulltext.models import FullTextModels
 from sciencebeam_parser.transformers.doc_converter_wrapper import DocConverterWrapper
 from sciencebeam_parser.transformers.tei_to_jats import TeiToJatsConverter
 from sciencebeam_parser.utils.download import (
-    BakedArtefactsDownloadManager,
+    ReadOnlyAwareDownloadManager,
     download_with_zip_path_support
 )
 from sciencebeam_parser.utils.lazy import LazyLoaded
@@ -234,7 +234,7 @@ class ScienceBeamBaseParser:
         selectable_profile_names: Optional[Sequence[str]] = None
     ):
         self.config = config
-        self.download_manager = BakedArtefactsDownloadManager(
+        self.download_manager = ReadOnlyAwareDownloadManager(
             download_dir=get_download_dir(config)
         )
         # A configured path (local, URL, or `archive.zip!/inner/path`) overrides the

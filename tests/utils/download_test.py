@@ -8,9 +8,9 @@ import pytest
 from sciencebeam_trainer_delft.utils.download_manager import DownloadManager
 
 from sciencebeam_parser.utils.download import (
-    ArtefactNotBakedError,
+    ArtefactNotInImageError,
     download_if_url_from_alternatives,
-    raising_artefact_not_baked_when_unwritable
+    raising_artefact_not_in_image_when_unwritable
 )
 
 
@@ -162,13 +162,13 @@ class TestDownloadIfUrlFromAlternatives:
         assert not download_manager_mock.failed_urls
 
 
-class TestRaisingArtefactNotBakedWhenUnwritable:
+class TestRaisingArtefactNotInImageWhenUnwritable:
     def test_should_name_the_artefact_when_the_directory_is_read_only(self):
-        with pytest.raises(ArtefactNotBakedError, match='model1'):
-            with raising_artefact_not_baked_when_unwritable('https://host/model1', '/artefacts'):
+        with pytest.raises(ArtefactNotInImageError, match='model1'):
+            with raising_artefact_not_in_image_when_unwritable('https://host/model1', '/artefacts'):
                 raise OSError(errno.EROFS, 'Read-only file system')
 
     def test_should_pass_on_other_errors(self):
         with pytest.raises(FileNotFoundError):
-            with raising_artefact_not_baked_when_unwritable('https://host/model1', '/artefacts'):
+            with raising_artefact_not_in_image_when_unwritable('https://host/model1', '/artefacts'):
                 raise FileNotFoundError(errno.ENOENT, 'No such file or directory')

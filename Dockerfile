@@ -147,40 +147,40 @@ FROM dev AS end-to-end-tests
 RUN ./scripts/dev/start-and-run-end-to-end-tests.sh
 
 
-# baked-artefacts-list
-FROM builder AS baked-artefacts-list
+# model-artefacts-list
+FROM builder AS model-artefacts-list
 
 COPY sciencebeam_parser ./sciencebeam_parser
-RUN python -m sciencebeam_parser.baking.bake list --output /opt/baked-artefacts-list/artefacts.json
+RUN python -m sciencebeam_parser.model_artefacts.cli list --output /opt/model-artefacts-list/artefacts.json
 
 
-# baked-artefacts-fetch
+# model-artefacts-fetch
 # Takes the list and the one module that fetches it, not the package: the list
 # is copied by content, so the fetch is reused until the artefacts change.
-FROM builder AS baked-artefacts-fetch
+FROM builder AS model-artefacts-fetch
 
-ENV BAKED_ARTEFACTS_DIR=/opt/sciencebeam_parser/artefacts
+ENV MODEL_ARTEFACTS_DIR=/opt/sciencebeam_parser/artefacts
 
-COPY sciencebeam_parser/baking/fetch.py /opt/baked-artefacts-fetch/
-COPY --from=baked-artefacts-list /opt/baked-artefacts-list/artefacts.json /opt/baked-artefacts-fetch/
-RUN python /opt/baked-artefacts-fetch/fetch.py \
-    --artefacts /opt/baked-artefacts-fetch/artefacts.json \
-    --download-dir "${BAKED_ARTEFACTS_DIR}/downloads" \
-    --hf-home "${BAKED_ARTEFACTS_DIR}/huggingface" \
-    --licence-dir "${BAKED_ARTEFACTS_DIR}/licences"
+COPY sciencebeam_parser/model_artefacts/fetch.py /opt/model-artefacts-fetch/
+COPY --from=model-artefacts-list /opt/model-artefacts-list/artefacts.json /opt/model-artefacts-fetch/
+RUN python /opt/model-artefacts-fetch/fetch.py \
+    --artefacts /opt/model-artefacts-fetch/artefacts.json \
+    --download-dir "${MODEL_ARTEFACTS_DIR}/downloads" \
+    --hf-home "${MODEL_ARTEFACTS_DIR}/huggingface" \
+    --licence-dir "${MODEL_ARTEFACTS_DIR}/licences"
 
 
-# baked-artefacts
-FROM baked-artefacts-fetch AS baked-artefacts
+# model-artefacts
+FROM model-artefacts-fetch AS model-artefacts
 
 COPY sciencebeam_parser ./sciencebeam_parser
 COPY delft ./delft
 
-ENV SCIENCEBEAM_PARSER__DOWNLOAD_DIR=${BAKED_ARTEFACTS_DIR}/downloads
-ENV HF_HOME=${BAKED_ARTEFACTS_DIR}/huggingface
-RUN --network=none python -m sciencebeam_parser.baking.bake warm \
-    --artefacts-dir "${BAKED_ARTEFACTS_DIR}" \
-    --written-files-dir /opt/baked-artefacts-written
+ENV SCIENCEBEAM_PARSER__DOWNLOAD_DIR=${MODEL_ARTEFACTS_DIR}/downloads
+ENV HF_HOME=${MODEL_ARTEFACTS_DIR}/huggingface
+RUN --network=none python -m sciencebeam_parser.model_artefacts.cli warm \
+    --artefacts-dir "${MODEL_ARTEFACTS_DIR}" \
+    --written-files-dir /opt/model-artefacts-written
 
 
 # runtime image
@@ -190,14 +190,14 @@ FROM base AS runtime
 # dependencies, which have to ship with a binary distribution of them
 COPY --from=builder /opt/venv /opt/venv
 
-ENV BAKED_ARTEFACTS_DIR=/opt/sciencebeam_parser/artefacts
-COPY --from=baked-artefacts-fetch --chown=sciencebeam:sciencebeam \
+ENV MODEL_ARTEFACTS_DIR=/opt/sciencebeam_parser/artefacts
+COPY --from=model-artefacts-fetch --chown=sciencebeam:sciencebeam \
     /opt/sciencebeam_parser/artefacts /opt/sciencebeam_parser/artefacts
 # what loading the models built, such as the wapiti binary
-COPY --from=baked-artefacts --chown=sciencebeam:sciencebeam \
-    /opt/baked-artefacts-written /opt/sciencebeam_parser/artefacts
-ENV SCIENCEBEAM_PARSER__DOWNLOAD_DIR=${BAKED_ARTEFACTS_DIR}/downloads
-ENV HF_HOME=${BAKED_ARTEFACTS_DIR}/huggingface
+COPY --from=model-artefacts --chown=sciencebeam:sciencebeam \
+    /opt/model-artefacts-written /opt/sciencebeam_parser/artefacts
+ENV SCIENCEBEAM_PARSER__DOWNLOAD_DIR=${MODEL_ARTEFACTS_DIR}/downloads
+ENV HF_HOME=${MODEL_ARTEFACTS_DIR}/huggingface
 
 COPY sciencebeam_parser ./sciencebeam_parser
 COPY delft ./delft
@@ -224,10 +224,10 @@ ENTRYPOINT ["/usr/bin/dumb-init", "--", "/opt/sciencebeam_parser/docker/entrypoi
 
 
 # runtime-check
-# Loads every baked model the way the deployment would: offline, as the
+# Loads every model in the image the way the deployment would: offline, as the
 # service user, with no home directory to write to.
 FROM runtime AS runtime-check
 
-RUN --network=none HOME=/nonexistent python -m sciencebeam_parser.baking.bake warm \
-    --artefacts-dir "${BAKED_ARTEFACTS_DIR}" \
+RUN --network=none HOME=/nonexistent python -m sciencebeam_parser.model_artefacts.cli warm \
+    --artefacts-dir "${MODEL_ARTEFACTS_DIR}" \
     --fail-if-written

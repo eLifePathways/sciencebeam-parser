@@ -5,14 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from sciencebeam_parser.baking.bake import (
+from sciencebeam_parser.model_artefacts.cli import (
     copy_files_changed_since,
     get_licence_entries,
     iter_cv_model_entries,
     iter_sequence_model_entries,
     write_artefact_list
 )
-from sciencebeam_parser.baking.fetch import ArtefactKinds
+from sciencebeam_parser.model_artefacts.fetch import ArtefactKinds
 from sciencebeam_parser.config.config import AppConfig
 
 

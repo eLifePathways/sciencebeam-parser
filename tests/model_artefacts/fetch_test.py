@@ -2,7 +2,7 @@ from pathlib import Path
 
 from sciencebeam_trainer_delft.utils.download_manager import DownloadManager
 
-from sciencebeam_parser.baking.fetch import fetch_file_from_alternatives
+from sciencebeam_parser.model_artefacts.fetch import fetch_file_from_alternatives
 
 
 class TestFetchFileFromAlternatives:

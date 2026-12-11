@@ -1,4 +1,4 @@
-"""Fetches baked artefacts, laid out as the parser caches them, and their licences.
+"""Fetches the model artefacts, laid out as the parser caches them, and their licences.
 
 Imports nothing from `sciencebeam_parser`: the image's fetch stage copies this
 file alone, so that its layer survives changes to the rest of the package.

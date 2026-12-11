@@ -7,7 +7,7 @@ from sciencebeam_trainer_delft.utils.download_manager import DownloadManager
 
 from sciencebeam_parser.app.context import AppContext
 from sciencebeam_parser.models.model_impl import ModelImpl
-from sciencebeam_parser.utils.download import raising_artefact_not_baked_when_unwritable
+from sciencebeam_parser.utils.download import raising_artefact_not_in_image_when_unwritable
 from sciencebeam_parser.utils.lazy import LazyLoaded
 
 
@@ -45,7 +45,7 @@ class DelftModelImpl(ModelImpl):
             'dummy-model',
             embedding_manager=embedding_manager
         )
-        with raising_artefact_not_baked_when_unwritable(
+        with raising_artefact_not_in_image_when_unwritable(
             self.model_url, str(download_manager.download_dir)
         ):
             model.load_from(self.model_url, weight_file=self.weight_file)
