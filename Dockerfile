@@ -46,9 +46,6 @@ FROM base AS builder
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         gcc \
-        tesseract-ocr-eng \
-        libtesseract-dev \
-        libleptonica-dev \
     && rm -rf /var/lib/apt/lists/*
 
 ENV UV_HTTP_TIMEOUT=120
@@ -86,9 +83,6 @@ COPY benchmarks ./benchmarks
 COPY scripts/dev ./scripts/dev
 COPY docs ./docs
 COPY .flake8 .pylintrc README.md ./
-
-# temporary workaround for tesserocr https://github.com/sirfz/tesserocr/issues/165
-ENV LC_ALL=C
 
 
 # python-dist-builder
