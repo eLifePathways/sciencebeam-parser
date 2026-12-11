@@ -286,6 +286,12 @@
     },
     {
       "kind": "licence",
+      "name": "sciencialab-grobid-models-LICENSE",
+      "url": "https://raw.githubusercontent.com/kermitt2/grobid/0.9.1/LICENSE",
+      "sha256": "83559ecf8fcf9685ee83488ade2d84b89d0607659109e00f3f6bb5ad7937be99"
+    },
+    {
+      "kind": "licence",
       "name": "wapiti-COPYING",
       "url": "https://raw.githubusercontent.com/kermitt2/Wapiti/a9c25d2bcccd60f1a54a7019689bd5229e866f00/COPYING",
       "sha256": "30b58bc34f3c727d339ddb138ad741e5c32ca7e83a3cb6323651ea0f9d53657a"
