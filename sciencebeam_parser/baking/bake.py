@@ -104,11 +104,46 @@ def get_artefact_entries(base_config: AppConfig, profile_names: Sequence[str]) -
     return list(entries_by_key.values())
 
 
+def get_artefact_location(entry: dict) -> str:
+    """The artefact's path as the configuration gives it."""
+    if entry['kind'] == ArtefactKinds.FILE:
+        return entry['urls'][0]
+    if entry['kind'] == ArtefactKinds.HF_SNAPSHOT:
+        return entry['repo_id']
+    return entry['url']
+
+
+def get_licence_name_for_location(licences_config: dict, location: str) -> str:
+    names = [
+        name
+        for name, licence_config in licences_config.items()
+        if any(location.startswith(source) for source in licence_config['sources'])
+    ]
+    if len(names) != 1:
+        raise ValueError(f'{location!r} matches {len(names)} of `licences`, not one: {names!r}')
+    return names[0]
+
+
+def get_licence_entries(licences_config: dict, artefact_entries: Sequence[dict]) -> List[dict]:
+    """The licence text of each source the artefacts come from."""
+    names = dict.fromkeys(
+        get_licence_name_for_location(licences_config, get_artefact_location(entry))
+        for entry in artefact_entries
+    )
+    return [{'name': name, 'url': licences_config[name]['text']} for name in names]
+
+
 def write_artefact_list(output_path: str):
     base_config = get_base_app_config()
-    entries = get_artefact_entries(base_config, get_baked_profile_names(base_config))
+    artefact_entries = get_artefact_entries(base_config, get_baked_profile_names(base_config))
+    licence_entries = get_licence_entries(
+        get_app_config(base_config).get('licences', {}), artefact_entries
+    )
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-    Path(output_path).write_text(json.dumps(entries, indent=2) + '\n', encoding='utf-8')
+    Path(output_path).write_text(
+        json.dumps({'artefacts': artefact_entries, 'licences': licence_entries}, indent=2) + '\n',
+        encoding='utf-8'
+    )
 
 
 class ArtefactsWrittenError(RuntimeError):

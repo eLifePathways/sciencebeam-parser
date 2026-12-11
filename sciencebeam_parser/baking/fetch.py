@@ -72,7 +72,6 @@ def load_json(path: str):
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--artefacts', required=True)
-    parser.add_argument('--licences', required=True)
     parser.add_argument('--download-dir', required=True)
     parser.add_argument('--hf-home', required=True)
     parser.add_argument('--licence-dir', required=True)
@@ -81,10 +80,11 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 def main(argv: Optional[Sequence[str]] = None):
     args = parse_args(argv)
-    for entry in load_json(args.artefacts):
+    artefacts = load_json(args.artefacts)
+    for entry in artefacts['artefacts']:
         LOGGER.info('fetching: %r', entry)
         fetch_artefact(entry, download_dir=args.download_dir, hf_home=args.hf_home)
-    fetch_licences(load_json(args.licences), licence_dir=args.licence_dir)
+    fetch_licences(artefacts['licences'], licence_dir=args.licence_dir)
 
 
 if __name__ == '__main__':

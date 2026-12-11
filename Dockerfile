@@ -161,11 +161,10 @@ FROM builder AS baked-artefacts-fetch
 
 ENV BAKED_ARTEFACTS_DIR=/opt/sciencebeam_parser/artefacts
 
-COPY docker/baked-artefact-licences.json sciencebeam_parser/baking/fetch.py /opt/baked-artefacts-fetch/
+COPY sciencebeam_parser/baking/fetch.py /opt/baked-artefacts-fetch/
 COPY --from=baked-artefacts-list /opt/baked-artefacts-list/artefacts.json /opt/baked-artefacts-fetch/
 RUN python /opt/baked-artefacts-fetch/fetch.py \
     --artefacts /opt/baked-artefacts-fetch/artefacts.json \
-    --licences /opt/baked-artefacts-fetch/baked-artefact-licences.json \
     --download-dir "${BAKED_ARTEFACTS_DIR}/downloads" \
     --hf-home "${BAKED_ARTEFACTS_DIR}/huggingface" \
     --licence-dir "${BAKED_ARTEFACTS_DIR}/licences"

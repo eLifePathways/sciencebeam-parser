@@ -7,6 +7,7 @@ import pytest
 
 from sciencebeam_parser.baking.bake import (
     copy_files_changed_since,
+    get_licence_entries,
     iter_cv_model_entries,
     iter_sequence_model_entries,
     write_artefact_list
@@ -19,10 +20,38 @@ class TestWriteArtefactList:
     def test_should_list_the_shipped_configuration_without_a_network(self, tmp_path: Path):
         output_path = tmp_path / 'artefacts.json'
         write_artefact_list(str(output_path))
-        entries = json.loads(output_path.read_text(encoding='utf-8'))
-        assert {entry['kind'] for entry in entries} == {
+        artefacts = json.loads(output_path.read_text(encoding='utf-8'))
+        assert {entry['kind'] for entry in artefacts['artefacts']} == {
             ArtefactKinds.FILE, ArtefactKinds.DELFT_MODEL, ArtefactKinds.HF_SNAPSHOT
         }
+        assert artefacts['licences']
+
+
+LICENCES_CONFIG = {
+    'source1': {'text': 'https://host1/LICENSE', 'sources': ['https://host1/']},
+    'source2': {'text': 'https://host2/LICENSE', 'sources': ['https://host2/', 'owner2/']}
+}
+
+
+class TestGetLicenceEntries:
+    def test_should_list_each_source_once(self):
+        assert get_licence_entries(LICENCES_CONFIG, [
+            {'kind': 'file', 'urls': ['https://host2/model1/model.wapiti.gz']},
+            {'kind': 'hf_snapshot', 'repo_id': 'owner2/model2', 'revision': 'revision1'}
+        ]) == [{'name': 'source2', 'url': 'https://host2/LICENSE'}]
+
+    def test_should_refuse_an_artefact_without_a_licence(self):
+        with pytest.raises(ValueError, match='matches 0'):
+            get_licence_entries(LICENCES_CONFIG, [
+                {'kind': 'delft_model', 'url': 'https://host3/model1'}
+            ])
+
+    def test_should_refuse_an_artefact_with_two_licences(self):
+        with pytest.raises(ValueError, match='matches 2'):
+            get_licence_entries(
+                {**LICENCES_CONFIG, 'source3': {'text': 'x', 'sources': ['https://host1/a']}},
+                [{'kind': 'delft_model', 'url': 'https://host1/a/model1'}]
+            )
 
 
 class TestIterSequenceModelEntries:
