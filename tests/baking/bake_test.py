@@ -24,12 +24,13 @@ class TestShippedManifest:
         base_config = get_base_app_config()
         manifest = load_manifest(DEFAULT_MANIFEST_PATH)
         profile_names = get_baked_profile_names(base_config)
-        assert manifest['profiles'] == profile_names
+        message = f'{DEFAULT_MANIFEST_PATH} is out of date: run `make dev-update-baked-artefacts`'
+        assert manifest['profiles'] == profile_names, message
         assert [
             without_checksum(entry)
             for entry in manifest['artefacts']
             if entry['kind'] != ArtefactKinds.LICENCE
-        ] == get_artefact_entries(base_config, profile_names)
+        ] == get_artefact_entries(base_config, profile_names), message
 
     def test_should_have_a_checksum_for_every_artefact(self):
         manifest = load_manifest(DEFAULT_MANIFEST_PATH)
