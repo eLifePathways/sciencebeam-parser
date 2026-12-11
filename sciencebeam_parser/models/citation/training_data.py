@@ -11,6 +11,7 @@ from sciencebeam_parser.models.training_data import (
     TeiTrainingElementPath
 )
 from sciencebeam_parser.models.citation.extract import (
+    PAGE_RANGE_SEPARATOR_PATTERN,
     get_detected_external_identifier_type_for_text
 )
 from sciencebeam_parser.models.citation.labels import IDENTIFIER_LABEL
@@ -19,8 +20,10 @@ from sciencebeam_parser.utils.xml import get_text_content
 # training TEI element paths carry local names, whichever dialect was written
 _IDNO_TAG = 'idno'
 
-# Matches "388 - 412", "281-282", "1199 -1207" etc.
-_PAGE_RANGE_RE = re.compile(r'^(\S+)\s*[-–]\s*(\S+)$')
+# Matches "388 - 412", "281-282", "1199 -1207", "309–321" etc.
+_PAGE_RANGE_RE = re.compile(
+    rf'^(\S+)\s*{PAGE_RANGE_SEPARATOR_PATTERN.pattern}\s*(\S+)$'
+)
 
 
 LOGGER = logging.getLogger(__name__)

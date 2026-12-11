@@ -144,9 +144,12 @@ def validate_reference_field_names(field_names: Sequence[str]) -> Sequence[str]:
     return field_names
 
 
+PAGE_RANGE_SEPARATOR_PATTERN = re.compile(r'[-\u2010-\u2015\u2212]')
+
+
 def parse_page_range(layout_block: LayoutBlock) -> SemanticPageRange:
     page_range_text = layout_block.text
-    page_parts = page_range_text.split('-')
+    page_parts = PAGE_RANGE_SEPARATOR_PATTERN.split(page_range_text)
     if len(page_parts) == 2:
         from_page = page_parts[0].strip()
         to_page = page_parts[1].strip()
