@@ -126,6 +126,15 @@ def get_training_tei_xml_for_layout_document(
 
 @log_on_exception
 class TestCitationTeiTrainingDataGenerator:
+    @pytest.mark.parametrize('page_range', [
+        '309-321', '309 - 321', '309\u2013321', '309 \u2014 321', '309\u2212321'
+    ])
+    def test_should_add_from_and_to_for_a_page_range_with_any_dash(self, page_range: str):
+        xml_root = TEI_E('TEI', TEI_E('biblScope', page_range, unit='page'))
+        CitationTeiTrainingDataGenerator().get_post_processed_xml_root(xml_root)
+        page = tei_xpath(xml_root, '//tei:biblScope')[0]
+        assert (page.attrib['from'], page.attrib['to']) == ('309', '321')
+
     def test_should_include_layout_document_text_in_tei_output(self):
         layout_document = LayoutDocument.for_blocks([LayoutBlock.for_text(TEXT_1)])
         xml_root = get_training_tei_xml_for_layout_document(layout_document)

@@ -109,6 +109,8 @@ Three fields say whether the reference list was divided into the right reference
 
 `reference_title_any_order` is `reference_title` scored in any order. The ordered field scores one reference missed near the top of a list as every title below it misplaced; this one does not, so the two apart separate extracting titles from dividing the list.
 
+`reference_fpage` and `reference_lpage` compare each reference's first and last page, in order. In TEI they are the page `biblScope`'s `from` and `to`, or its text where it has neither; in JATS the `fpage` and `lpage`, with a shortened `lpage` completed from the `fpage`. A reference giving no last page scores its first page in its place.
+
 Precision and recall sit behind every F1 in the full report, as a second table
 under each corpus. A posted comment carries the F1 table alone.
 
