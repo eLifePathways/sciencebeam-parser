@@ -53,6 +53,7 @@ class TransformersComputerVisionModel(ComputerVisionModel):
     ):
         super().__init__()
         self.model_path = model_path
+        self.revision = config.get('revision')
         self.score_threshold = float(config.get('score_threshold', DEFAULT_SCORE_THRESHOLD))
         self.min_area_ratio = float(config.get('min_area_ratio', DEFAULT_MIN_AREA_RATIO))
         self.max_overlap_ratio = float(
@@ -64,15 +65,21 @@ class TransformersComputerVisionModel(ComputerVisionModel):
         self._lazy_pipeline = LazyLoaded[_ObjectDetectionPipeline](self._load_pipeline)
 
     def __repr__(self) -> str:
-        return '%s(model_path=%r)' % (type(self).__name__, self.model_path)
+        return '%s(model_path=%r, revision=%r)' % (
+            type(self).__name__, self.model_path, self.revision
+        )
 
     def _load_pipeline(self) -> _ObjectDetectionPipeline:
-        LOGGER.info('loading model: %r', self.model_path)
+        LOGGER.info('loading model: %r (revision %r)', self.model_path, self.revision)
         pipeline = _ObjectDetectionPipeline(
-            image_processor=AutoImageProcessor.from_pretrained(self.model_path),
-            model=AutoModelForObjectDetection.from_pretrained(self.model_path).eval()
+            image_processor=AutoImageProcessor.from_pretrained(
+                self.model_path, revision=self.revision
+            ),
+            model=AutoModelForObjectDetection.from_pretrained(
+                self.model_path, revision=self.revision
+            ).eval()
         )
-        LOGGER.info('loaded model: %r', self.model_path)
+        LOGGER.info('loaded model: %r (revision %r)', self.model_path, self.revision)
         return pipeline
 
     def preload(self):

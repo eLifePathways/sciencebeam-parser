@@ -9,6 +9,7 @@ import torch
 from sciencebeam_parser.utils.bounding_box import BoundingBox
 from sciencebeam_parser.utils.lazy import LazyLoaded
 from sciencebeam_parser.cv_models.cv_model_factory import get_cv_model_for_config
+from sciencebeam_parser.cv_models import transformers_cv_model
 from sciencebeam_parser.cv_models.transformers_cv_model import (
     TransformersComputerVisionModel,
     _ObjectDetectionPipeline
@@ -50,6 +51,21 @@ def _get_page_image() -> PIL.Image.Image:
 
 
 class TestTransformersComputerVisionModel:
+    def test_should_load_the_configured_revision(self, monkeypatch: pytest.MonkeyPatch):
+        image_processor_factory = MagicMock(name='AutoImageProcessor')
+        model_factory = MagicMock(name='AutoModelForObjectDetection')
+        monkeypatch.setattr(transformers_cv_model, 'AutoImageProcessor', image_processor_factory)
+        monkeypatch.setattr(transformers_cv_model, 'AutoModelForObjectDetection', model_factory)
+        TransformersComputerVisionModel(
+            {'revision': 'revision1'}, model_path='org/model1'
+        ).preload()
+        image_processor_factory.from_pretrained.assert_called_once_with(
+            'org/model1', revision='revision1'
+        )
+        model_factory.from_pretrained.assert_called_once_with(
+            'org/model1', revision='revision1'
+        )
+
     def test_should_map_the_label_to_the_type_name_the_provider_asks_for(self):
         cv_model = _get_model_with_detections(
             {'min_area_ratio': 0.0},
