@@ -79,6 +79,7 @@ COPY delft ./delft
 
 COPY tests ./tests
 COPY test-data ./test-data
+COPY docker/baked-artefacts.json ./docker/baked-artefacts.json
 COPY benchmarks ./benchmarks
 COPY scripts/dev ./scripts/dev
 COPY docs ./docs
@@ -147,12 +148,49 @@ FROM dev AS end-to-end-tests
 RUN ./scripts/dev/start-and-run-end-to-end-tests.sh
 
 
+# baked-artefacts-fetch
+# Takes the manifest and the one module that fetches it, so that the layer is
+# reused until the manifest or the dependencies change.
+FROM builder AS baked-artefacts-fetch
+
+ENV BAKED_ARTEFACTS_DIR=/opt/sciencebeam_parser/artefacts
+
+COPY docker/baked-artefacts.json sciencebeam_parser/baking/fetch.py /opt/baked-artefacts-fetch/
+RUN python /opt/baked-artefacts-fetch/fetch.py \
+    --manifest /opt/baked-artefacts-fetch/baked-artefacts.json \
+    --download-dir "${BAKED_ARTEFACTS_DIR}/downloads" \
+    --hf-home "${BAKED_ARTEFACTS_DIR}/huggingface" \
+    --licence-dir "${BAKED_ARTEFACTS_DIR}/licences"
+
+
+# baked-artefacts
+FROM baked-artefacts-fetch AS baked-artefacts
+
+COPY sciencebeam_parser ./sciencebeam_parser
+COPY delft ./delft
+
+ENV SCIENCEBEAM_PARSER__DOWNLOAD_DIR=${BAKED_ARTEFACTS_DIR}/downloads
+ENV HF_HOME=${BAKED_ARTEFACTS_DIR}/huggingface
+RUN --network=none python -m sciencebeam_parser.baking.bake warm \
+    --artefacts-dir "${BAKED_ARTEFACTS_DIR}" \
+    --written-files-dir /opt/baked-artefacts-written
+
+
 # runtime image
 FROM base AS runtime
 
 # whole, because pypdfium2's dist-info carries PDFium's licence and those of its
 # dependencies, which have to ship with a binary distribution of them
 COPY --from=builder /opt/venv /opt/venv
+
+ENV BAKED_ARTEFACTS_DIR=/opt/sciencebeam_parser/artefacts
+COPY --from=baked-artefacts-fetch --chown=sciencebeam:sciencebeam \
+    /opt/sciencebeam_parser/artefacts /opt/sciencebeam_parser/artefacts
+# what loading the models built, such as the wapiti binary
+COPY --from=baked-artefacts --chown=sciencebeam:sciencebeam \
+    /opt/baked-artefacts-written /opt/sciencebeam_parser/artefacts
+ENV SCIENCEBEAM_PARSER__DOWNLOAD_DIR=${BAKED_ARTEFACTS_DIR}/downloads
+ENV HF_HOME=${BAKED_ARTEFACTS_DIR}/huggingface
 
 COPY sciencebeam_parser ./sciencebeam_parser
 COPY delft ./delft
@@ -176,4 +214,14 @@ RUN test -w logs && test -w "${HOME}/.cache" && python --version
 
 CMD [ "--port=8070", "--host=0.0.0.0" ]
 ENTRYPOINT ["/usr/bin/dumb-init", "--", "/opt/sciencebeam_parser/docker/entrypoint.sh"]
+
+
+# runtime-check
+# Loads every baked model the way the deployment would: offline, as the
+# service user, with no home directory to write to.
+FROM runtime AS runtime-check
+
+RUN --network=none HOME=/nonexistent python -m sciencebeam_parser.baking.bake warm \
+    --artefacts-dir "${BAKED_ARTEFACTS_DIR}" \
+    --fail-if-written
 
