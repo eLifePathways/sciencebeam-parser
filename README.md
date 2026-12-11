@@ -387,7 +387,7 @@ docker run --rm \
     ghcr.io/elifepathways/sciencebeam-parser
 ```
 
-The `-cv` image tags end with `0.1.18-cv`, which `latest-cv` stays at; the image above serves the cv profiles.
+No `-cv` image is published after `0.1.18-cv`, and `latest-cv` stays at that release; the image above serves the cv profiles.
 
 Non-release builds are available with the `_unstable` image suffix, e.g. `ghcr.io/elifepathways/sciencebeam-parser_unstable`.
 
