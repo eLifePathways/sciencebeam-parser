@@ -370,16 +370,24 @@ docker run --rm \
     ghcr.io/elifepathways/sciencebeam-parser
 ```
 
-The CV (Computer Vision) model finds figures and tables on the rendered page. It is disabled by default, and runs in this image when enabled -- it needs no separate image, and downloads its weights on first use:
+The CV (Computer Vision) model finds figures and tables on the rendered page. The `recommended_cv` profile uses it, and a request names it like any other profile:
+
+```bash
+curl --fail --show-error \
+    --form "file=@test-data/minimal-example.pdf;filename=test-data/minimal-example.pdf" \
+    --silent "http://localhost:8070/api/processFulltextDocument?profile=recommended_cv"
+```
+
+To make it the default instead:
 
 ```bash
 docker run --rm \
     -p 8070:8070 \
-    --env SCIENCEBEAM_PARSER__PROCESSORS__FULLTEXT__USE_CV_MODEL=true \
+    --env SCIENCEBEAM_PARSER__PROFILE=recommended_cv \
     ghcr.io/elifepathways/sciencebeam-parser
 ```
 
-Note: images with the tag suffix `-cv` are still published, and are this image plus the tesseract system libraries.
+The `-cv` image tags end with `0.1.18-cv`, which `latest-cv` stays at; the image above serves the cv profiles.
 
 Non-release builds are available with the `_unstable` image suffix, e.g. `ghcr.io/elifepathways/sciencebeam-parser_unstable`.
 

@@ -532,8 +532,7 @@ docker-buildx-bake-build-all:
 		pytest \
 		end-to-end-tests \
 		python-dist \
-		sciencebeam-parser \
-		sciencebeam-parser-cv
+		sciencebeam-parser
 
 
 docker-buildx-python-dist:

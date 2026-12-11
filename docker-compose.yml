@@ -10,13 +10,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      target: runtime-cv
-    image: ${IMAGE_NAME}:${IMAGE_TAG}-cv
-    # What `make docker-end-to-end-cv` is for: without this the service is the
-    # same run as the plain one, which is why it never caught the cv model
-    # being unloadable.
+      target: runtime
+    image: ${IMAGE_NAME}:${IMAGE_TAG}
+    # the plain image on the cv profile, for `make docker-end-to-end-cv`
     environment:
-      - SCIENCEBEAM_PARSER__PROCESSORS__FULLTEXT__USE_CV_MODEL=true
+      - SCIENCEBEAM_PARSER__PROFILE=recommended_cv
 
   sciencebeam-parser-dev:
     build:
