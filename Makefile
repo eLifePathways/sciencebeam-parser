@@ -678,8 +678,11 @@ docker-end-to-end-doc-to-jats: docker-start-and-wait-for-api
 
 docker-end-to-end: docker-end-to-end-pdfalto docker-end-to-end-doc-to-jats
 
-docker-end-to-end-cv:
-	$(MAKE) DOCKER_SCIENCEBEAM_PARSER_HOST=sciencebeam-parser-cv docker-end-to-end
+docker-end-to-end-cv: docker-start-and-wait-for-api
+	$(DOCKER_DEV_RUN) curl --fail --show-error --silent \
+		--form "file=@$(EXAMPLE_PDF_DOCUMENT);filename=$(EXAMPLE_PDF_DOCUMENT)" \
+		--output /dev/null \
+		"$(DOCKER_CONVERT_API_URL)?profile=recommended_cv"
 
 
 ci-build-all:

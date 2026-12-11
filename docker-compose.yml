@@ -6,16 +6,6 @@ services:
       target: runtime
     image: ${IMAGE_NAME}:${IMAGE_TAG}
 
-  sciencebeam-parser-cv:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: runtime
-    image: ${IMAGE_NAME}:${IMAGE_TAG}
-    # the plain image on the cv profile, for `make docker-end-to-end-cv`
-    environment:
-      - SCIENCEBEAM_PARSER__PROFILE=recommended_cv
-
   sciencebeam-parser-dev:
     build:
       context: .
