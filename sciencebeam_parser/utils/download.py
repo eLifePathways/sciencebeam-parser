@@ -1,8 +1,10 @@
+from contextlib import contextmanager
 from dataclasses import dataclass
+import errno
 import os
 import logging
 from shutil import copyfileobj
-from typing import Optional, Sequence
+from typing import Iterator, Optional, Sequence
 import zipfile
 
 from sciencebeam_trainer_delft.utils.download_manager import DownloadManager
@@ -10,6 +12,29 @@ from sciencebeam_trainer_delft.utils.io import is_external_location
 
 
 LOGGER = logging.getLogger(__name__)
+
+
+class ArtefactNotBakedError(RuntimeError):
+    pass
+
+
+@contextmanager
+def raising_artefact_not_baked_when_unwritable(artefact: str, directory: str) -> Iterator[None]:
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno not in (errno.EROFS, errno.EACCES):
+            raise
+        raise ArtefactNotBakedError(
+            f'{artefact!r} is not in {directory!r}, which is not writable to fetch it into:'
+            ' the image did not bake it'
+        ) from exc
+
+
+class BakedArtefactsDownloadManager(DownloadManager):
+    def download(self, file_url: str, *args, **kwargs) -> str:
+        with raising_artefact_not_baked_when_unwritable(file_url, str(self.download_dir)):
+            return super().download(file_url, *args, **kwargs)
 
 
 @dataclass(frozen=True)

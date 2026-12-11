@@ -1,3 +1,4 @@
+import errno
 import logging
 import os
 from pathlib import Path
@@ -6,7 +7,11 @@ from typing import Dict, List, Optional
 import pytest
 from sciencebeam_trainer_delft.utils.download_manager import DownloadManager
 
-from sciencebeam_parser.utils.download import download_if_url_from_alternatives
+from sciencebeam_parser.utils.download import (
+    ArtefactNotBakedError,
+    download_if_url_from_alternatives,
+    raising_artefact_not_baked_when_unwritable
+)
 
 
 LOGGER = logging.getLogger(__name__)
@@ -155,3 +160,15 @@ class TestDownloadIfUrlFromAlternatives:
         assert os.path.exists(result)
         assert not download_manager_mock.downloaded_urls
         assert not download_manager_mock.failed_urls
+
+
+class TestRaisingArtefactNotBakedWhenUnwritable:
+    def test_should_name_the_artefact_when_the_directory_is_read_only(self):
+        with pytest.raises(ArtefactNotBakedError, match='model1'):
+            with raising_artefact_not_baked_when_unwritable('https://host/model1', '/artefacts'):
+                raise OSError(errno.EROFS, 'Read-only file system')
+
+    def test_should_pass_on_other_errors(self):
+        with pytest.raises(FileNotFoundError):
+            with raising_artefact_not_baked_when_unwritable('https://host/model1', '/artefacts'):
+                raise FileNotFoundError(errno.ENOENT, 'No such file or directory')
