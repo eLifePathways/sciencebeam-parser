@@ -20,6 +20,13 @@ from sciencebeam_parser.model_artefacts.fetch import ArtefactKinds
 from sciencebeam_parser.config.config import AppConfig
 
 
+@pytest.fixture(autouse=True)
+def _without_config_environment_variables(monkeypatch: pytest.MonkeyPatch):
+    for name in list(os.environ):
+        if name.startswith('SCIENCEBEAM_PARSER__'):
+            monkeypatch.delenv(name)
+
+
 class TestWriteArtefactList:
     def test_should_list_the_shipped_configuration_without_a_network(self, tmp_path: Path):
         output_path = tmp_path / 'artefacts.json'
@@ -33,7 +40,7 @@ class TestWriteArtefactList:
 
 LICENCES_CONFIG = {
     'source1': {'text': 'https://host1/LICENSE', 'sources': ['https://host1/']},
-    'source2': {'text': 'https://host2/LICENSE', 'sources': ['https://host2/', 'owner2/']}
+    'source2': {'text': 'https://host2/LICENSE', 'sources': ['https://host2/', 'owner2/model2/']}
 }
 
 
@@ -43,6 +50,12 @@ class TestGetLicenceEntries:
             {'kind': 'file', 'urls': ['https://host2/model1/model.wapiti.gz']},
             {'kind': 'hf_snapshot', 'repo_id': 'owner2/model2', 'revision': 'revision1'}
         ]) == [{'name': 'source2', 'url': 'https://host2/LICENSE'}]
+
+    def test_should_not_match_a_hub_repo_whose_name_extends_a_source(self):
+        with pytest.raises(ValueError, match='matches 0'):
+            get_licence_entries(LICENCES_CONFIG, [
+                {'kind': 'hf_snapshot', 'repo_id': 'owner2/model2-v2', 'revision': 'revision1'}
+            ])
 
     def test_should_refuse_an_artefact_without_a_licence(self):
         with pytest.raises(ValueError, match='matches 0'):
@@ -177,6 +190,14 @@ class TestWarmAndFailIfWritten:
 
 
 class TestParseArgs:
-    def test_should_require_the_artefacts_dir_to_check_for_written_files(self):
+    @pytest.mark.parametrize('option', [['--fail-if-written'], ['--written-files-dir', 'written']])
+    def test_should_require_the_artefacts_dir_to_check_for_written_files(
+        self, option: list, capsys: pytest.CaptureFixture
+    ):
         with pytest.raises(SystemExit):
-            parse_args(['warm', '--fail-if-written'])
+            parse_args(['warm', *option])
+        assert 'need --artefacts-dir' in capsys.readouterr().err
+
+    def test_should_check_for_written_files_below_the_artefacts_dir(self):
+        args = parse_args(['warm', '--fail-if-written', '--artefacts-dir', 'artefacts'])
+        assert (args.artefacts_dir, args.fail_if_written) == ('artefacts', True)
