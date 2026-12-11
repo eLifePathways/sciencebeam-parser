@@ -815,6 +815,7 @@ licences:
     text: 'https://www.apache.org/licenses/LICENSE-2.0.txt'
     sources:
       - 'docling-project/docling-layout-heron'
+
 ocr_models:
   default:
     engine: 'tesserocr'

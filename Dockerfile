@@ -231,4 +231,3 @@ FROM runtime AS runtime-check
 RUN --network=none HOME=/nonexistent python -m sciencebeam_parser.baking.bake warm \
     --artefacts-dir "${BAKED_ARTEFACTS_DIR}" \
     --fail-if-written
-
