@@ -1,8 +1,10 @@
+from contextlib import contextmanager
 from dataclasses import dataclass
+import errno
 import os
 import logging
 from shutil import copyfileobj
-from typing import Optional, Sequence
+from typing import Iterator, Optional, Sequence
 import zipfile
 
 from sciencebeam_trainer_delft.utils.download_manager import DownloadManager
@@ -10,6 +12,33 @@ from sciencebeam_trainer_delft.utils.io import is_external_location
 
 
 LOGGER = logging.getLogger(__name__)
+
+
+class ArtefactNotInImageError(RuntimeError):
+    pass
+
+
+@contextmanager
+def raising_artefact_not_in_image_when_unwritable(artefact: str, directory: str) -> Iterator[None]:
+    try:
+        yield
+    except OSError as exc:
+        # transformers raises a PermissionError again as a plain OSError, with the original as cause
+        if not any(
+            isinstance(error, OSError) and error.errno in (errno.EROFS, errno.EACCES)
+            for error in (exc, exc.__cause__)
+        ):
+            raise
+        raise ArtefactNotInImageError(
+            f'{artefact!r} is not in {directory!r}, which is not writable to fetch it into:'
+            ' it is not in the image'
+        ) from exc
+
+
+class ReadOnlyAwareDownloadManager(DownloadManager):
+    def download(self, file_url: str, *args, **kwargs) -> str:
+        with raising_artefact_not_in_image_when_unwritable(file_url, str(self.download_dir)):
+            return super().download(file_url, *args, **kwargs)
 
 
 @dataclass(frozen=True)

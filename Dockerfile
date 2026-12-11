@@ -147,12 +147,58 @@ FROM dev AS end-to-end-tests
 RUN ./scripts/dev/start-and-run-end-to-end-tests.sh
 
 
+# model-artefacts-list
+FROM builder AS model-artefacts-list
+
+COPY sciencebeam_parser ./sciencebeam_parser
+RUN python -m sciencebeam_parser.model_artefacts.cli list --output /opt/model-artefacts-list/artefacts.json
+
+
+# model-artefacts-fetch
+# Takes the list and the one module that fetches it, not the package: the list
+# is copied by content, so the fetch is reused until the artefacts or the
+# dependencies change.
+FROM builder AS model-artefacts-fetch
+
+ENV MODEL_ARTEFACTS_DIR=/opt/sciencebeam_parser/artefacts
+
+COPY sciencebeam_parser/model_artefacts/fetch.py /opt/model-artefacts-fetch/
+COPY --from=model-artefacts-list /opt/model-artefacts-list/artefacts.json /opt/model-artefacts-fetch/
+RUN python /opt/model-artefacts-fetch/fetch.py \
+    --artefacts /opt/model-artefacts-fetch/artefacts.json \
+    --download-dir "${MODEL_ARTEFACTS_DIR}/downloads" \
+    --hf-home "${MODEL_ARTEFACTS_DIR}/huggingface" \
+    --licence-dir "${MODEL_ARTEFACTS_DIR}/licences"
+
+
+# model-artefacts
+FROM model-artefacts-fetch AS model-artefacts
+
+COPY sciencebeam_parser ./sciencebeam_parser
+COPY delft ./delft
+
+ENV SCIENCEBEAM_PARSER__DOWNLOAD_DIR=${MODEL_ARTEFACTS_DIR}/downloads
+ENV HF_HOME=${MODEL_ARTEFACTS_DIR}/huggingface
+RUN --network=none python -m sciencebeam_parser.model_artefacts.cli warm \
+    --artefacts-dir "${MODEL_ARTEFACTS_DIR}" \
+    --written-files-dir /opt/model-artefacts-written
+
+
 # runtime image
 FROM base AS runtime
 
 # whole, because pypdfium2's dist-info carries PDFium's licence and those of its
 # dependencies, which have to ship with a binary distribution of them
 COPY --from=builder /opt/venv /opt/venv
+
+ENV MODEL_ARTEFACTS_DIR=/opt/sciencebeam_parser/artefacts
+COPY --from=model-artefacts-fetch --chown=sciencebeam:sciencebeam \
+    /opt/sciencebeam_parser/artefacts /opt/sciencebeam_parser/artefacts
+# what loading the models built, such as the wapiti binary
+COPY --from=model-artefacts --chown=sciencebeam:sciencebeam \
+    /opt/model-artefacts-written /opt/sciencebeam_parser/artefacts
+ENV SCIENCEBEAM_PARSER__DOWNLOAD_DIR=${MODEL_ARTEFACTS_DIR}/downloads
+ENV HF_HOME=${MODEL_ARTEFACTS_DIR}/huggingface
 
 COPY sciencebeam_parser ./sciencebeam_parser
 COPY delft ./delft
@@ -177,3 +223,12 @@ RUN test -w logs && test -w "${HOME}/.cache" && python --version
 CMD [ "--port=8070", "--host=0.0.0.0" ]
 ENTRYPOINT ["/usr/bin/dumb-init", "--", "/opt/sciencebeam_parser/docker/entrypoint.sh"]
 
+
+# runtime-check
+# Loads every model in the image the way the deployment would: offline, as the
+# service user, with no home directory to write to.
+FROM runtime AS runtime-check
+
+RUN --network=none HOME=/nonexistent python -m sciencebeam_parser.model_artefacts.cli warm \
+    --artefacts-dir "${MODEL_ARTEFACTS_DIR}" \
+    --fail-if-written

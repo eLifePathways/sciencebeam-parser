@@ -13,6 +13,15 @@ target "sciencebeam-parser" {
   }
 }
 
+target "runtime-check" {
+  context    = "."
+  dockerfile = "Dockerfile"
+  target     = "runtime-check"
+  contexts = {
+    "builder" = "target:builder"
+  }
+}
+
 target "sciencebeam-parser-dev" {
   context    = "."
   dockerfile = "Dockerfile"
