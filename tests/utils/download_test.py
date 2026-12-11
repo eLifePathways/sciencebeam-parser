@@ -9,6 +9,7 @@ from sciencebeam_trainer_delft.utils.download_manager import DownloadManager
 
 from sciencebeam_parser.utils.download import (
     ArtefactNotInImageError,
+    ReadOnlyAwareDownloadManager,
     download_if_url_from_alternatives,
     raising_artefact_not_in_image_when_unwritable
 )
@@ -172,3 +173,23 @@ class TestRaisingArtefactNotInImageWhenUnwritable:
         with pytest.raises(FileNotFoundError):
             with raising_artefact_not_in_image_when_unwritable('https://host/model1', '/artefacts'):
                 raise FileNotFoundError(errno.ENOENT, 'No such file or directory')
+
+    def test_should_name_the_artefact_when_a_permission_error_is_the_cause(self):
+        with pytest.raises(ArtefactNotInImageError, match='model1'):
+            with raising_artefact_not_in_image_when_unwritable('owner1/model1', '/artefacts'):
+                try:
+                    raise PermissionError(errno.EACCES, 'Permission denied')
+                except PermissionError as exc:
+                    raise OSError('PermissionError when downloading owner1/model1') from exc
+
+
+class TestReadOnlyAwareDownloadManager:
+    def test_should_name_the_artefact_when_the_download_dir_is_read_only(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        def download_into_read_only_dir(*_args, **_kwargs):
+            raise OSError(errno.EROFS, 'Read-only file system')
+        monkeypatch.setattr(DownloadManager, 'download', download_into_read_only_dir)
+        download_manager = ReadOnlyAwareDownloadManager(download_dir=str(tmp_path))
+        with pytest.raises(ArtefactNotInImageError, match='model1'):
+            download_manager.download('https://host1/model1.bin')

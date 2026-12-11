@@ -6,10 +6,14 @@ from pathlib import Path
 import pytest
 
 from sciencebeam_parser.model_artefacts.cli import (
+    ArtefactsWrittenError,
     copy_files_changed_since,
+    get_artefact_entries,
     get_licence_entries,
     iter_cv_model_entries,
     iter_sequence_model_entries,
+    parse_args,
+    warm_and_fail_if_written,
     write_artefact_list
 )
 from sciencebeam_parser.model_artefacts.fetch import ArtefactKinds
@@ -52,6 +56,55 @@ class TestGetLicenceEntries:
                 {**LICENCES_CONFIG, 'source3': {'text': 'x', 'sources': ['https://host1/a']}},
                 [{'kind': 'delft_model', 'url': 'https://host1/a/model1'}]
             )
+
+
+WAPITI_INSTALL_SOURCE = 'https://host1/wapiti.tar.gz'
+WAPITI_HEADER_MODEL = {'engine': 'wapiti', 'path': 'https://host1/header'}
+DELFT_HEADER_MODEL = {'engine': 'delft', 'path': 'https://host1/delft-header'}
+
+
+def get_base_config_with_profiles(profiles: dict, **props) -> AppConfig:
+    return AppConfig({
+        'models': {},
+        'wapiti': {'install_source': WAPITI_INSTALL_SOURCE},
+        'profiles': profiles,
+        **props
+    })
+
+
+class TestGetArtefactEntries:
+    def test_should_list_a_model_two_profiles_share_once(self):
+        base_config = get_base_config_with_profiles({
+            'profile1': {'models': {'header': WAPITI_HEADER_MODEL}},
+            'profile2': {'models': {'header': WAPITI_HEADER_MODEL}}
+        })
+        entries = get_artefact_entries(base_config, ['profile1', 'profile2'])
+        assert [entry['urls'][0] for entry in entries] == [
+            'https://host1/header/model.wapiti.gz', WAPITI_INSTALL_SOURCE
+        ]
+
+    def test_should_not_list_the_wapiti_source_without_a_wapiti_model(self):
+        base_config = get_base_config_with_profiles({
+            'profile1': {'models': {'header': DELFT_HEADER_MODEL}}
+        })
+        assert get_artefact_entries(base_config, ['profile1']) == [
+            {'kind': ArtefactKinds.DELFT_MODEL, 'url': DELFT_HEADER_MODEL['path']}
+        ]
+
+    def test_should_list_external_lookups(self):
+        base_config = get_base_config_with_profiles(
+            {}, lookup={'country': {'paths': ['https://host1/country.xml', 'local/city.xml']}}
+        )
+        assert get_artefact_entries(base_config, []) == [
+            {'kind': ArtefactKinds.FILE, 'urls': ['https://host1/country.xml']}
+        ]
+
+    def test_should_refuse_a_pdfalto_binary_from_a_url(self):
+        base_config = get_base_config_with_profiles(
+            {}, pdfalto={'path': 'https://host1/pdfalto.zip'}
+        )
+        with pytest.raises(ValueError, match='pdfalto'):
+            get_artefact_entries(base_config, [])
 
 
 class TestIterSequenceModelEntries:
@@ -101,3 +154,29 @@ class TestCopyFilesChangedSince:
             p.relative_to(tmp_path / 'written').as_posix()
             for p in (tmp_path / 'written').rglob('*') if p.is_file()
         ) == ['downloads/extracted/source1.c']
+
+
+class TestWarmAndFailIfWritten:
+    def test_should_fail_when_the_warm_up_writes_below_the_artefacts_dir(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        def warm_writing_a_file():
+            time.sleep(0.05)
+            (tmp_path / 'built.bin').write_bytes(b'built')
+        monkeypatch.setattr('sciencebeam_parser.model_artefacts.cli.warm', warm_writing_a_file)
+        with pytest.raises(ArtefactsWrittenError, match='built.bin'):
+            warm_and_fail_if_written(str(tmp_path))
+
+    def test_should_pass_when_the_warm_up_writes_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        (tmp_path / 'fetched.bin').write_bytes(b'fetched')
+        time.sleep(0.05)
+        monkeypatch.setattr('sciencebeam_parser.model_artefacts.cli.warm', lambda: None)
+        warm_and_fail_if_written(str(tmp_path))
+
+
+class TestParseArgs:
+    def test_should_require_the_artefacts_dir_to_check_for_written_files(self):
+        with pytest.raises(SystemExit):
+            parse_args(['warm', '--fail-if-written'])

@@ -109,7 +109,7 @@ def get_artefact_location(entry: dict) -> str:
     if entry['kind'] == ArtefactKinds.FILE:
         return entry['urls'][0]
     if entry['kind'] == ArtefactKinds.HF_SNAPSHOT:
-        return entry['repo_id']
+        return entry['repo_id'] + '/'
     return entry['url']
 
 
@@ -213,7 +213,11 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         action='store_true',
         help='fail if the warm-up wrote anything below --artefacts-dir'
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if (args.command == 'warm' and not args.artefacts_dir
+            and (args.written_files_dir or args.fail_if_written)):
+        parser.error('--written-files-dir and --fail-if-written need --artefacts-dir')
+    return args
 
 
 def main(argv: Optional[Sequence[str]] = None):

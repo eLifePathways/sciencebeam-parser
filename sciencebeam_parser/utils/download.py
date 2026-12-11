@@ -23,7 +23,11 @@ def raising_artefact_not_in_image_when_unwritable(artefact: str, directory: str)
     try:
         yield
     except OSError as exc:
-        if exc.errno not in (errno.EROFS, errno.EACCES):
+        # transformers raises a PermissionError again as a plain OSError, with the original as cause
+        if not any(
+            isinstance(error, OSError) and error.errno in (errno.EROFS, errno.EACCES)
+            for error in (exc, exc.__cause__)
+        ):
             raise
         raise ArtefactNotInImageError(
             f'{artefact!r} is not in {directory!r}, which is not writable to fetch it into:'

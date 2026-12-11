@@ -814,7 +814,7 @@ licences:
     # the model card declares Apache-2.0 and the repo carries no licence text
     text: 'https://www.apache.org/licenses/LICENSE-2.0.txt'
     sources:
-      - 'docling-project/docling-layout-heron'
+      - 'docling-project/docling-layout-heron/'
 
 ocr_models:
   default:

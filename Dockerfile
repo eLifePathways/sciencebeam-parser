@@ -156,7 +156,8 @@ RUN python -m sciencebeam_parser.model_artefacts.cli list --output /opt/model-ar
 
 # model-artefacts-fetch
 # Takes the list and the one module that fetches it, not the package: the list
-# is copied by content, so the fetch is reused until the artefacts change.
+# is copied by content, so the fetch is reused until the artefacts or the
+# dependencies change.
 FROM builder AS model-artefacts-fetch
 
 ENV MODEL_ARTEFACTS_DIR=/opt/sciencebeam_parser/artefacts
