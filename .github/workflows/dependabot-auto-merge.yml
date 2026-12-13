@@ -16,7 +16,19 @@ jobs:
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
       - name: Enable auto-merge for Dependabot PRs
-        run: gh pr merge --auto --squash "$PR_URL"
+        run: |
+          for name in ${DEPENDENCY_NAMES//,/ }; do
+            case "$name" in
+              pdfalto|pypdfium2|delft|sciencebeam-trainer-delft|torch|torchvision)
+                echo "::notice::Not auto-merging: $name can change extraction results; review it against a benchmark run"
+                gh pr merge --disable-auto "$PR_URL" || true
+                gh pr edit --add-label needs-benchmark "$PR_URL"
+                exit 0
+                ;;
+            esac
+          done
+          gh pr merge --auto --squash "$PR_URL"
         env:
+          DEPENDENCY_NAMES: ${{ steps.metadata.outputs.dependency-names }}
           PR_URL: ${{github.event.pull_request.html_url}}
           GH_TOKEN: ${{secrets.GITHUB_TOKEN}}

@@ -18,12 +18,6 @@ services:
     volumes:
       - ./benchmarks:/opt/sciencebeam_parser/benchmarks
 
-  sciencebeam-parser-cv:
-    ports:
-      - "${SCIENCEBEAM_PARSER_PORT}:8070"
-    volumes:
-      - ./sciencebeam_parser:/opt/sciencebeam_parser/sciencebeam_parser
-
   sciencebeam-parser-dev:
     # Secrets (e.g. HF_TOKEN) live in .env.local (gitignored) so they are set
     # once and never committed. A shell `export HF_TOKEN=...` still overrides it.

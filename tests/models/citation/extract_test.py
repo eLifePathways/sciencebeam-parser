@@ -59,8 +59,26 @@ class TestParsePageRange:
         assert page_range.from_page == '12'
         assert page_range.to_page == '15'
 
+    @pytest.mark.parametrize(
+        'separator', ['\u2010', '\u2011', '\u2012', '\u2013', '\u2014', '\u2015', '\u2212']
+    )
+    def test_should_parse_page_range_with_any_dash(self, separator: str):
+        page_range = parse_page_range(LayoutBlock.for_text(f'309{separator}321'))
+        assert page_range.from_page == '309'
+        assert page_range.to_page == '321'
+
+    def test_should_parse_page_range_with_en_dash_and_spaces(self):
+        page_range = parse_page_range(LayoutBlock.for_text('309 \u2013 321'))
+        assert page_range.from_page == '309'
+        assert page_range.to_page == '321'
+
     def test_should_complete_end_page(self):
         page_range = parse_page_range(LayoutBlock.for_text('1234-56'))
+        assert page_range.from_page == '1234'
+        assert page_range.to_page == '1256'
+
+    def test_should_complete_end_page_after_en_dash(self):
+        page_range = parse_page_range(LayoutBlock.for_text('1234\u201356'))
         assert page_range.from_page == '1234'
         assert page_range.to_page == '1256'
 

@@ -208,6 +208,8 @@ fields:
   - reference_title
   - reference_title_any_order
   - reference_doi
+  - reference_fpage
+  - reference_lpage
 
 scoring:
   # What each scoring type and field means is in docs/benchmarks.md.
@@ -304,6 +306,12 @@ scoring:
       type: partial_ulist
     reference_doi:
       type: partial_ulist
+    reference_fpage:
+      methods: [exact, levenshtein]
+      type: partial_list
+    reference_lpage:
+      methods: [exact, levenshtein]
+      type: partial_list
 
 baselines:
   - tool: grobid

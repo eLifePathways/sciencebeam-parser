@@ -31,6 +31,7 @@ LOGGER = logging.getLogger(__name__)
 PROFILE_HEADER_NAME = 'X-ScienceBeam-Profile'
 PROFILE_DIGEST_HEADER_NAME = 'X-ScienceBeam-Profile-Digest'
 PROFILE_REQUESTED_HEADER_NAME = 'X-ScienceBeam-Profile-Requested'
+FIXED_PROFILE_HEADER_NAME = 'X-ScienceBeam-Fixed-Profile'
 
 
 # Four profiles' worth of models, for a deployment that opted in without saying

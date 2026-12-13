@@ -31,6 +31,9 @@ RUN \
   && echo "UNO_OFFICE_BINARY_PATH: ${UNO_OFFICE_BINARY_PATH}" \
   && ls -l "${UNO_OFFICE_BINARY_PATH}"
 
+RUN groupadd --gid 10001 sciencebeam \
+    && useradd --uid 10001 --gid 10001 --no-log-init --create-home --home-dir /home/sciencebeam sciencebeam
+
 WORKDIR /opt/sciencebeam_parser
 
 ENV VENV=/opt/venv
@@ -43,9 +46,6 @@ FROM base AS builder
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         gcc \
-        tesseract-ocr-eng \
-        libtesseract-dev \
-        libleptonica-dev \
     && rm -rf /var/lib/apt/lists/*
 
 ENV UV_HTTP_TIMEOUT=120
@@ -83,9 +83,6 @@ COPY benchmarks ./benchmarks
 COPY scripts/dev ./scripts/dev
 COPY docs ./docs
 COPY .flake8 .pylintrc README.md ./
-
-# temporary workaround for tesserocr https://github.com/sirfz/tesserocr/issues/165
-ENV LC_ALL=C
 
 
 # python-dist-builder
@@ -167,38 +164,16 @@ ENV SCIENCEBEAM_DELFT_INPUT_WINDOW_STRIDE=1800
 # torch would otherwise pick CUDA whenever the host happens to expose a GPU
 ENV SCIENCEBEAM_DELFT_DEVICE=cpu
 
-CMD [ "--port=8070", "--host=0.0.0.0" ]
-ENTRYPOINT ["/usr/bin/dumb-init", "--", "/opt/sciencebeam_parser/docker/entrypoint.sh"]
+# `logs/server.log` in the logging config is relative to this directory, and
+# the caches follow HOME
+ENV HOME=/home/sciencebeam
+RUN mkdir -p "${HOME}/.cache" logs \
+    && chown -R sciencebeam:sciencebeam "${HOME}" logs
 
+USER sciencebeam
 
-# runtime-cv image
-# The cv models run in the plain runtime image, so this differs from it only by
-# the tesseract system libraries the ocr matcher would need. The tags are kept
-# so that whoever pulls `:latest-cv` keeps getting a working image.
-FROM base AS runtime-cv
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        libtesseract-dev \
-        tesseract-ocr-eng \
-    && rm -rf /var/lib/apt/lists/*
-
-# whole, because pypdfium2's dist-info carries PDFium's licence and those of its
-# dependencies, which have to ship with a binary distribution of them
-COPY --from=builder /opt/venv /opt/venv
-
-COPY sciencebeam_parser ./sciencebeam_parser
-COPY delft ./delft
-
-COPY docker/entrypoint.sh ./docker/entrypoint.sh
-
-ENV SCIENCEBEAM_DELFT_MAX_SEQUENCE_LENGTH=2000
-ENV SCIENCEBEAM_DELFT_INPUT_WINDOW_STRIDE=1800
-# torch would otherwise pick CUDA whenever the host happens to expose a GPU
-ENV SCIENCEBEAM_DELFT_DEVICE=cpu
-
-# temporary workaround for tesserocr https://github.com/sirfz/tesserocr/issues/165
-ENV LC_ALL=C
+RUN test -w logs && test -w "${HOME}/.cache" && python --version
 
 CMD [ "--port=8070", "--host=0.0.0.0" ]
 ENTRYPOINT ["/usr/bin/dumb-init", "--", "/opt/sciencebeam_parser/docker/entrypoint.sh"]
+

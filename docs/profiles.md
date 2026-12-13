@@ -62,6 +62,26 @@ settings become part of a profile, the route already asks for one — and so tha
 `?profile=` never means one thing on one route and another elsewhere. Naming a
 profile there does resolve it, which counts towards `max_loaded_models`.
 
+## Fixing the profile at a proxy
+
+A proxy in front of the parser can fix the profile for a route by setting the
+`X-ScienceBeam-Fixed-Profile` request header, so that the route only ever
+serves that profile:
+
+```http
+X-ScienceBeam-Fixed-Profile: recommended
+```
+
+The header is resolved like a `profile` parameter, so it must name a
+selectable profile; an empty one is a `400`. A `profile` parameter alongside
+it may only repeat the same name; any other value, or none, is a `400`. As
+elsewhere, a repeated parameter counts by its last value, and the header's
+profile is served either way.
+
+The proxy has to overwrite the header rather than pass on one a client sent.
+Elsewhere a client may send it too, but it selects nothing the `profile`
+parameter could not. The header is left out of the OpenAPI schema.
+
 ## What a deployment will serve
 
 Only the deployment's own profile is selectable unless the config says

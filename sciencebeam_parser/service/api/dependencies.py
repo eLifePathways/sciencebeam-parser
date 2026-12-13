@@ -1,6 +1,9 @@
 import logging
-from typing import Annotated, Callable, Iterator, Optional, Protocol, Sequence
+from typing import (
+    Annotated, AsyncIterator, Callable, Iterator, Optional, Protocol, Sequence
+)
 
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile as StarletteUploadFile
 from fastapi import (
     Depends,
@@ -20,6 +23,7 @@ from sciencebeam_parser.app.parser import (
     ScienceBeamParserSessionSource
 )
 from sciencebeam_parser.app.profiles import (
+    FIXED_PROFILE_HEADER_NAME,
     ProfileBundle,
     ProfileNotSelectableError,
     ProfileRegistry,
@@ -27,6 +31,7 @@ from sciencebeam_parser.app.profiles import (
     record_request_profile
 )
 from sciencebeam_parser.config.config import UnknownProfileError
+from sciencebeam_parser.service.document_concurrency import hold_document_slot
 from sciencebeam_parser.processors.fulltext.config import FullTextProcessorConfig
 from sciencebeam_parser.utils.data_wrapper import (
     MediaDataWrapper,
@@ -44,7 +49,7 @@ class ScienceBeamParserSessionDependencyFactory(Protocol):
 
 
 class ScienceBeamParserSessionSourceDependencyFactory(Protocol):
-    def __call__(self, *args, **kwargs) -> Iterator[ScienceBeamParserSessionSource]:
+    def __call__(self, *args, **kwargs) -> AsyncIterator[ScienceBeamParserSessionSource]:
         pass
 
 
@@ -153,6 +158,10 @@ def get_profile_bundle(
     profile: Annotated[
         Optional[str],
         Query(alias=PROFILE_PARAMETER_NAME, description=PROFILE_QUERY_DESCRIPTION)
+    ] = None,
+    fixed_profile: Annotated[
+        Optional[str],
+        Header(alias=FIXED_PROFILE_HEADER_NAME, include_in_schema=False)
     ] = None
 ) -> ProfileBundle:
     """Which models and processor config serve this request.
@@ -161,6 +170,21 @@ def get_profile_bundle(
     parameter each route remembers to declare: a route that quietly ignored it
     would make a comparison read as a null result rather than as a mistake.
     """
+    if fixed_profile is not None:
+        if not fixed_profile:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f'The {FIXED_PROFILE_HEADER_NAME} header names no profile.',
+            )
+        if profile is not None and profile != fixed_profile:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f'The {FIXED_PROFILE_HEADER_NAME} header fixes the profile;'
+                    f' the {PROFILE_PARAMETER_NAME!r} parameter may only repeat it.'
+                ),
+            )
+        profile = fixed_profile
     try:
         bundle = profile_registry.get_bundle(profile)
     except (UnknownProfileError, ProfileNotSelectableError) as exc:
@@ -247,8 +271,9 @@ def get_sciencebeam_parser_session_source_dependency_factory(
     get_fulltext_processor_config: Optional[GetFullTextProcessorConfig] = None,
     **session_kwargs,
 ) -> ScienceBeamParserSessionSourceDependencyFactory:
-    def get_source(
+    async def get_source(
         *,
+        request: Request,
         session: Annotated[
             ScienceBeamParserSession,
             Depends(
@@ -258,8 +283,13 @@ def get_sciencebeam_parser_session_source_dependency_factory(
             )
         ],
         data_wrapper: Annotated[MediaDataWrapper, Depends(get_media_data_wrapper)],
-    ) -> Iterator[ScienceBeamParserSessionSource]:
-        yield get_session_source_for_data_wrapper(session, data_wrapper)
+    ) -> AsyncIterator[ScienceBeamParserSessionSource]:
+        # Taken here, once the upload has arrived and every parameter is valid,
+        # so neither a slow upload nor a request bound to fail holds a slot.
+        async with hold_document_slot(request):
+            yield await run_in_threadpool(
+                get_session_source_for_data_wrapper, session, data_wrapper
+            )
 
     return get_source
 
