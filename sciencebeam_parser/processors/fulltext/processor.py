@@ -1,3 +1,4 @@
+# pylint: disable=too-many-lines
 import logging
 from typing import (
     Iterable,
@@ -25,10 +26,12 @@ from sciencebeam_parser.utils.misc import iter_ids
 from sciencebeam_parser.document.semantic_document import (
     SemanticAffiliationAddress,
     SemanticAuthor,
+    SemanticAuthorList,
     SemanticCitation,
     SemanticContentWrapper,
     SemanticDocument,
     SemanticEditor,
+    SemanticEditorList,
     SemanticFigure,
     SemanticFigureCitation,
     SemanticGraphic,
@@ -39,6 +42,7 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticNote,
     SemanticRawAffiliationAddress,
     SemanticRawAuthors,
+    SemanticNameList,
     SemanticRawEditors,
     SemanticRawFigure,
     SemanticRawReference,
@@ -126,6 +130,14 @@ from sciencebeam_parser.processors.fulltext.config import (
 
 
 LOGGER = logging.getLogger(__name__)
+
+
+def _as_name_list(
+    name_list_type: Type[SemanticNameList],
+    content_list: List[SemanticContentWrapper]
+) -> List[SemanticContentWrapper]:
+    return [name_list_type(content_list)] if content_list else []
+
 
 # The segmentation label given to a filtered block under NOISE_ACTION_RELABEL.
 # No region the processor asks for uses it, so the block reaches no field.
@@ -846,16 +858,18 @@ class FullTextProcessor:
                     if self.config.extract.reference_authors:
                         semantic_content.flat_map_inplace_by_type(
                             SemanticRawAuthors,
-                            lambda raw_author: content_list_by_raw_author_id[
-                                id(raw_author)
-                            ]
+                            lambda raw_author: _as_name_list(
+                                SemanticAuthorList,
+                                content_list_by_raw_author_id[id(raw_author)]
+                            )
                         )
                     if self.config.extract.reference_editors:
                         semantic_content.flat_map_inplace_by_type(
                             SemanticRawEditors,
-                            lambda raw_editor: content_list_by_raw_editor_id[
-                                id(raw_editor)
-                            ]
+                            lambda raw_editor: _as_name_list(
+                                SemanticEditorList,
+                                content_list_by_raw_editor_id[id(raw_editor)]
+                            )
                         )
 
     def _iter_parse_semantic_content_lists(

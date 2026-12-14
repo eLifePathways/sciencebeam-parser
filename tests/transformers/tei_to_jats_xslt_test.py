@@ -1,7 +1,7 @@
 # pylint: disable=too-many-lines
 import logging
 import os
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Sequence
 
 from typing_extensions import Protocol
 
@@ -15,6 +15,7 @@ from sciencebeam_parser.document.layout_document import LayoutBlock, LayoutFont,
 from sciencebeam_parser.document.semantic_document import (
     SemanticAffiliationAddress,
     SemanticAuthor,
+    SemanticAuthorList,
     SemanticBookTitle,
     SemanticCountry,
     SemanticDepartment,
@@ -26,6 +27,7 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticInstitution,
     SemanticLabel,
     SemanticMarker,
+    SemanticMiddleName,
     SemanticJournal,
     SemanticNote,
     SemanticRawReferenceText,
@@ -35,6 +37,7 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticTitle,
     SemanticVolume
 )
+from sciencebeam_parser.models.citation.extract import parse_date, parse_page_range
 from sciencebeam_parser.document.tei.author import (
     get_tei_affiliation_for_semantic_affiliation_address_element
 )
@@ -345,18 +348,58 @@ def _reference(**kwargs):  # pylint: disable=too-many-branches
     return bibl_struct
 
 
-def _printed_reference(printed: str, *children) -> etree.ElementBase:
+def _seg(seg_type: str, *children) -> etree.ElementBase:
+    return TEI_E.seg({'type': seg_type}, *children)
+
+
+def _tagged_reference(note_children: list, *children) -> etree.ElementBase:
     return TEI_E.biblStruct(
         {'{http://www.w3.org/XML/1998/namespace}id': 'b0'},
-        TEI_E.note(printed, type='raw_reference'),
+        TEI_E.note(*note_children, type='raw_reference'),
         *children
     )
+
+
+def _set_reference(raw: str, *semantic_contents) -> etree.ElementBase:
+    """The TEI the parser writes for a reference set as raw, with the parts given."""
+    semantic_reference = SemanticReference(content_id='b0')
+    semantic_reference.add_content(
+        SemanticRawReferenceText(layout_block=LayoutBlock.for_text(raw))
+    )
+    for semantic_content in semantic_contents:
+        semantic_reference.add_content(semantic_content)
+    return get_tei_reference_element(
+        semantic_reference, context=DEFAULT_TEI_ELEMENT_FACTORY_CONTEXT
+    )
+
+
+def _authors(*names: Sequence[str]) -> SemanticAuthorList:
+    content: list = []
+    for index, (surname, *given_names) in enumerate(names):
+        if index:
+            content.append(SemanticNote(layout_block=LayoutBlock.for_text(',')))
+        content.append(SemanticAuthor([
+            SemanticSurname(layout_block=LayoutBlock.for_text(surname)),
+            *[
+                SemanticGivenName(layout_block=LayoutBlock.for_text(given_name))
+                for given_name in given_names
+            ]
+        ]))
+    return SemanticAuthorList(content)
+
+
+def _text(semantic_type, text: str):
+    return semantic_type(layout_block=LayoutBlock.for_text(text))
 
 
 def _person(surname: str, *forenames: str) -> etree.ElementBase:
     return TEI_E.author(TEI_E.persName(
         TEI_E.surname(surname), *[TEI_E.forename(forename) for forename in forenames]
     ))
+
+
+def _bold(text: str) -> etree.ElementBase:
+    return TEI_E.hi(text, rend='bold')
 
 
 def _italic(text: str) -> etree.ElementBase:
@@ -1405,8 +1448,11 @@ class TestTeiToJatsXslt:
             jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(references=[reference])))
             citation = _get_item(jats, 'back/ref-list/ref/element-citation')
             assert _get_text(citation, 'source/italic') == 'Quillonia'
-            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
-                'Roots. Ferns of Quillonia.',
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _tagged_reference(
+                [
+                    _seg('title', 'Roots'), '. ',
+                    _seg('book-title', 'Ferns of ', _italic('Quillonia')), '.'
+                ],
                 TEI_E.analytic(TEI_E.title('Roots', level='a', type='main')),
                 TEI_E.monogr(TEI_E.title('Ferns of ', _italic('Quillonia'), level='m'))
             )) == (
@@ -1414,16 +1460,13 @@ class TestTeiToJatsXslt:
                 '<source>Ferns of <italic>Quillonia</italic></source>.</mixed-citation>'
             )
 
-        def test_should_carry_a_run_in_a_printed_reference_s_title_and_source(
+        def test_should_carry_a_run_in_a_tagged_reference_s_title_and_source(
             self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
         ):
-            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
-                'Roots of Quillonia. Bulletin of Quillonia. 2019.',
-                TEI_E.analytic(TEI_E.title(
-                    'Roots of ', _italic('Quillonia'), level='a', type='main'
-                )),
-                TEI_E.monogr(TEI_E.title('Bulletin of ', _italic('Quillonia'), level='j'))
-            )) == (
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _tagged_reference([
+                _seg('title', 'Roots of ', _italic('Quillonia')), '. ',
+                _seg('journal', 'Bulletin of ', _italic('Quillonia')), '. 2019.'
+            ])) == (
                 '<article-title>Roots of <italic>Quillonia</italic></article-title>. '
                 '<source>Bulletin of <italic>Quillonia</italic></source>. 2019.'
                 '</mixed-citation>'
@@ -1432,10 +1475,16 @@ class TestTeiToJatsXslt:
         def test_should_drop_a_run_covering_a_whole_reference_source(
             self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
         ):
-            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
-                'A title. J Timber Eng.',
-                TEI_E.monogr(TEI_E.title(_italic('J Timber Eng'), level='j'))
-            )) == 'A title. <source>J Timber Eng</source>.</mixed-citation>'
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _tagged_reference([
+                'A title. ', _seg('journal', _italic('J Timber Eng')), '.'
+            ])) == 'A title. <source>J Timber Eng</source>.</mixed-citation>'
+
+        def test_should_drop_a_run_outside_a_reference_s_titles(
+            self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
+        ):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _tagged_reference([
+                _seg('title', 'Ferns'), ', ', _italic('in press'), '.'
+            ])) == '<article-title>Ferns</article-title>, in press.</mixed-citation>'
 
         def test_should_carry_the_runs_the_parser_produced(
             self, tei_to_jats_xslt_fn: T_TeiToJatsXsltFn
@@ -1781,24 +1830,19 @@ class TestTeiToJatsXslt:
             )
 
     class TestMixedCitation:
-        def test_should_tag_each_part_where_it_is_printed(self, tei_to_jats_xslt_fn):
-            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
-                'Hallgren P, Okafor N. Creep in beams. J Timber Eng. 2019;14(2):101-9.',
-                TEI_E.analytic(
-                    _person('Hallgren', 'P'),
-                    _person('Okafor', 'N'),
-                    TEI_E.title('Creep in beams', level='a', type='main')
+        def test_should_tag_each_part_where_the_note_marks_it(self, tei_to_jats_xslt_fn):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _tagged_reference([
+                _seg(
+                    'authors',
+                    _seg('name', _seg('surname', 'Hallgren'), ' ', _seg('given-name', 'P')),
+                    ', ',
+                    _seg('name', _seg('surname', 'Okafor'), ' ', _seg('given-name', 'N'))
                 ),
-                TEI_E.monogr(
-                    TEI_E.title('J Timber Eng', level='j'),
-                    TEI_E.imprint(
-                        TEI_E.biblScope('14', unit='volume'),
-                        TEI_E.biblScope('2', unit='issue'),
-                        TEI_E.biblScope({'unit': 'page', 'from': '101', 'to': '9'}),
-                        TEI_E.date('2019', type='published', when='2019')
-                    )
-                )
-            )) == (
+                '. ', _seg('title', 'Creep in beams'), '. ', _seg('journal', 'J Timber Eng'),
+                '. ', _seg('date', _seg('year', '2019')), ';', _seg('volume', '14'),
+                '(', _seg('issue', '2'), '):',
+                _seg('pages', _seg('from', '101'), '-', _seg('to', '9')), '.'
+            ])) == (
                 '<person-group person-group-type="author">'
                 '<string-name><surname>Hallgren</surname> <given-names>P</given-names>'
                 '</string-name>, '
@@ -1810,68 +1854,122 @@ class TestTeiToJatsXslt:
             )
 
         def test_should_tag_a_book_title_as_the_source(self, tei_to_jats_xslt_fn):
-            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
-                'A Field Guide to Ferns. 2019.',
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _tagged_reference(
+                [_seg('book-title', 'A Field Guide to Ferns'), '. 2019.'],
                 TEI_E.monogr(TEI_E.title('A Field Guide to Ferns', level='m'))
             )) == '<source>A Field Guide to Ferns</source>. 2019.</mixed-citation>'
 
-        def test_should_only_tag_a_part_printed_as_a_whole_word(self, tei_to_jats_xslt_fn):
-            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
-                'A title. 2019; 2.',
-                TEI_E.monogr(TEI_E.imprint(TEI_E.biblScope('2', unit='issue')))
-            )) == 'A title. 2019; <issue>2</issue>.</mixed-citation>'
-
         def test_should_keep_text_no_part_accounts_for(self, tei_to_jats_xslt_fn):
-            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
-                '. A title, in press.',
-                TEI_E.analytic(TEI_E.title('A title', level='a', type='main'))
-            )) == '. <article-title>A title</article-title>, in press.</mixed-citation>'
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _tagged_reference([
+                '. ', _seg('title', 'A title'), ', in press.'
+            ])) == '. <article-title>A title</article-title>, in press.</mixed-citation>'
 
-        def test_should_tag_initials_printed_together_as_one_given_name(
-            self, tei_to_jats_xslt_fn
-        ):
-            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
-                'Broadhead MJ. A map. J Neurosci.',
-                TEI_E.analytic(_person('Broadhead', 'M', 'J')),
-                TEI_E.monogr(TEI_E.title('J Neurosci', level='j'))
-            )) == (
+        def test_should_tag_initials_set_together_as_one_given_name(self, tei_to_jats_xslt_fn):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _tagged_reference([_seg(
+                'authors', _seg(
+                    'name', _seg('surname', 'Broadhead'), ' ',
+                    _seg('given-name', 'M'), _seg('middle-name', 'J')
+                )
+            ), '.'])) == (
                 '<person-group person-group-type="author"><string-name>'
                 '<surname>Broadhead</surname> <given-names>MJ</given-names>'
-                '</string-name></person-group>. A map. <source>J Neurosci</source>.'
+                '</string-name></person-group>.</mixed-citation>'
+            )
+
+        def test_should_tag_initials_set_apart_by_full_stops_as_one_given_name(
+            self, tei_to_jats_xslt_fn
+        ):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _tagged_reference([_seg(
+                'authors', _seg(
+                    'name', _seg('surname', 'Smith'), ' ',
+                    _seg('given-name', 'A'), '. ', _seg('middle-name', 'N')
+                ), '.'
+            ), ' An account.'])) == (
+                '<person-group person-group-type="author"><string-name>'
+                '<surname>Smith</surname> <given-names>A. N</given-names>'
+                '</string-name>.</person-group> An account.</mixed-citation>'
+            )
+
+        def test_should_keep_the_text_between_a_name_s_parts(self, tei_to_jats_xslt_fn):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _tagged_reference([_seg(
+                'authors', _seg(
+                    'name', _seg('name-title', 'Dr'), ' ', _seg('surname', 'Kirk'), ', ',
+                    _seg('given-name', 'P'), ', ', _seg('name-suffix', 'Jr')
+                )
+            )])) == (
+                '<person-group person-group-type="author"><string-name>'
+                '<prefix>Dr</prefix> <surname>Kirk</surname>, <given-names>P</given-names>, '
+                '<suffix>Jr</suffix></string-name></person-group></mixed-citation>'
+            )
+
+        def test_should_tag_the_editors(self, tei_to_jats_xslt_fn):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _tagged_reference([
+                'In: ', _seg('editors', 'Ash R'), ', editor.'
+            ])) == (
+                'In: <person-group person-group-type="editor">Ash R</person-group>, editor.'
                 '</mixed-citation>'
             )
 
-        def test_should_leave_a_name_untagged_where_its_parts_are_printed_apart(
-            self, tei_to_jats_xslt_fn
-        ):
-            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
-                'Smith and colleagues, edited by K.',
-                TEI_E.analytic(_person('Smith', 'K'))
-            )) == 'Smith and colleagues, edited by K.</mixed-citation>'
+        def test_should_tag_the_year_of_the_first_date_only(self, tei_to_jats_xslt_fn):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _tagged_reference([
+                _seg('date', _seg('year', '2019'), 'a'), '. [cited ',
+                _seg('date', _seg('year', '2020'), ' Mar 3'), ']'
+            ])) == '<year>2019</year>a. [cited 2020 Mar 3]</mixed-citation>'
 
-        def test_should_write_a_doi_and_url_without_the_spaces_a_line_break_left(
+        def test_should_tag_a_page_range_not_split_as_the_first_page(self, tei_to_jats_xslt_fn):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _tagged_reference([
+                'p. ', _seg('pages', 'e1234')
+            ])) == 'p. <fpage>e1234</fpage></mixed-citation>'
+
+        def test_should_write_a_doi_and_link_without_the_whitespace_a_line_break_left(
             self, tei_to_jats_xslt_fn
         ):
-            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
-                'A title. doi: 10. 1000/xyz. Available from: https://example.org/ data',
-                TEI_E.analytic(TEI_E.idno('10.1000/xyz', type='DOI')),
-                TEI_E.ref('https://example.org/data', type='url')
-            )) == (
-                'A title. doi: <pub-id pub-id-type="doi">10.1000/xyz</pub-id>. Available from: '
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _tagged_reference([
+                'doi: ', _seg('doi', '10.1000/\nxyz'), '. Available from: ',
+                _seg('url', 'https://example.org/\ndata')
+            ])) == (
+                'doi: <pub-id pub-id-type="doi">10.1000/xyz</pub-id>. Available from: '
                 '<ext-link ext-link-type="uri"'
-                ' xlink:href="https://example.org/data">https://example.org/data</ext-link>'
+                ' xlink:href="https://example.org/data">https://example.org/\ndata</ext-link>'
                 '</mixed-citation>'
             )
 
-        def test_should_keep_a_printed_address_the_schema_rejects_as_text(
+        def test_should_keep_an_address_the_schema_rejects_as_text(self, tei_to_jats_xslt_fn):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _tagged_reference([
+                'Available from: ', _seg('url', 'http://http://example.org/data')
+            ])) == 'Available from: http://http://example.org/data</mixed-citation>'
+
+        def test_should_keep_the_element_citation_for_a_note_without_parts(
             self, tei_to_jats_xslt_fn
         ):
-            assert _mixed_citation_of(tei_to_jats_xslt_fn, _printed_reference(
-                'A title. Available from: http://http://example.org/data',
-                TEI_E.ref('http://http://example.org/data', type='url')
-            )) == 'A title. Available from: http://http://example.org/data</mixed-citation>'
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(references=[_tagged_reference(
+                ['Ferns. J Ferns. 2019.'],
+                TEI_E.monogr(TEI_E.title('J Ferns', level='j'))
+            )])))
+            ref = _get_item(jats, 'back/ref-list/ref')
+            assert [child.tag for child in ref] == ['element-citation']
+            assert _get_text(ref, 'element-citation/source') == 'J Ferns'
 
-        def test_should_keep_the_element_citation_without_the_printed_reference(
+        def test_should_keep_the_reference_text_where_nothing_else_is_known(
+            self, tei_to_jats_xslt_fn
+        ):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _tagged_reference(
+                ['Ferns of the north. 2019.']
+            )) == 'Ferns of the north. 2019.</mixed-citation>'
+
+        def test_should_tag_initials_set_in_bold_as_one_given_name(self, tei_to_jats_xslt_fn):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _tagged_reference([_seg(
+                'authors', _seg(
+                    'name', _seg('surname', _bold('Kirk')), _bold(' '),
+                    _seg('given-name', _bold('P')), _bold(' '), _seg('middle-name', _bold('J'))
+                )
+            )])) == (
+                '<person-group person-group-type="author"><string-name>'
+                '<surname>Kirk</surname> <given-names>P J</given-names>'
+                '</string-name></person-group></mixed-citation>'
+            )
+
+        def test_should_keep_the_element_citation_without_the_reference_text(
             self, tei_to_jats_xslt_fn
         ):
             jats = etree.fromstring(tei_to_jats_xslt_fn(
@@ -1894,29 +1992,114 @@ class TestTeiToJatsXslt:
         def test_should_tag_the_reference_the_parser_produced(self, tei_to_jats_xslt_fn):
             semantic_reference = SemanticReference(content_id='b0')
             semantic_reference.add_content(SemanticRawReferenceText(
-                layout_block=LayoutBlock.for_text('Smith J. A title. A Journal 12.')
+                layout_block=LayoutBlock.for_text('SMITH J. A title. A Journal 12: 101-9.')
             ))
-            semantic_reference.add_content(SemanticAuthor([
-                SemanticSurname(layout_block=LayoutBlock.for_text('Smith')),
+            semantic_reference.add_content(SemanticAuthorList([SemanticAuthor([
+                SemanticSurname(layout_block=LayoutBlock.for_text('SMITH')),
                 SemanticGivenName(layout_block=LayoutBlock.for_text('J'))
-            ]))
-            semantic_reference.add_content(
-                SemanticTitle(layout_block=LayoutBlock.for_text('A title'))
-            )
-            semantic_reference.add_content(
-                SemanticJournal(layout_block=LayoutBlock.for_text('A Journal'))
-            )
-            semantic_reference.add_content(
-                SemanticVolume(layout_block=LayoutBlock.for_text('12'))
-            )
+            ])]))
+            for semantic_content in [
+                SemanticNote(layout_block=LayoutBlock.for_text('.')),
+                SemanticTitle(layout_block=LayoutBlock.for_text('A title')),
+                SemanticNote(layout_block=LayoutBlock.for_text('.')),
+                SemanticJournal(layout_block=LayoutBlock.for_text('A Journal')),
+                SemanticVolume(layout_block=LayoutBlock.for_text('12')),
+                SemanticNote(layout_block=LayoutBlock.for_text(':')),
+                parse_page_range(LayoutBlock.for_text('101-9'))
+            ]:
+                semantic_reference.add_content(semantic_content)
             assert _mixed_citation_of(tei_to_jats_xslt_fn, get_tei_reference_element(
                 semantic_reference, context=DEFAULT_TEI_ELEMENT_FACTORY_CONTEXT
             )) == (
                 '<person-group person-group-type="author"><string-name>'
-                '<surname>Smith</surname> <given-names>J</given-names></string-name>'
+                '<surname>SMITH</surname> <given-names>J</given-names></string-name>'
                 '</person-group>. <article-title>A title</article-title>. '
-                '<source>A Journal</source> <volume>12</volume>.</mixed-citation>'
+                '<source>A Journal</source> <volume>12</volume>: '
+                '<fpage>101</fpage>-<lpage>9</lpage>.</mixed-citation>'
             )
+
+    class TestReferencePartsAsSet:
+        @pytest.mark.parametrize('surname', ['KIRK', 'ЛЕСНОВА', 'ΘΑΜΝΟΥ', 'RỪNGXANH'])
+        def test_should_tag_a_surname_set_in_capitals(self, tei_to_jats_xslt_fn, surname: str):
+            citation = _mixed_citation_of(tei_to_jats_xslt_fn, _set_reference(
+                f'{surname} P. Ferns.', _authors((surname, 'P')), _text(SemanticNote, '.'),
+                _text(SemanticTitle, 'Ferns')
+            ))
+            assert f'<surname>{surname}</surname> <given-names>P</given-names>' in citation
+
+        @pytest.mark.parametrize('surname', ['McFERNLY', 'van Mossel'])
+        def test_should_tag_a_surname_with_its_letters_as_set(
+            self, tei_to_jats_xslt_fn, surname: str
+        ):
+            citation = _mixed_citation_of(tei_to_jats_xslt_fn, _set_reference(
+                f'{surname} P. Ferns.', _authors((surname, 'P')), _text(SemanticNote, '.'),
+                _text(SemanticTitle, 'Ferns')
+            ))
+            assert f'<surname>{surname}</surname>' in citation
+
+        def test_should_tag_a_surname_set_after_the_same_word_in_the_title(
+            self, tei_to_jats_xslt_fn
+        ):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _set_reference(
+                'THE LONG WALK. Long J.',
+                _text(SemanticTitle, 'THE LONG WALK'), _text(SemanticNote, '.'),
+                _authors(('Long', 'J')), _text(SemanticNote, '.')
+            )) == (
+                '<article-title>THE LONG WALK</article-title>. '
+                '<person-group person-group-type="author"><string-name><surname>Long</surname>'
+                ' <given-names>J</given-names></string-name></person-group>.</mixed-citation>'
+            )
+
+        def test_should_tag_initials_set_before_the_same_letters_in_words(
+            self, tei_to_jats_xslt_fn
+        ):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _set_reference(
+                'Smith A. N. An account of an oak.',
+                SemanticAuthorList([SemanticAuthor([
+                    _text(SemanticSurname, 'Smith'), _text(SemanticGivenName, 'A'),
+                    _text(SemanticNote, '.'), _text(SemanticMiddleName, 'N')
+                ])]),
+                _text(SemanticNote, '.'), _text(SemanticTitle, 'An account of an oak'),
+                _text(SemanticNote, '.')
+            )) == (
+                '<person-group person-group-type="author"><string-name>'
+                '<surname>Smith</surname> <given-names>A. N</given-names></string-name>'
+                '</person-group>. <article-title>An account of an oak</article-title>.'
+                '</mixed-citation>'
+            )
+
+        def test_should_tag_a_name_only_where_the_author_is_set(self, tei_to_jats_xslt_fn):
+            citation = _mixed_citation_of(tei_to_jats_xslt_fn, _set_reference(
+                'KIRK P. Fungi of Kirk.', _authors(('KIRK', 'P')), _text(SemanticNote, '.'),
+                _text(SemanticTitle, 'Fungi of Kirk'), _text(SemanticNote, '.')
+            ))
+            assert citation.count('<surname>') == 1
+            assert '<article-title>Fungi of Kirk</article-title>' in citation
+
+        def test_should_not_tag_a_name_inside_a_longer_word(self, tei_to_jats_xslt_fn):
+            citation = _mixed_citation_of(tei_to_jats_xslt_fn, _set_reference(
+                'Лиственницы. Ли С.', _text(SemanticTitle, 'Лиственницы'),
+                _text(SemanticNote, '.'), _authors(('Ли', 'С')), _text(SemanticNote, '.')
+            ))
+            assert citation.startswith('<article-title>Лиственницы</article-title>. ')
+            assert '<surname>Ли</surname>' in citation
+
+        def test_should_tag_a_year_beside_a_cyrillic_letter(self, tei_to_jats_xslt_fn):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _set_reference(
+                'Лесные травы. 2019г.', _text(SemanticTitle, 'Лесные травы'),
+                _text(SemanticNote, '.'), parse_date(LayoutBlock.for_text('2019г')),
+                _text(SemanticNote, '.')
+            )) == (
+                '<article-title>Лесные травы</article-title>. <year>2019</year>г.'
+                '</mixed-citation>'
+            )
+
+        def test_should_tag_a_shortened_end_page_as_set(self, tei_to_jats_xslt_fn):
+            citation = _mixed_citation_of(tei_to_jats_xslt_fn, _set_reference(
+                'Ferns. 1234-56.', _text(SemanticTitle, 'Ferns'), _text(SemanticNote, '.'),
+                parse_page_range(LayoutBlock.for_text('1234-56')), _text(SemanticNote, '.')
+            ))
+            assert citation.endswith('<fpage>1234</fpage>-<lpage>56</lpage>.</mixed-citation>')
 
     class TestPublicationType:
         @pytest.mark.parametrize('children,publication_type', [
@@ -1938,7 +2121,10 @@ class TestTeiToJatsXslt:
             with_raw_reference: bool
         ):
             bibl_struct = (
-                _printed_reference('Ferns. A Field Guide. J Ferns. 2019.', *children)
+                _tagged_reference(
+                    ['Ferns. A Field Guide. J Ferns. ', _seg('date', _seg('year', '2019')), '.'],
+                    *children
+                )
                 if with_raw_reference
                 else TEI_E.biblStruct(*children)
             )

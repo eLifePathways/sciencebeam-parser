@@ -8,7 +8,11 @@ from typing import List, Optional
 
 from lxml import etree as ET
 
-from sciencebeam_judge.utils.xml import get_normalized_text_content, normalized_whitespace
+from sciencebeam_judge.utils.xml import (
+    get_normalized_text_content,
+    normalized_whitespace,
+    remove_whitespace_before_punct,
+)
 
 from benchmarks.affiliation_xpath import without_labels
 
@@ -28,11 +32,21 @@ def fn_jats_ref_raw_text(_, nodes: List[ET.ElementBase]) -> List[str]:
     return [jats_ref_raw_text(node) for node in nodes]
 
 
+def tei_note_text(note: ET.ElementBase) -> str:
+    """The note's text as set: an element's edge inside it is not a word break."""
+    return remove_whitespace_before_punct(normalized_whitespace("".join(note.itertext())).strip())
+
+
+def fn_tei_note_text(_, nodes: List[ET.ElementBase]) -> List[str]:
+    return [tei_note_text(node) for node in nodes]
+
+
 def tei_ref_raw_text(bibl_struct: ET.ElementBase) -> str:
     """The reference's `raw_reference` note where it has one, otherwise its own text."""
     raw_reference = bibl_struct.find(RAW_REFERENCE)
-    node = raw_reference if raw_reference is not None else bibl_struct
-    return get_normalized_text_content(node)
+    if raw_reference is not None:
+        return tei_note_text(raw_reference)
+    return get_normalized_text_content(bibl_struct)
 
 
 def fn_tei_ref_raw_text(_, nodes: List[ET.ElementBase]) -> List[str]:
@@ -83,5 +97,6 @@ def register_reference_functions(ns: Optional[ET.FunctionNamespace] = None) -> N
         ns = ET.FunctionNamespace(None)
     ns["jats-ref-raw-text"] = fn_jats_ref_raw_text
     ns["tei-ref-raw-text"] = fn_tei_ref_raw_text
+    ns["tei-note-text"] = fn_tei_note_text
     ns["ref-first-text"] = fn_ref_first_text
     ns["tei-ref-publication-type"] = fn_tei_ref_publication_type

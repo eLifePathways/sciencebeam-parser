@@ -17,6 +17,7 @@ from sciencebeam_parser.models.model import LabeledLayoutToken, Model
 from sciencebeam_parser.models.citation.data import CitationDataGenerator
 from sciencebeam_parser.models.citation.extract import CitationSemanticExtractor
 from sciencebeam_parser.document.layout_document import LayoutDocument, LayoutToken
+from sciencebeam_parser.utils.text import is_reference_leading_character_to_remove
 from sciencebeam_parser.document.semantic_document import (
     SemanticRawReference,
     SemanticRawReferenceText
@@ -26,9 +27,6 @@ from sciencebeam_parser.utils.tokenizer import get_subdigit_tokenized_tokens
 
 LOGGER = logging.getLogger(__name__)
 
-# GROBID's CitationParser strips these before labelling a reference
-LEADING_CHARACTERS_TO_REMOVE = '[({.,])}:'
-
 
 def remove_leading_punctuation_tokens(layout_document: LayoutDocument) -> LayoutDocument:
     """Return the document without the single-character punctuation tokens it starts with."""
@@ -36,7 +34,7 @@ def remove_leading_punctuation_tokens(layout_document: LayoutDocument) -> Layout
 
     def _keep_after_leading(token: LayoutToken) -> List[LayoutToken]:
         nonlocal is_leading
-        if is_leading and len(token.text) == 1 and token.text in LEADING_CHARACTERS_TO_REMOVE:
+        if is_leading and is_reference_leading_character_to_remove(token.text):
             return []
         is_leading = False
         return [token]

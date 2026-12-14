@@ -2,6 +2,8 @@ import re
 import unicodedata
 from typing import Optional
 
+from sciencebeam_parser.document.semantic_document import NonWhitespaceSpan
+
 
 def _remove_combining_marks(text: str) -> str:
     return ''.join(c for c in text if not unicodedata.combining(c))
@@ -55,12 +57,22 @@ def _ends_with_an_unmatched_bracket(doi: str) -> bool:
     )
 
 
-def find_printed_doi(text: str) -> Optional[str]:
-    """Return the first DOI in the text, with its whitespace removed."""
+def find_printed_doi_span(text: str) -> Optional[NonWhitespaceSpan]:
+    """Return where the first DOI in the text lies."""
     m = PRINTED_DOI_PATTERN.search(re.sub(r'\s', '', text))
     if not m:
         return None
     doi = m.group(1)
     while doi[-1] in _TRAILING_NON_DOI_CHARACTERS or _ends_with_an_unmatched_bracket(doi):
         doi = doi[:-1]
-    return doi if '/' in doi else None
+    if '/' not in doi:
+        return None
+    return NonWhitespaceSpan(m.start(1), m.start(1) + len(doi))
+
+
+def find_printed_doi(text: str) -> Optional[str]:
+    """Return the first DOI in the text, with its whitespace removed."""
+    span = find_printed_doi_span(text)
+    if span is None:
+        return None
+    return re.sub(r'\s', '', text)[span.start:span.end]

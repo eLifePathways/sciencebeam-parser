@@ -38,6 +38,8 @@ def set_reference_doi_from_links(
     link, doi = covering_doi_links[-1]
     for identifier in reference.iter_by_type(SemanticExternalIdentifier):
         if identifier.external_identifier_type == SemanticExternalIdentifierTypes.DOI:
+            if (identifier.value or '').lower() != doi.lower():
+                identifier.value_span = None
             identifier.value = doi
             return
     reference.add_content(SemanticExternalIdentifier(

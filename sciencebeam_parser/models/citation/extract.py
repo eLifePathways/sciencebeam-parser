@@ -1,9 +1,11 @@
 import logging
 import re
-from typing import Callable, Iterable, Mapping, Optional, Sequence, Tuple, Union
+from typing import Callable, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
 from sciencebeam_parser.utils.misc import iter_ids
+from sciencebeam_parser.utils.text import remove_whitespace
 from sciencebeam_parser.document.semantic_document import (
+    NonWhitespaceSpan,
     SemanticBookTitle,
     SemanticContentWrapper,
     SemanticDate,
@@ -27,7 +29,7 @@ from sciencebeam_parser.document.semantic_document import (
     T_SemanticContentFactory
 )
 from sciencebeam_parser.document.layout_document import LayoutBlock, LayoutLink
-from sciencebeam_parser.models.citation.doi import find_printed_doi
+from sciencebeam_parser.models.citation.doi import find_printed_doi_span
 from sciencebeam_parser.models.citation.links import set_reference_doi_from_links
 from sciencebeam_parser.models.citation.labels import IDENTIFIER_LABEL, NOTE_CITATION_LABELS
 from sciencebeam_parser.models.extract import SimpleModelSemanticExtractor
@@ -147,6 +149,11 @@ def validate_reference_field_names(field_names: Sequence[str]) -> Sequence[str]:
 PAGE_RANGE_SEPARATOR_PATTERN = re.compile(r'[-\u2010-\u2015\u2212]')
 
 
+# the run of letters and digits nearest the dash, leaving out a "pp." or a full stop
+_FROM_PAGE_PATTERN = re.compile(r'[^\W_]+$')
+_TO_PAGE_PATTERN = re.compile(r'^[^\W_]+')
+
+
 def parse_page_range(layout_block: LayoutBlock) -> SemanticPageRange:
     page_range_text = layout_block.text
     page_parts = PAGE_RANGE_SEPARATOR_PATTERN.split(page_range_text)
@@ -155,22 +162,32 @@ def parse_page_range(layout_block: LayoutBlock) -> SemanticPageRange:
         to_page = page_parts[1].strip()
         if to_page and len(to_page) < len(from_page):
             to_page = from_page[:-(len(to_page))] + to_page
+        from_text = remove_whitespace(page_parts[0])
+        to_start = len(from_text) + 1
+        from_match = _FROM_PAGE_PATTERN.search(from_text)
+        to_match = _TO_PAGE_PATTERN.search(remove_whitespace(page_parts[1]))
         return SemanticPageRange(
             layout_block=layout_block,
             from_page=from_page,
-            to_page=to_page
+            to_page=to_page,
+            from_page_span=NonWhitespaceSpan(*from_match.span()) if from_match else None,
+            to_page_span=(
+                NonWhitespaceSpan(to_start + to_match.start(), to_start + to_match.end())
+                if to_match else None
+            )
         )
     return SemanticPageRange(layout_block=layout_block)
 
 
 def parse_web(layout_block: LayoutBlock) -> Union[SemanticExternalUrl, SemanticExternalIdentifier]:
-    value = re.sub(r'\s', '', layout_block.text)
-    doi = find_printed_doi(layout_block.text)
-    if doi:
+    value = remove_whitespace(layout_block.text)
+    doi_span = find_printed_doi_span(layout_block.text)
+    if doi_span:
         return SemanticExternalIdentifier(
             layout_block=layout_block,
-            value=doi,
-            external_identifier_type=SemanticExternalIdentifierTypes.DOI
+            value=value[doi_span.start:doi_span.end],
+            external_identifier_type=SemanticExternalIdentifierTypes.DOI,
+            value_span=doi_span
         )
     return SemanticExternalUrl(
         layout_block=layout_block,
@@ -178,30 +195,43 @@ def parse_web(layout_block: LayoutBlock) -> Union[SemanticExternalUrl, SemanticE
     )
 
 
+def _detect_external_identifier(
+    text: str
+) -> Tuple[Optional[str], str, NonWhitespaceSpan]:
+    """Return the identifier's type, its value, and where the value lies in the text."""
+    value = remove_whitespace(text)
+    doi_span = find_printed_doi_span(text)
+    if doi_span:
+        return (
+            SemanticExternalIdentifierTypes.DOI,
+            value[doi_span.start:doi_span.end],
+            doi_span
+        )
+    m = re.search(PMCID_PATTERN, value)
+    if m:
+        return (
+            SemanticExternalIdentifierTypes.PMCID, 'PMC' + m.group(1), NonWhitespaceSpan(*m.span())
+        )
+    m = re.search(ARXIV_PATTERN, value)
+    if m:
+        group = 1 if m.group(1) else 2
+        return (
+            SemanticExternalIdentifierTypes.ARXIV, m.group(group), NonWhitespaceSpan(*m.span(group))
+        )
+    m = re.match(PMID_PATTERN, value)
+    if m:
+        return SemanticExternalIdentifierTypes.PMID, m.group(1), NonWhitespaceSpan(*m.span(1))
+    m = re.search(PII_PATTERN, value)
+    if m:
+        return SemanticExternalIdentifierTypes.PII, m.group(1), NonWhitespaceSpan(*m.span(1))
+    return None, value, NonWhitespaceSpan(0, len(value))
+
+
 def get_detected_external_identifier_type_and_value_for_text(
     text: str
 ) -> Tuple[Optional[str], str]:
-    doi = find_printed_doi(text)
-    if doi:
-        return SemanticExternalIdentifierTypes.DOI, doi
-    value = re.sub(r'\s', '', text)
-    m = re.search(PMCID_PATTERN, value)
-    if m:
-        value = 'PMC' + m.group(1)
-        return SemanticExternalIdentifierTypes.PMCID, value
-    m = re.search(ARXIV_PATTERN, value)
-    if m:
-        value = m.group(1) or m.group(2)
-        return SemanticExternalIdentifierTypes.ARXIV, value
-    m = re.match(PMID_PATTERN, value)
-    if m:
-        value = m.group(1)
-        return SemanticExternalIdentifierTypes.PMID, value
-    m = re.search(PII_PATTERN, value)
-    if m:
-        value = m.group(1)
-        return SemanticExternalIdentifierTypes.PII, value
-    return None, value
+    external_identifier_type, value, _ = _detect_external_identifier(text)
+    return external_identifier_type, value
 
 
 def get_detected_external_identifier_type_for_text(text: str) -> Optional[str]:
@@ -212,25 +242,26 @@ def get_detected_external_identifier_type_for_text(text: str) -> Optional[str]:
 
 
 def parse_pubnum(layout_block: LayoutBlock) -> SemanticExternalIdentifier:
-    external_identifier_type, value = get_detected_external_identifier_type_and_value_for_text(
+    external_identifier_type, value, value_span = _detect_external_identifier(
         layout_block.text
     )
     return SemanticExternalIdentifier(
         layout_block=layout_block,
         value=value,
-        external_identifier_type=external_identifier_type
+        external_identifier_type=external_identifier_type,
+        value_span=value_span
     )
 
 
 def parse_date(layout_block: LayoutBlock) -> SemanticDate:
-    value = re.sub(r'\s', '', layout_block.text)
-    year: Optional[int] = None
+    value = remove_whitespace(layout_block.text)
     m = re.search(r'(\d{4})', value)
-    if m:
-        year = int(m.group(1))
+    if not m:
+        return SemanticDate(layout_block=layout_block)
     return SemanticDate(
         layout_block=layout_block,
-        year=year
+        year=int(m.group(1)),
+        year_span=NonWhitespaceSpan(*m.span(1))
     )
 
 
@@ -307,6 +338,29 @@ def get_invalid_reference(ref: SemanticReference) -> SemanticInvalidReference:
     )
 
 
+def join_page_ranges_split_at_the_dash(
+    entity_tokens: Sequence[Tuple[str, LayoutBlock]]
+) -> List[Tuple[str, LayoutBlock]]:
+    """The entities, with two page spans and only a dash between them joined into one range."""
+    joined: List[Tuple[str, LayoutBlock]] = []
+    index = 0
+    while index < len(entity_tokens):
+        window = entity_tokens[index:index + 3]
+        if (
+            len(window) == 3
+            and window[0][0] == '<pages>'
+            and window[1][0] != '<pages>'
+            and PAGE_RANGE_SEPARATOR_PATTERN.fullmatch(window[1][1].text.strip())
+            and window[2][0] == '<pages>'
+        ):
+            joined.append(('<pages>', LayoutBlock.merge_blocks(block for _, block in window)))
+            index += 3
+            continue
+        joined.append(entity_tokens[index])
+        index += 1
+    return joined
+
+
 class CitationSemanticExtractor(SimpleModelSemanticExtractor):
     def __init__(self):
         super().__init__(
@@ -340,7 +394,7 @@ class CitationSemanticExtractor(SimpleModelSemanticExtractor):
         select_dois: str = DEFAULT_REFERENCE_DOIS_MODE,
         **kwargs
     ) -> Iterable[SemanticContentWrapper]:
-        entity_tokens = list(entity_tokens)
+        entity_tokens = join_page_ranges_split_at_the_dash(list(entity_tokens))
         LOGGER.debug('entity_tokens: %s', entity_tokens)
         ids_iterator = iter(iter_ids('b'))
 

@@ -10,6 +10,7 @@ from typing import (
     Iterable,
     Iterator,
     List,
+    NamedTuple,
     Optional,
     Sequence,
     Tuple,
@@ -304,10 +305,18 @@ class SemanticIssue(SemanticSimpleContentWrapper):
     pass
 
 
+class NonWhitespaceSpan(NamedTuple):
+    """Where a value lies in its field, counted in the field's non-whitespace characters."""
+    start: int
+    end: int
+
+
 @dataclass
 class SemanticPageRange(SemanticSimpleContentWrapper):
     from_page: Optional[str] = None
     to_page: Optional[str] = None
+    from_page_span: Optional[NonWhitespaceSpan] = None
+    to_page_span: Optional[NonWhitespaceSpan] = None
 
 
 class SemanticPublisher(SemanticSimpleContentWrapper):
@@ -321,6 +330,7 @@ class SemanticLocation(SemanticSimpleContentWrapper):
 @dataclass
 class SemanticDate(SemanticSimpleContentWrapper):
     year: Optional[int] = None
+    year_span: Optional[NonWhitespaceSpan] = None
 
 
 class SemanticExternalIdentifierTypes:
@@ -335,6 +345,7 @@ class SemanticExternalIdentifierTypes:
 class SemanticExternalIdentifier(SemanticSimpleContentWrapper):
     value: Optional[str] = None
     external_identifier_type: Optional[str] = None
+    value_span: Optional[NonWhitespaceSpan] = None
 
 
 class SemanticExternalUrl(SemanticOptionalValueSemanticMixedContentWrapper):
@@ -359,6 +370,18 @@ class SemanticRawAuthors(SemanticRawNameList):
 
 
 class SemanticRawEditors(SemanticRawNameList):
+    pass
+
+
+class SemanticNameList(SemanticMixedContentWrapper):
+    """The names parsed from a labelled author or editor span, with the span's other text."""
+
+
+class SemanticAuthorList(SemanticNameList):
+    pass
+
+
+class SemanticEditorList(SemanticNameList):
     pass
 
 

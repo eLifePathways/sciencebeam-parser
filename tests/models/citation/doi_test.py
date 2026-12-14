@@ -1,6 +1,7 @@
 import pytest
 
-from sciencebeam_parser.models.citation.doi import find_printed_doi
+from sciencebeam_parser.document.semantic_document import NonWhitespaceSpan
+from sciencebeam_parser.models.citation.doi import find_printed_doi, find_printed_doi_span
 
 
 class TestFindPrintedDoi:
@@ -117,3 +118,14 @@ class TestFindPrintedDoiTrailingCharacters:
 
     def test_should_drop_a_trailing_slash(self):
         assert find_printed_doi('doi: 10.1234/fern/') == '10.1234/fern'
+
+
+class TestFindPrintedDoiSpan:
+    def test_should_give_where_the_doi_is_set_without_brackets_and_punctuation(self):
+        assert find_printed_doi_span('(doi: 10.1234/fern).') == NonWhitespaceSpan(5, 17)
+
+    def test_should_count_only_characters_that_are_not_whitespace(self):
+        assert find_printed_doi_span('doi: 10.1234/\nfern.2001') == NonWhitespaceSpan(4, 21)
+
+    def test_should_give_none_where_there_is_no_doi(self):
+        assert find_printed_doi_span('https://ferns.test/map') is None

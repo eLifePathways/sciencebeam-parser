@@ -69,6 +69,14 @@ def remove_whitespace(text: str) -> str:
     return re.sub(r'\s', '', text)
 
 
+# GROBID's CitationParser strips these before labelling a reference
+REFERENCE_LEADING_CHARACTERS_TO_REMOVE = '[({.,])}:'
+
+
+def is_reference_leading_character_to_remove(token_text: str) -> bool:
+    return len(token_text) == 1 and token_text in REFERENCE_LEADING_CHARACTERS_TO_REMOVE
+
+
 def parse_comma_separated_value(s: str, sep: str = ',') -> Sequence[str]:
     s = s.strip()
     if not s:
