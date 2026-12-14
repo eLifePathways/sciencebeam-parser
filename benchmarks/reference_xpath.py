@@ -39,6 +39,22 @@ def fn_tei_ref_raw_text(_, nodes: List[ET.ElementBase]) -> List[str]:
     return [tei_ref_raw_text(node) for node in nodes]
 
 
+BOOK_TITLE = 'monogr/title[@level="m"][not(@type="main")]'
+JOURNAL_TITLE = 'monogr/title[@level="j"]'
+
+
+def tei_ref_publication_type(bibl_struct: ET.ElementBase) -> str:
+    """The `publication-type` the service's JATS gives the reference: `book` only for a
+    book title, not for a lone title."""
+    if bibl_struct.xpath(BOOK_TITLE) and not bibl_struct.xpath(JOURNAL_TITLE):
+        return "book"
+    return "journal"
+
+
+def fn_tei_ref_publication_type(_, nodes: List[ET.ElementBase]) -> List[str]:
+    return [tei_ref_publication_type(node) for node in nodes]
+
+
 def _text_of(match) -> str:
     if isinstance(match, str):
         return normalized_whitespace(match).strip()
@@ -68,3 +84,4 @@ def register_reference_functions(ns: Optional[ET.FunctionNamespace] = None) -> N
     ns["jats-ref-raw-text"] = fn_jats_ref_raw_text
     ns["tei-ref-raw-text"] = fn_tei_ref_raw_text
     ns["ref-first-text"] = fn_ref_first_text
+    ns["tei-ref-publication-type"] = fn_tei_ref_publication_type
