@@ -158,3 +158,13 @@ class TestRefFirstText:
         )
         values = parse_xml(BytesIO(jats.encode()), prepare_judge(), fields=["reference_year"])
         assert values["reference_year"] == ["2013", ""]
+
+
+class TestReferenceYearMapping:
+    def test_should_give_the_year_of_a_tei_date_with_a_month(self):
+        tei = _tei(
+            '<biblStruct><monogr><imprint><date type="published" when="2014-03"/>'
+            "</imprint></monogr></biblStruct><biblStruct/>"
+        )
+        values = parse_xml(BytesIO(tei), prepare_judge(), fields=["reference_year"])
+        assert values["reference_year"] == ["2014", ""]

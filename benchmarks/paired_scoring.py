@@ -2,7 +2,7 @@
 pairing of the items by another field, such as the reference's text."""
 from __future__ import annotations
 
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
@@ -75,6 +75,29 @@ def _as_values(value: Any) -> List[str]:
     return [value] if value and value.strip() else []
 
 
+def _value_counts(expected: Sequence[Any], actual: Sequence[Any]) -> Dict[str, int]:
+    """How many items give a value on each side, so a document whose gold gives none
+    reads as recording nothing rather than as all wrong."""
+    return {
+        "expected_count": sum(1 for value in expected if _as_values(value)),
+        "predicted_count": sum(1 for value in actual if _as_values(value)),
+    }
+
+
+def _iter_pair_scores(
+    expected: Sequence[Any],
+    actual: Sequence[Any],
+    pairing: Mapping[int, int],
+    score_fn: Callable[[List[str], List[str]], Dict[str, Dict[str, Any]]],
+) -> Iterator[Dict[str, Dict[str, Any]]]:
+    for index, expected_value in enumerate(expected):
+        expected_values = _as_values(expected_value)
+        if not expected_values:
+            continue
+        partner = pairing.get(index)
+        yield score_fn(expected_values, _as_values(actual[partner]) if partner is not None else [])
+
+
 def score_paired_values(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     expected: Sequence[Any],
     actual: Sequence[Any],
@@ -84,25 +107,26 @@ def score_paired_values(  # pylint: disable=too-many-arguments,too-many-position
     include_values: bool = False,
 ) -> Dict[str, Dict[str, Any]]:
     """The scores of each gold value against its partner's, added up per method."""
-    pair_scores_by_method: Dict[str, List[Dict[str, Any]]] = {}
-    for index, expected_value in enumerate(expected):
-        expected_values = _as_values(expected_value)
-        if not expected_values:
-            continue
-        partner = pairing.get(index)
-        actual_values = _as_values(actual[partner]) if partner is not None else []
-        for method, score in scoring_type.score(
+    def score_fn(expected_values: List[str], actual_values: List[str]):
+        return scoring_type.score(
             expected_values, actual_values, include_values=include_values, measures=measures
-        ).items():
+        )
+
+    pair_scores_by_method: Dict[str, List[Dict[str, Any]]] = {}
+    for pair_scores in _iter_pair_scores(expected, actual, pairing, score_fn):
+        for method, score in pair_scores.items():
             pair_scores_by_method.setdefault(method, []).append(score)
-    if not pair_scores_by_method:
+    if pair_scores_by_method:
+        scores = {
+            method: combine_pair_scores(pair_scores)
+            for method, pair_scores in pair_scores_by_method.items()
+        }
+    else:
         # A document with nothing to score still needs an entry per method, or it
         # cannot be aggregated with the ones that have.
-        return scoring_type.score([], [], include_values=include_values, measures=measures)
-    return {
-        method: combine_pair_scores(pair_scores)
-        for method, pair_scores in pair_scores_by_method.items()
-    }
+        scores = score_fn([], [])
+    counts = _value_counts(expected, actual)
+    return {method: {**counts, **score} for method, score in scores.items()}
 
 
 def _check_aligned(field: str, values: Sequence[Any], pair_by: str, texts: Sequence[str]):

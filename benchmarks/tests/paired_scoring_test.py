@@ -5,6 +5,7 @@ from unittest.mock import patch
 import pytest
 
 from benchmarks import paired_scoring
+from benchmarks.gold_presence import gold_records_field
 from benchmarks.paired_scoring import iter_score_paired_fields, pair_one_to_one
 
 TIDAL = "Quill A. Tidal rhythms in imaginary estuaries. J Invented Sci. 2001;3:1-9."
@@ -118,3 +119,26 @@ class TestIterScorePairedFields:
             field_types={"surnames": ["partial_ulist"]},
         )
         assert counts["surnames"] == (2, 0, 1)
+
+
+class TestGoldPresence:
+    def _entry(self, expected: dict, actual: dict) -> dict:
+        (score,) = iter_score_paired_fields(
+            expected, actual, field_pair_by={"fpage": "text"},
+            scoring_types_by_field_map={"fpage": ["string"]}, measures=["exact"],
+        )
+        return {"scoring_type": "string", "exact": score["match_score"]}
+
+    def test_should_say_the_gold_records_nothing_where_no_reference_gives_a_value(self):
+        entry = self._entry(
+            {"text": [TIDAL], "fpage": [""]}, {"text": [TIDAL], "fpage": ["1"]}
+        )
+        assert gold_records_field(entry) is False
+        assert entry["exact"]["predicted_count"] == 1
+
+    def test_should_say_the_gold_records_a_value_where_a_reference_gives_one(self):
+        entry = self._entry(
+            {"text": [TIDAL, MOONLIGHT], "fpage": ["1", ""]},
+            {"text": [TIDAL], "fpage": ["2"]},
+        )
+        assert gold_records_field(entry) is True

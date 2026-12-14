@@ -51,6 +51,8 @@ def ref_first_text(ref: ET.ElementBase, expression: str) -> str:
     mixed_citation = ref.find(MIXED_CITATION)
     for node in ([mixed_citation] if mixed_citation is not None else []) + [ref]:
         matches = node.xpath(expression)
+        if isinstance(matches, str):
+            matches = [matches] if matches else []
         if matches:
             return _text_of(matches[0])
     return ""
