@@ -20,9 +20,11 @@ from sciencebeam_parser.document.layout_document import (
 from sciencebeam_parser.document.semantic_document import (
     SemanticAffiliationAddress,
     SemanticAuthor,
+    SemanticAuthorList,
     SemanticCaption,
     SemanticCountry,
     SemanticEditor,
+    SemanticEditorList,
     SemanticExternalIdentifier,
     SemanticExternalIdentifierTypes,
     SemanticFigure,
@@ -956,7 +958,9 @@ class TestFullTextProcessorAffiliation:
         references = list(reference_list[0].iter_by_type(SemanticReference))
         assert len(references) == 1
         ref = references[0]
-        authors = list(ref.iter_by_type(SemanticAuthor))
+        author_lists = list(ref.iter_by_type(SemanticAuthorList))
+        assert len(author_lists) == 1
+        authors = list(author_lists[0].iter_by_type(SemanticAuthor))
         assert len(authors) == 1
         assert authors[0].given_name_text == given_name_block.text
         assert authors[0].surname_text == surname_block.text
@@ -1002,7 +1006,7 @@ class TestFullTextProcessorAffiliation:
         ref = next(iter(
             semantic_document.back_section.iter_by_type_recursively(SemanticReference)
         ))
-        authors = list(ref.iter_by_type(SemanticAuthor))
+        authors = list(ref.iter_by_type_recursively(SemanticAuthor))
         assert [author.surname_text for author in authors] == ['Fernley']
         assert 'et al.' in ref.get_text()
         assert 'Bo Mossby' in ref.get_text()
@@ -1104,7 +1108,9 @@ class TestFullTextProcessorAffiliation:
         references = list(reference_list[0].iter_by_type(SemanticReference))
         assert len(references) == 1
         ref = references[0]
-        editors = list(ref.iter_by_type(SemanticEditor))
+        editor_lists = list(ref.iter_by_type(SemanticEditorList))
+        assert len(editor_lists) == 1
+        editors = list(editor_lists[0].iter_by_type(SemanticEditor))
         assert len(editors) == 1
         assert editors[0].given_name_text == given_name_block.text
         assert editors[0].surname_text == surname_block.text

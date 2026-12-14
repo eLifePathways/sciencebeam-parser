@@ -400,5 +400,6 @@ Non-release builds are available with the `_unstable` image suffix, e.g. `ghcr.i
 * [Profiles](docs/profiles.md)
 * [Training](docs/training.md)
 * [Abstracts](docs/abstracts.md)
+* [References](docs/references.md)
 * [Benchmarks](docs/benchmarks.md)
 * [LLM engine](docs/llm_engine.md)

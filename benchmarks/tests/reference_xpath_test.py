@@ -84,12 +84,35 @@ class TestTeiRefRawText:
         )
         assert tei_ref_raw_text(bibl) == MIXED
 
+    def test_should_read_the_note_s_markup_as_the_text_it_marks(self):
+        bibl = etree.fromstring(
+            '<biblStruct><note type="raw_reference"><seg type="name">Quill <seg>A</seg>'
+            '<seg>B</seg></seg>. <seg type="date"><seg type="year">2001</seg>a</seg>.</note>'
+            "</biblStruct>"
+        )
+        assert tei_ref_raw_text(bibl) == "Quill AB. 2001a."
+
     def test_should_read_the_whole_reference_where_there_is_no_raw_reference(self):
         bibl = etree.fromstring(
             "<biblStruct><analytic><title>Tidal rhythms</title></analytic>"
             "<monogr><title>J Invented Sci</title></monogr></biblStruct>"
         )
         assert tei_ref_raw_text(bibl) == "Tidal rhythms J Invented Sci"
+
+
+class TestTeiReferenceTextMapping:
+    def test_should_give_each_note_s_text_as_set(self):
+        tei = _tei(
+            '<biblStruct><note type="raw_reference">Quill <seg>A</seg><seg>B</seg>.</note>'
+            "</biblStruct>"
+            "<biblStruct><monogr><title>J Invented Sci</title></monogr></biblStruct>"
+            '<biblStruct><note type="raw_reference">Harrow B.</note></biblStruct>'
+        )
+        values = parse_xml(
+            BytesIO(tei), prepare_judge(), fields=["reference_text", "first_reference_text"]
+        )
+        assert values["reference_text"] == ["Quill AB.", "Harrow B."]
+        assert values["first_reference_text"] == ["Quill AB."]
 
 
 class TestReferencePairingTextMapping:

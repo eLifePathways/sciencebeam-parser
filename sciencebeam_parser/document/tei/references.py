@@ -1,4 +1,5 @@
 import logging
+from typing import Iterable
 
 from lxml import etree
 
@@ -9,6 +10,7 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticDate,
     SemanticJournal,
     SemanticLabel,
+    SemanticNameList,
     SemanticNote,
     SemanticRawReference,
     SemanticRawReferenceText,
@@ -27,6 +29,7 @@ from sciencebeam_parser.document.tei.factory import (
     TeiElementFactoryContext
 )
 from sciencebeam_parser.document.tei.author import get_tei_author_for_semantic_author_element
+from sciencebeam_parser.document.tei.reference_parts import get_tei_raw_reference_note_element
 
 
 LOGGER = logging.getLogger(__name__)
@@ -71,6 +74,16 @@ def is_monograph_reference(semantic_ref: SemanticReference) -> bool:
     )
 
 
+def _iter_with_name_lists_unwrapped(
+    semantic_ref: SemanticReference
+) -> Iterable[SemanticContentWrapper]:
+    for semantic_content in semantic_ref:
+        if isinstance(semantic_content, SemanticNameList):
+            yield from semantic_content
+        else:
+            yield semantic_content
+
+
 def get_tei_reference_element(  # pylint: disable=too-many-branches
     semantic_ref: SemanticReference,
     context: TeiElementFactoryContext
@@ -82,7 +95,7 @@ def get_tei_reference_element(  # pylint: disable=too-many-branches
         context.get_default_attributes_for_semantic_content(semantic_ref)
     ))
     is_first_date = True
-    for semantic_content in semantic_ref:
+    for semantic_content in _iter_with_name_lists_unwrapped(semantic_ref):
         parent_path = context.get_parent_path_for_semantic_content(
             semantic_content
         )
@@ -95,8 +108,8 @@ def get_tei_reference_element(  # pylint: disable=too-many-branches
             ))
             continue
         if isinstance(semantic_content, SemanticRawReferenceText):
-            tei_child_parent.append(create_tei_note_element(
-                'raw_reference', semantic_content.merged_block
+            tei_child_parent.append(get_tei_raw_reference_note_element(
+                semantic_ref, semantic_content.merged_block
             ))
             continue
         if isinstance(semantic_content, SemanticTitle):

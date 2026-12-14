@@ -10,6 +10,7 @@ from sciencebeam_parser.document.layout_document import (
     LayoutPageCoordinates
 )
 from sciencebeam_parser.document.semantic_document import (
+    NonWhitespaceSpan,
     SemanticDate,
     SemanticExternalIdentifier,
     SemanticExternalIdentifierTypes,
@@ -82,6 +83,26 @@ class TestParsePageRange:
         assert page_range.from_page == '1234'
         assert page_range.to_page == '1256'
 
+    def test_should_give_where_each_page_is_set_in_a_shortened_range(self):
+        page_range = parse_page_range(LayoutBlock.for_text('1234 - 56'))
+        assert page_range.from_page_span == NonWhitespaceSpan(0, 4)
+        assert page_range.to_page_span == NonWhitespaceSpan(5, 7)
+
+    def test_should_leave_a_label_and_trailing_full_stop_outside_the_page_spans(self):
+        page_range = parse_page_range(LayoutBlock.for_text('pp. 12-34.'))
+        assert page_range.from_page_span == NonWhitespaceSpan(3, 5)
+        assert page_range.to_page_span == NonWhitespaceSpan(6, 8)
+
+    def test_should_give_no_end_page_span_for_a_range_without_an_end(self):
+        page_range = parse_page_range(LayoutBlock.for_text('1234-'))
+        assert page_range.from_page_span == NonWhitespaceSpan(0, 4)
+        assert page_range.to_page_span is None
+
+    def test_should_give_no_spans_for_a_single_page_number(self):
+        page_range = parse_page_range(LayoutBlock.for_text('12'))
+        assert page_range.from_page_span is None
+        assert page_range.to_page_span is None
+
     def test_should_parse_single_page_number(self):
         page_range = parse_page_range(LayoutBlock.for_text('12'))
         assert page_range.from_page is None
@@ -103,6 +124,11 @@ class TestParseWeb:
         assert isinstance(external_identifier, SemanticExternalIdentifier)
         assert external_identifier.external_identifier_type == SemanticExternalIdentifierTypes.DOI
         assert external_identifier.value == '10.1234/test'
+
+    def test_should_give_where_a_doi_url_sets_the_doi(self):
+        external_identifier = parse_web(LayoutBlock.for_text('https://doi.org/10.1234/fern'))
+        assert isinstance(external_identifier, SemanticExternalIdentifier)
+        assert external_identifier.value_span == NonWhitespaceSpan(16, 28)
 
 
 class TestParsePubNum:
@@ -199,6 +225,39 @@ class TestParsePubNum:
         assert external_identifier.value == PII_1
 
 
+class TestParsePubNumValueSpan:
+    def test_should_give_where_a_doi_is_set_after_its_label(self):
+        external_identifier = parse_pubnum(LayoutBlock.for_text('doi: 10.1234/fern.'))
+        assert external_identifier.value_span == NonWhitespaceSpan(4, 16)
+
+    def test_should_give_where_a_doi_broken_across_lines_is_set(self):
+        external_identifier = parse_pubnum(LayoutBlock(lines=[
+            LayoutLine.for_text('doi: 10.1234/fern.'),
+            LayoutLine.for_text('2001')
+        ]))
+        assert external_identifier.value_span == NonWhitespaceSpan(4, 21)
+
+    def test_should_give_where_a_pmid_is_set_after_its_label(self):
+        external_identifier = parse_pubnum(LayoutBlock.for_text('PMID: 1234567'))
+        assert external_identifier.value_span == NonWhitespaceSpan(5, 12)
+
+    def test_should_give_where_a_pmcid_is_set_after_a_repeated_prefix(self):
+        external_identifier = parse_pubnum(LayoutBlock.for_text('PMCPMC1234567'))
+        assert external_identifier.value_span == NonWhitespaceSpan(3, 13)
+
+    def test_should_give_where_an_arxiv_id_is_set_after_its_label(self):
+        external_identifier = parse_pubnum(LayoutBlock.for_text('arXiv: math.GT/0309136'))
+        assert external_identifier.value_span == NonWhitespaceSpan(6, 21)
+
+    def test_should_give_where_a_pii_is_set_before_its_suffix(self):
+        external_identifier = parse_pubnum(LayoutBlock.for_text(PII_1 + ' [pii]'))
+        assert external_identifier.value_span == NonWhitespaceSpan(0, len(PII_1))
+
+    def test_should_give_the_whole_field_as_the_span_of_an_unknown_identifier(self):
+        external_identifier = parse_pubnum(LayoutBlock.for_text('xy z'))
+        assert external_identifier.value_span == NonWhitespaceSpan(0, 3)
+
+
 class TestParseDate:
     def test_should_parse_invalid_value(self):
         semantic_date = parse_date(LayoutBlock.for_text('xyz'))
@@ -209,6 +268,17 @@ class TestParseDate:
         semantic_date = parse_date(LayoutBlock.for_text('1991'))
         assert semantic_date.get_text() == '1991'
         assert semantic_date.year == 1991
+
+    def test_should_give_where_the_year_is_set_after_a_season(self):
+        semantic_date = parse_date(LayoutBlock.for_text('Autumn 2018'))
+        assert semantic_date.year_span == NonWhitespaceSpan(6, 10)
+
+    def test_should_give_where_the_year_is_set_before_a_letter(self):
+        semantic_date = parse_date(LayoutBlock.for_text('2016b'))
+        assert semantic_date.year_span == NonWhitespaceSpan(0, 4)
+
+    def test_should_give_no_year_span_without_a_year(self):
+        assert parse_date(LayoutBlock.for_text('xyz')).year_span is None
 
     def test_should_parse_four_digit_year_in_iso_date(self):
         semantic_date = parse_date(LayoutBlock.for_text('1991-01-01'))
@@ -414,6 +484,32 @@ def _get_reference(entity_texts: List[Tuple[str, str]], **kwargs) -> SemanticRef
 
 def _get_doi_values(ref: SemanticReference) -> List[str]:
     return [str(identifier.value) for identifier in ref.iter_by_type(SemanticExternalIdentifier)]
+
+
+class TestCitationSemanticExtractorPageRangeSplitAtTheDash:
+    def _page_ranges(self, entity_tokens) -> list:
+        ref = next(iter(CitationSemanticExtractor().iter_semantic_content_for_entity_blocks(
+            [('<title>', LayoutBlock.for_text('Ferns')), *entity_tokens]
+        )))
+        assert isinstance(ref, SemanticReference)
+        return [
+            (page_range.from_page, page_range.to_page)
+            for page_range in ref.iter_by_type(SemanticPageRange)
+        ]
+
+    def test_should_join_two_page_spans_with_a_dash_between_them(self):
+        assert self._page_ranges([
+            ('<pages>', LayoutBlock.for_text('1234')),
+            ('O', LayoutBlock.for_text('\u2013')),
+            ('<pages>', LayoutBlock.for_text('56'))
+        ]) == [('1234', '1256')]
+
+    def test_should_keep_two_page_spans_with_other_text_between_them_apart(self):
+        assert self._page_ranges([
+            ('<pages>', LayoutBlock.for_text('12')),
+            ('O', LayoutBlock.for_text(', and')),
+            ('<pages>', LayoutBlock.for_text('34'))
+        ]) == [(None, None), (None, None)]
 
 
 class TestCitationSemanticExtractorTitlesAndDois:
