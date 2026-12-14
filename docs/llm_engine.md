@@ -42,7 +42,7 @@ reference_segmenter:
   task: 'reference_segmenter'      # selects the prompt and the feature layout
   response_shape: 'lines'          # line numbers where each reference begins
   model: 'qwen/qwen3.5-9b'
-  provider: 'venice'               # pinned; routing fails closed without a match
+  provider: 'together'             # pinned; routing fails closed without a match
   prompt_version: 'lines-v1'       # sciencebeam_parser/models/llm/prompts/<task>/<version>.md
   reasoning_enabled: false         # models that think by default must be told not to
 citation:
@@ -50,7 +50,7 @@ citation:
   task: 'citation'
   response_shape: 'values'         # field values, located back in the token sequence
   model: 'qwen/qwen3.5-9b'
-  provider: 'siliconflow'
+  provider: 'together'
   prompt_version: 'values-v1'
   reasoning_enabled: false
 segmentation:
@@ -333,7 +333,7 @@ is unaffected.
   "peak_output_tokens": 1240,
   "cost_credits": 0.0071,
   "models": ["qwen/qwen3.5-9b"],
-  "providers": ["SiliconFlow"],
+  "providers": ["Together"],
   "by_task": {"citation": {"calls": 8, "...": "..."}}
 }
 ```
@@ -485,21 +485,13 @@ accidentally warm is cheaper than a cold one and should not be reported as its c
 
 ## Choosing a provider
 
-The same model id served by two providers is not the same service. For
-`qwen/qwen3.5-9b`, measured on 33 references in 4 batches:
-
-| provider | quantisation | seconds | token-acc | reported uptime (30m / 1d) |
-| --- | --- | --- | --- | --- |
-| Venice | fp8 | **12** | 0.860 | 100% / 100% |
-| SiliconFlow | fp8 | 39 | 0.867 | 96% / 99% |
-
-Venice is shipped: 3.3x faster at the same quantisation and price, for a token-accuracy difference
-inside the run-to-run spread.
+The same model id served by two providers is not the same service. `qwen/qwen3.5-9b` is served
+by Together.
 
 `GET /api/v1/models/{author}/{slug}/endpoints` lists the providers for a model with their
-quantisation, pricing and reported uptime, which move over time. Latency and throughput usually come
-back `None` there, and not every provider is reachable under the zero-retention pin, so a candidate
-has to be measured rather than looked up.
+quantisation, pricing and reported uptime, which move over time. Only those also listed by
+`GET /api/v1/endpoints/zdr` are reachable under the zero-retention pin. Latency and throughput
+usually come back `None`, so a candidate has to be measured rather than looked up.
 
 ## CI
 
