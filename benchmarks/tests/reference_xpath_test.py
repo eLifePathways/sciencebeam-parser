@@ -2,11 +2,18 @@ from __future__ import annotations
 
 from io import BytesIO
 
+import pytest
 from lxml import etree
 from sciencebeam_judge.parsing.xml import parse_xml
 
 from benchmarks.judge_setup import prepare_judge
-from benchmarks.reference_xpath import jats_ref_raw_text, ref_first_text, tei_ref_raw_text
+from benchmarks.jats_conversion import checkout_converter
+from benchmarks.reference_xpath import (
+    jats_ref_raw_text,
+    ref_first_text,
+    tei_ref_publication_type,
+    tei_ref_raw_text,
+)
 
 MIXED = (
     "Quill A, Harrow B. Tidal rhythms in imaginary estuaries. J Invented Sci. 2001;3:1-9."
@@ -168,3 +175,53 @@ class TestReferenceYearMapping:
         )
         values = parse_xml(BytesIO(tei), prepare_judge(), fields=["reference_year"])
         assert values["reference_year"] == ["2014", ""]
+
+
+TEI_REFERENCE_SHAPES = {
+    "article": (
+        '<analytic><title level="a" type="main">Tidal rhythms</title></analytic>'
+        '<monogr><title level="j">J Invented Sci</title></monogr>'
+    ),
+    "chapter": (
+        '<analytic><title level="a" type="main">Tidal rhythms</title></analytic>'
+        '<monogr><title level="m">Imaginary Estuaries</title></monogr>'
+    ),
+    "book": '<monogr><title level="m">Imaginary Estuaries</title></monogr>',
+    "title alone": '<monogr><title level="m" type="main">Tidal rhythms</title></monogr>',
+    "no title": '<monogr><imprint><date type="published" when="2001"/></imprint></monogr>',
+}
+
+
+class TestReferenceTypeMapping:
+    @pytest.mark.parametrize("shape,publication_type", [
+        ("article", "journal"),
+        ("chapter", "book"),
+        ("book", "book"),
+        ("title alone", "journal"),
+        ("no title", "journal"),
+    ])
+    def test_should_type_a_tei_reference_by_its_titles(self, shape: str, publication_type: str):
+        values = parse_xml(
+            BytesIO(_tei(f"<biblStruct>{TEI_REFERENCE_SHAPES[shape]}</biblStruct>")),
+            prepare_judge(), fields=["reference_type"]
+        )
+        assert values["reference_type"] == [publication_type]
+
+    @pytest.mark.parametrize("shape", sorted(TEI_REFERENCE_SHAPES))
+    def test_should_type_a_tei_reference_as_the_service_jats_does(self, shape: str):
+        bibl_struct = f"<biblStruct>{TEI_REFERENCE_SHAPES[shape]}</biblStruct>"
+        jats = checkout_converter().get_jats_root(etree.fromstring(_tei(bibl_struct)))
+        assert ref_first_text(
+            jats.find(".//ref"), "./descendant-or-self::*/@publication-type"
+        ) == tei_ref_publication_type(etree.fromstring(bibl_struct))
+
+    def test_should_take_an_element_citation_type_beside_an_untyped_mixed_citation(self):
+        jats = (
+            "<article><back><ref-list>"
+            f"<ref><mixed-citation>{MIXED}</mixed-citation>"
+            '<element-citation publication-type="book"/></ref>'
+            "<ref><mixed-citation>Imaginary Press</mixed-citation></ref>"
+            "</ref-list></back></article>"
+        )
+        values = parse_xml(BytesIO(jats.encode()), prepare_judge(), fields=["reference_type"])
+        assert values["reference_type"] == ["book", ""]

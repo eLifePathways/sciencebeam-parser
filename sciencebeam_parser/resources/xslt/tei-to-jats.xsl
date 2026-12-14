@@ -435,9 +435,21 @@
     </ref>
   </xsl:template>
 
+  <!-- a book title makes it a book, a chapter's included; a lone title (`type='main'`) does not -->
+  <xsl:template name="publication-type">
+    <xsl:attribute name="publication-type">
+      <xsl:choose>
+        <xsl:when test="tei:monogr/tei:title[@level='j']">journal</xsl:when>
+        <xsl:when test="tei:monogr/tei:title[@level='m'][not(@type='main')]">book</xsl:when>
+        <xsl:otherwise>journal</xsl:otherwise>
+      </xsl:choose>
+    </xsl:attribute>
+  </xsl:template>
+
   <!-- the parsed parts alone, where the printed reference is not known -->
   <xsl:template name="element-citation">
-    <element-citation publication-type="journal">
+    <element-citation>
+      <xsl:call-template name="publication-type"/>
       <xsl:if test="tei:analytic/tei:author/tei:persName">
         <person-group person-group-type="author">
           <xsl:apply-templates select="tei:analytic/tei:author/tei:persName"/>
@@ -593,7 +605,8 @@
     <xsl:variable name="named">
       <xsl:apply-templates select="exsl:node-set($tagged)/node()" mode="cite-names"/>
     </xsl:variable>
-    <mixed-citation publication-type="journal">
+    <mixed-citation>
+      <xsl:call-template name="publication-type"/>
       <xsl:call-template name="cite-person-group">
         <xsl:with-param name="nodes" select="exsl:node-set($named)/node()"/>
       </xsl:call-template>
