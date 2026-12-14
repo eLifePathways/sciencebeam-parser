@@ -9,6 +9,7 @@ import yaml
 from sciencebeam_parser.config.config import AppConfig
 from sciencebeam_parser.models.llm.config import LlmEngineConfig
 from sciencebeam_parser.models.llm.prompt import get_prompt_template
+from sciencebeam_parser.processors.fulltext.config import FullTextProcessorConfig
 
 
 CONFIG_PATH = (
@@ -21,6 +22,16 @@ LLM_MODELS_BY_PROFILE: Dict[str, List[str]] = {
     'llm_citation': ['citation'],
     'llm_references': ['citation', 'reference_segmenter'],
 }
+
+LLM_PROFILES = [
+    'llm_all',
+    'llm_citation',
+    'llm_reference_segmenter',
+    'llm_references',
+    'llm_segmentation',
+]
+
+RECOMMENDED_PROFILE = 'recommended'
 
 SHAPE_BY_TASK = {'reference_segmenter': 'lines', 'citation': 'values'}
 
@@ -42,6 +53,12 @@ def get_shipped_config() -> dict:
 
 def get_resolved_models(profile_name: str) -> dict:
     return AppConfig(get_shipped_config()).resolve_profile(profile_name)['models']
+
+
+def get_fulltext_processor_config(profile_name: str) -> FullTextProcessorConfig:
+    return FullTextProcessorConfig.from_app_config(
+        AppConfig(get_shipped_config()).resolve_profile(profile_name)
+    )
 
 
 class TestShippedDefaults:
@@ -143,16 +160,31 @@ class TestShippedLlmProfiles:
         )
         assert llm_models == expected
 
-    @pytest.mark.parametrize('profile_name', sorted(LLM_MODELS_BY_PROFILE))
-    def test_should_leave_every_other_model_on_the_crf_engine(self, profile_name: str):
+    @pytest.mark.parametrize('profile_name', LLM_PROFILES)
+    def test_should_serve_the_recommended_models_for_every_other_model(self, profile_name: str):
         models = get_resolved_models(profile_name)
-        llm_models = set(LLM_MODELS_BY_PROFILE[profile_name])
-        other_engines = {
-            model_config.get('engine')
-            for name, model_config in models.items()
-            if isinstance(model_config, dict) and name not in llm_models
+        recommended_models = get_resolved_models(RECOMMENDED_PROFILE)
+        llm_models = {
+            name for name, model_config in models.items()
+            if isinstance(model_config, dict) and model_config.get('engine') == 'llm'
         }
-        assert other_engines == {'wapiti'}
+        assert llm_models
+        assert {
+            name: model_config for name, model_config in models.items() if name not in llm_models
+        } == {
+            name: model_config
+            for name, model_config in recommended_models.items() if name not in llm_models
+        }
+
+    @pytest.mark.parametrize('profile_name', LLM_PROFILES)
+    def test_should_process_a_document_as_recommended_does_apart_from_the_noise_filter(
+        self, profile_name: str
+    ):
+        config = get_fulltext_processor_config(profile_name)
+        recommended_config = get_fulltext_processor_config(RECOMMENDED_PROFILE)
+        assert config._replace(  # pylint: disable=protected-access
+            noise_filter=recommended_config.noise_filter
+        ) == recommended_config
 
     @pytest.mark.parametrize('profile_name', sorted(LLM_MODELS_BY_PROFILE))
     def test_should_ask_every_shipped_model_not_to_reason(self, profile_name: str):

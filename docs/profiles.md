@@ -192,7 +192,7 @@ The text comes from the profile itself:
 profiles:
   llm_references:
     label: 'LLM references'
-    description: 'GROBID with both reference models served by an LLM. Needs an API key.'
+    description: 'The recommended models with both reference models served by an LLM. Needs an API key.'
     sequence_models: llm_references
 ```
 
