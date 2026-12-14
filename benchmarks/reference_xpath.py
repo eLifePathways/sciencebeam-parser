@@ -8,7 +8,7 @@ from typing import List, Optional
 
 from lxml import etree as ET
 
-from sciencebeam_judge.utils.xml import get_normalized_text_content
+from sciencebeam_judge.utils.xml import get_normalized_text_content, normalized_whitespace
 
 from benchmarks.affiliation_xpath import without_labels
 
@@ -39,8 +39,30 @@ def fn_tei_ref_raw_text(_, nodes: List[ET.ElementBase]) -> List[str]:
     return [tei_ref_raw_text(node) for node in nodes]
 
 
+def _text_of(match) -> str:
+    if isinstance(match, str):
+        return normalized_whitespace(match).strip()
+    return get_normalized_text_content(match)
+
+
+def ref_first_text(ref: ET.ElementBase, expression: str) -> str:
+    """The first match in the reference's `mixed-citation`, or in the whole reference where
+    that has none."""
+    mixed_citation = ref.find(MIXED_CITATION)
+    for node in ([mixed_citation] if mixed_citation is not None else []) + [ref]:
+        matches = node.xpath(expression)
+        if matches:
+            return _text_of(matches[0])
+    return ""
+
+
+def fn_ref_first_text(_, nodes: List[ET.ElementBase], expression: str) -> List[str]:
+    return [ref_first_text(node, expression) for node in nodes]
+
+
 def register_reference_functions(ns: Optional[ET.FunctionNamespace] = None) -> None:
     if ns is None:
         ns = ET.FunctionNamespace(None)
     ns["jats-ref-raw-text"] = fn_jats_ref_raw_text
     ns["tei-ref-raw-text"] = fn_tei_ref_raw_text
+    ns["ref-first-text"] = fn_ref_first_text

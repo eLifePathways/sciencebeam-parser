@@ -6,7 +6,7 @@ from lxml import etree
 from sciencebeam_judge.parsing.xml import parse_xml
 
 from benchmarks.judge_setup import prepare_judge
-from benchmarks.reference_xpath import jats_ref_raw_text, tei_ref_raw_text
+from benchmarks.reference_xpath import jats_ref_raw_text, ref_first_text, tei_ref_raw_text
 
 MIXED = (
     "Quill A, Harrow B. Tidal rhythms in imaginary estuaries. J Invented Sci. 2001;3:1-9."
@@ -114,3 +114,47 @@ class TestReferencePairingTextMapping:
         )
         values = parse_xml(BytesIO(jats.encode()), prepare_judge(), fields=["reference_issue"])
         assert values["reference_issue"] == ["4", ""]
+
+
+class TestRefFirstText:
+    def test_should_take_the_publication_year_rather_than_join_the_access_year(self):
+        ref = _ref(
+            "<mixed-citation>Quill A. <year>2009</year>. Tidal rhythms online. "
+            "Accessed 13 May <year>2011</year>.</mixed-citation>"
+        )
+        assert ref_first_text(ref, ".//year") == "2009"
+
+    def test_should_prefer_the_mixed_citation_over_an_element_citation_before_it(self):
+        ref = _ref(
+            "<element-citation><year>2002</year></element-citation>"
+            "<mixed-citation>Quill A. <year>2001</year>.</mixed-citation>"
+        )
+        assert ref_first_text(ref, ".//year") == "2001"
+
+    def test_should_look_beyond_a_mixed_citation_without_a_match(self):
+        ref = _ref(
+            "<mixed-citation>Quill A. Tidal rhythms.</mixed-citation>"
+            "<element-citation><year>2001</year></element-citation>"
+        )
+        assert ref_first_text(ref, ".//year") == "2001"
+
+    def test_should_take_an_attribute(self):
+        bibl = etree.fromstring(
+            '<biblStruct><monogr><imprint><date type="published" when="2001"/>'
+            '<date type="published" when="2002"/></imprint></monogr></biblStruct>'
+        )
+        assert ref_first_text(bibl, './/date[@type="published"]/@when') == "2001"
+
+    def test_should_give_an_empty_value_without_a_match(self):
+        assert ref_first_text(_ref("<mixed-citation>Quill A.</mixed-citation>"), ".//year") == ""
+
+    def test_should_give_one_year_per_jats_reference_in_the_mapping(self):
+        jats = (
+            "<article><back><ref-list>"
+            "<ref><mixed-citation><year>2013</year>. J. 13, <year>2013</year>."
+            "</mixed-citation></ref>"
+            "<ref><mixed-citation>Imaginary Press</mixed-citation></ref>"
+            "</ref-list></back></article>"
+        )
+        values = parse_xml(BytesIO(jats.encode()), prepare_judge(), fields=["reference_year"])
+        assert values["reference_year"] == ["2013", ""]
