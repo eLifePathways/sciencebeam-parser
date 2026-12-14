@@ -411,16 +411,6 @@ jobs:
             docker run -d --name sciencebeam-parser-port -p 8080:8070 alpine/socat:1.8.1.1 \
               TCP-LISTEN:8070,fork,reuseaddr TCP:sciencebeam-parser:8070
             docker network connect sciencebeam-parser-offline sciencebeam-parser-port
-            if docker exec sciencebeam-parser python -c \
-                "import socket; socket.create_connection(('huggingface.co', 443), timeout=10)"; then
-              echo "::error::The offline parser reached huggingface.co"
-              exit 1
-            fi
-            if docker exec sciencebeam-parser touch /home/sciencebeam/.cache/write-check; then
-              echo "::error::The offline parser could write to its home directory"
-              exit 1
-            fi
-            echo "Checked: the parser cannot reach huggingface.co or write to its home directory." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Wait for parser
@@ -439,6 +429,29 @@ jobs:
           echo "For an llm profile, PRELOAD_ON_STARTUP validates the endpoint and" >&2
           echo "model id at startup, so a missing OPENROUTER_API_KEY fails here." >&2
           exit 1
+
+      # Each check exits 0 only on the refusal it expects, so a parser that is
+      # not running fails it rather than passing it.
+      - name: Check the parser cannot reach out or write
+        if: ${{ steps.offline.outputs.value == 'true' && !contains(steps.*.outcome, 'failure') }}
+        continue-on-error: ${{ env.BENCHMARK_FAILURE_IS_WARNING == 'true' }}
+        run: |
+          docker exec sciencebeam-parser python -c "
+          import socket, sys
+          try:
+              socket.create_connection(('huggingface.co', 443), timeout=10)
+          except OSError as error:
+              print('cannot reach huggingface.co:', error)
+              sys.exit(0)
+          sys.exit('reached huggingface.co')
+          "
+          docker exec sciencebeam-parser sh -c '
+          if touch /home/sciencebeam/.cache/write-check 2>/dev/null; then
+              echo "could write to the home directory"; exit 1
+          fi
+          echo "cannot write to the home directory"
+          '
+          echo "Checked: the parser cannot reach huggingface.co or write to its home directory." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run benchmark
         id: run_benchmark
