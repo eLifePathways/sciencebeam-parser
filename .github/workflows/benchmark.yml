@@ -388,8 +388,8 @@ jobs:
             RUN_ARGS=(
               --network sciencebeam-parser-offline
               --read-only
-              --tmpfs /tmp:exec
-              --tmpfs /opt/sciencebeam_parser/logs
+              --tmpfs /tmp:exec,mode=1777
+              --tmpfs /opt/sciencebeam_parser/logs:mode=1777
             )
           fi
           PROFILE_ENV=()
