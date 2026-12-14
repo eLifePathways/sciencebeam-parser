@@ -408,6 +408,16 @@ jobs:
             docker run -d --name sciencebeam-parser-port -p 8080:8070 alpine/socat:1.8.1.1 \
               TCP-LISTEN:8070,fork,reuseaddr TCP:sciencebeam-parser:8070
             docker network connect sciencebeam-parser-offline sciencebeam-parser-port
+            if docker exec sciencebeam-parser python -c \
+                "import socket; socket.create_connection(('huggingface.co', 443), timeout=10)"; then
+              echo "::error::The offline parser reached huggingface.co"
+              exit 1
+            fi
+            if docker exec sciencebeam-parser touch /home/sciencebeam/.cache/write-check; then
+              echo "::error::The offline parser could write to its home directory"
+              exit 1
+            fi
+            echo "The parser ran with no network and a read-only filesystem." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Wait for parser
