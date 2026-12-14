@@ -37,7 +37,7 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticTitle,
     SemanticVolume
 )
-from sciencebeam_parser.models.citation.extract import parse_date, parse_page_range
+from sciencebeam_parser.models.citation.extract import parse_date, parse_page_range, parse_pubnum
 from sciencebeam_parser.document.tei.author import (
     get_tei_affiliation_for_semantic_affiliation_address_element
 )
@@ -2100,6 +2100,32 @@ class TestTeiToJatsXslt:
                 parse_page_range(LayoutBlock.for_text('1234-56')), _text(SemanticNote, '.')
             ))
             assert citation.endswith('<fpage>1234</fpage>-<lpage>56</lpage>.</mixed-citation>')
+
+        def test_should_write_a_doi_not_set_in_the_reference_after_it(
+            self, tei_to_jats_xslt_fn
+        ):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _set_reference(
+                'Ferns. Publisher Full Text',
+                _text(SemanticTitle, 'Ferns'), _text(SemanticNote, '. Publisher Full Text'),
+                SemanticExternalIdentifier(
+                    layout_block=LayoutBlock.for_text('Publisher Full Text'),
+                    value='10.1234/fern',
+                    external_identifier_type=SemanticExternalIdentifierTypes.DOI
+                )
+            )) == (
+                '<article-title>Ferns</article-title>. Publisher Full Text'
+                ' <pub-id pub-id-type="doi">10.1234/fern</pub-id></mixed-citation>'
+            )
+
+        def test_should_write_a_doi_set_in_the_reference_once(self, tei_to_jats_xslt_fn):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _set_reference(
+                'Ferns. doi: 10.1234/fern',
+                _text(SemanticTitle, 'Ferns'), _text(SemanticNote, '.'),
+                parse_pubnum(LayoutBlock.for_text('doi: 10.1234/fern'))
+            )) == (
+                '<article-title>Ferns</article-title>.'
+                ' doi: <pub-id pub-id-type="doi">10.1234/fern</pub-id></mixed-citation>'
+            )
 
     class TestPublicationType:
         @pytest.mark.parametrize('children,publication_type', [

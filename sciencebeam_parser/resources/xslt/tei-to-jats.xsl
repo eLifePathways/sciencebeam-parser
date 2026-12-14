@@ -548,6 +548,11 @@
     <mixed-citation>
       <xsl:call-template name="publication-type"/>
       <xsl:apply-templates select="tei:note[@type='raw_reference']/node()" mode="cite"/>
+      <xsl:variable name="doi" select="(tei:analytic | tei:monogr)/tei:idno[@type='DOI']"/>
+      <xsl:if test="$doi and not(tei:note[@type='raw_reference']//tei:seg[@type='doi'])">
+        <xsl:text> </xsl:text>
+        <pub-id pub-id-type="doi"><xsl:value-of select="$doi"/></pub-id>
+      </xsl:if>
     </mixed-citation>
   </xsl:template>
 
