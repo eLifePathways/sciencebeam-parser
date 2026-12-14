@@ -35,6 +35,7 @@ from benchmarks.gold_presence import (
     summarise_gold_presence,
 )
 from benchmarks.judge_setup import prepare_judge
+from benchmarks.paired_scoring import iter_score_paired_fields
 from benchmarks.compute_cost import aggregate_cost
 from benchmarks.llm_usage import aggregate_llm_usage, read_manifest_entries
 from benchmarks.prediction_files import (
@@ -63,24 +64,30 @@ def _score_pair(  # pylint: disable=too-many-arguments,too-many-positional-argum
     scoring_types_by_field_map: Optional[Dict[str, List[str]]] = None,
     field_sources: Optional[Dict[str, Tuple[str, str]]] = None,
     lower_case_fields: Optional[Set[str]] = None,
+    field_pair_by: Optional[Dict[str, str]] = None,
 ) -> List[dict]:
     # A link between two values is not something the judge's mapping can select, so the
     # field is scored apart from the ones it reads.
-    judge_field_names = [f for f in field_names if f != AFFILIATION_LINKED_FIELD]
+    value_field_names = [f for f in field_names if f != AFFILIATION_LINKED_FIELD]
+    pair_by = {
+        field: pair_field for field, pair_field in (field_pair_by or {}).items()
+        if field in value_field_names
+    }
+    judge_field_names = [f for f in value_field_names if f not in pair_by]
     sources = field_sources or {}
     source_names = sorted({
-        name for field in judge_field_names for name in sources.get(field, (field, field))
-    })
+        name for field in value_field_names for name in sources.get(field, (field, field))
+    } | set(pair_by.values()))
     gold_values = parse_xml(BytesIO(gold_xml), xml_mapping, fields=source_names)
     predicted_values = parse_xml(BytesIO(pred_xml), xml_mapping, fields=source_names)
     expected = {
         field: gold_values[sources.get(field, (field, field))[0]]
-        for field in judge_field_names
+        for field in value_field_names
         if sources.get(field, (field, field))[0] in gold_values
     }
     actual = {
         field: predicted_values[sources.get(field, (field, field))[1]]
-        for field in judge_field_names
+        for field in value_field_names
         if sources.get(field, (field, field))[1] in predicted_values
     }
     if lower_case_fields:
@@ -94,6 +101,14 @@ def _score_pair(  # pylint: disable=too-many-arguments,too-many-positional-argum
             scoring_types_by_field_map=scoring_types_by_field_map,
         )
     )
+    if pair_by:
+        doc_scores += list(iter_score_paired_fields(
+            {**expected, **{name: gold_values.get(name, []) for name in pair_by.values()}},
+            {**actual, **{name: predicted_values.get(name, []) for name in pair_by.values()}},
+            field_pair_by=pair_by,
+            scoring_types_by_field_map=scoring_types_by_field_map or {},
+            measures=measures,
+        ))
     if AFFILIATION_LINKED_FIELD in field_names:
         doc_scores += score_linked_affiliations(gold_xml, pred_xml, measures)
     return doc_scores
@@ -136,6 +151,18 @@ def _build_field_sources(
             per_field.get(field, {}).get("actual", field),
         )
         for field in field_names
+    }
+
+
+def _build_field_pair_by(
+    field_names: List[str],
+    per_field: Dict[str, dict],
+) -> Dict[str, str]:
+    """The field each paired field pairs its items through."""
+    return {
+        field: per_field[field]["pair_by"]
+        for field in field_names
+        if per_field.get(field, {}).get("pair_by")
     }
 
 
@@ -296,6 +323,7 @@ def _score_corpus(  # pylint: disable=too-many-locals
     record_ids: Optional[Collection[str]] = None,
     scored: Optional[List[str]] = None,
     prediction_format: Optional[str] = None,
+    field_pair_by: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     pred_dir = run_dir / "predictions" / corpus
     scores_dir = run_dir / "scores" / corpus
@@ -326,6 +354,7 @@ def _score_corpus(  # pylint: disable=too-many-locals
                 scoring_types_by_field_map=scoring_types_by_field_map,
                 field_sources=field_sources,
                 lower_case_fields=lower_case_fields,
+                field_pair_by=field_pair_by,
             )
         except Exception as exc:  # pylint: disable=broad-exception-caught
             LOGGER.warning("Scoring failed for %s/%s: %s", corpus, record_id, exc)
@@ -601,6 +630,7 @@ def run_score(  # pylint: disable=too-many-locals,too-many-arguments,too-many-po
     field_scoring_types = _build_field_scoring_types(field_names, default_type, per_field_cfg)
     field_sources = _build_field_sources(field_names, per_field_cfg)
     lower_case_fields = _build_lower_case_fields(field_names, per_field_cfg)
+    field_pair_by = _build_field_pair_by(field_names, per_field_cfg)
     all_measures = list(dict.fromkeys(m for methods in field_measures.values() for m in methods))
 
     run_record = None
@@ -648,7 +678,7 @@ def run_score(  # pylint: disable=too-many-locals,too-many-arguments,too-many-po
         corpus_results[corpus] = _score_corpus(
             corpus, data_dir / split, run_dir, field_names, all_measures, field_measures,
             field_scoring_types, field_sources, lower_case_fields, xml_mapping,
-            wanted, scored_documents[corpus], prediction_format,
+            wanted, scored_documents[corpus], prediction_format, field_pair_by,
         )
     scored_format = prediction_format or _only_format(run_dir, corpora)
 

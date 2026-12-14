@@ -13,6 +13,7 @@ from sciencebeam_judge.utils.xml import get_normalized_text_content
 from benchmarks.affiliation_xpath import without_labels
 
 MIXED_CITATION = ".//mixed-citation"
+RAW_REFERENCE = 'note[@type="raw_reference"]'
 
 
 def jats_ref_raw_text(ref: ET.ElementBase) -> str:
@@ -27,7 +28,19 @@ def fn_jats_ref_raw_text(_, nodes: List[ET.ElementBase]) -> List[str]:
     return [jats_ref_raw_text(node) for node in nodes]
 
 
+def tei_ref_raw_text(bibl_struct: ET.ElementBase) -> str:
+    """The reference's `raw_reference` note where it has one, otherwise its own text."""
+    raw_reference = bibl_struct.find(RAW_REFERENCE)
+    node = raw_reference if raw_reference is not None else bibl_struct
+    return get_normalized_text_content(node)
+
+
+def fn_tei_ref_raw_text(_, nodes: List[ET.ElementBase]) -> List[str]:
+    return [tei_ref_raw_text(node) for node in nodes]
+
+
 def register_reference_functions(ns: Optional[ET.FunctionNamespace] = None) -> None:
     if ns is None:
         ns = ET.FunctionNamespace(None)
     ns["jats-ref-raw-text"] = fn_jats_ref_raw_text
+    ns["tei-ref-raw-text"] = fn_tei_ref_raw_text

@@ -210,6 +210,9 @@ fields:
   - reference_doi
   - reference_fpage
   - reference_lpage
+  - reference_volume
+  - reference_issue
+  - reference_year
 
 scoring:
   # What each scoring type and field means is in docs/benchmarks.md.
@@ -307,11 +310,25 @@ scoring:
     reference_doi:
       type: partial_ulist
     reference_fpage:
-      methods: [exact, levenshtein]
-      type: partial_list
+      type: string
+      pair_by: reference_pairing_text
+      methods: [exact]
     reference_lpage:
-      methods: [exact, levenshtein]
-      type: partial_list
+      type: string
+      pair_by: reference_pairing_text
+      methods: [exact]
+    reference_volume:
+      type: string
+      pair_by: reference_pairing_text
+      methods: [exact]
+    reference_issue:
+      type: string
+      pair_by: reference_pairing_text
+      methods: [exact]
+    reference_year:
+      type: string
+      pair_by: reference_pairing_text
+      methods: [exact]
 
 baselines:
   - tool: grobid

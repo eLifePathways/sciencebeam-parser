@@ -52,6 +52,7 @@ benchmark = [
     "numpy>=1.26",
     "pyarrow>=18",
     "sciencebeam-judge>=0.0.26",
+    "scipy>=1.11",
 ]
 dev = [
     "flake8>=4.0.1",
