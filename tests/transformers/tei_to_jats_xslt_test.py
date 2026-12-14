@@ -1918,6 +1918,34 @@ class TestTeiToJatsXslt:
                 '<source>A Journal</source> <volume>12</volume>.</mixed-citation>'
             )
 
+    class TestPublicationType:
+        @pytest.mark.parametrize('children,publication_type', [
+            ([
+                TEI_E.analytic(TEI_E.title('Ferns', level='a', type='main')),
+                TEI_E.monogr(TEI_E.title('J Ferns', level='j'))
+            ], 'journal'),
+            ([
+                TEI_E.analytic(TEI_E.title('Ferns', level='a', type='main')),
+                TEI_E.monogr(TEI_E.title('A Field Guide', level='m'))
+            ], 'book'),
+            ([TEI_E.monogr(TEI_E.title('A Field Guide', level='m'))], 'book'),
+            ([TEI_E.monogr(TEI_E.title('Ferns', level='m', type='main'))], 'journal'),
+            ([TEI_E.monogr(TEI_E.imprint(TEI_E.date('2019')))], 'journal'),
+        ])
+        @pytest.mark.parametrize('with_raw_reference', [True, False])
+        def test_should_type_the_reference_by_its_titles(
+            self, tei_to_jats_xslt_fn, children, publication_type: str,
+            with_raw_reference: bool
+        ):
+            bibl_struct = (
+                _printed_reference('Ferns. A Field Guide. J Ferns. 2019.', *children)
+                if with_raw_reference
+                else TEI_E.biblStruct(*children)
+            )
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(references=[bibl_struct])))
+            citation = _get_item(jats, 'back/ref-list/ref/*')
+            assert citation.attrib['publication-type'] == publication_type
+
     class TestReferences:
         def test_should_convert_single_reference(self, tei_to_jats_xslt_fn):
             jats = etree.fromstring(tei_to_jats_xslt_fn(
