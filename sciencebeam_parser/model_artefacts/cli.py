@@ -30,9 +30,25 @@ LOGGER = logging.getLogger(__name__)
 WAPITI_MODEL_FILE_NAMES = ('model.wapiti.gz', 'model.wapiti')
 
 
+# fetched at runtime with credentials the image build does not have
+CREDENTIALED_LOCATION_PREFIXES = ('gs://',)
+
+
+def has_model_behind_credentials(config: AppConfig) -> bool:
+    return any(
+        str(model_config.get('path') or '').startswith(CREDENTIALED_LOCATION_PREFIXES)
+        for model_config in config['models'].values()
+    )
+
+
 def get_image_profile_names(base_config: AppConfig) -> List[str]:
+    """The selectable profiles whose models the image can carry."""
     config = get_app_config(base_config)
-    return get_selectable_profile_names(config, get_default_profile_name(base_config))
+    return [
+        name
+        for name in get_selectable_profile_names(config, get_default_profile_name(base_config))
+        if not has_model_behind_credentials(base_config.resolve_profile(name))
+    ]
 
 
 def get_file_entry(urls: Sequence[str], auto_uncompress: bool = True) -> dict:
@@ -174,7 +190,7 @@ def warm():
     """Loads every model of every selectable profile, which builds what is built on first use."""
     base_config = get_base_app_config()
     parser = ScienceBeamParser.from_config(get_app_config(base_config), base_config=base_config)
-    for profile_name in parser.profile_registry.get_available_profile_names():
+    for profile_name in get_image_profile_names(base_config):
         LOGGER.info('warming profile: %r', profile_name)
         parser.profile_registry.get_bundle(profile_name).preload()
 
@@ -201,6 +217,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         'list', help='write the artefacts the selectable profiles fetch, as JSON'
     )
     list_parser.add_argument('--output', required=True)
+    subparsers.add_parser('profiles', help='print the profiles whose models are in the image')
     warm_parser = subparsers.add_parser('warm')
     warm_parser.add_argument('--artefacts-dir')
     warm_output_group = warm_parser.add_mutually_exclusive_group()
@@ -224,6 +241,8 @@ def main(argv: Optional[Sequence[str]] = None):
     args = parse_args(argv)
     if args.command == 'list':
         write_artefact_list(args.output)
+    elif args.command == 'profiles':
+        print('\n'.join(get_image_profile_names(get_base_app_config())))
     elif args.written_files_dir:
         warm_and_copy_written_files(args.artefacts_dir, args.written_files_dir)
     elif args.fail_if_written:

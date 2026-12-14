@@ -9,6 +9,7 @@ from sciencebeam_parser.model_artefacts.cli import (
     ArtefactsWrittenError,
     copy_files_changed_since,
     get_artefact_entries,
+    get_image_profile_names,
     get_licence_entries,
     iter_cv_model_entries,
     iter_sequence_model_entries,
@@ -118,6 +119,15 @@ class TestGetArtefactEntries:
         )
         with pytest.raises(ValueError, match='pdfalto'):
             get_artefact_entries(base_config, [])
+
+
+class TestGetImageProfileNames:
+    def test_should_leave_out_a_profile_with_a_model_behind_credentials(self):
+        base_config = get_base_config_with_profiles({
+            'profile1': {'models': {'header': DELFT_HEADER_MODEL}},
+            'profile2': {'models': {'header': {'path': 'gs://bucket1/header-model1'}}}
+        }, selectable_profiles=['profile1', 'profile2'])
+        assert get_image_profile_names(base_config) == ['profile1']
 
 
 class TestIterSequenceModelEntries:
