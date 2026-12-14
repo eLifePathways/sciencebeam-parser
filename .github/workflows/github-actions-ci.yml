@@ -52,6 +52,7 @@ jobs:
           TAG_LINES="${TAG_LINES}sciencebeam-parser-dev.tags=${IMAGE_NAME}:${IMAGE_TAG}-dev\n"
           TAG_LINES="${TAG_LINES}sciencebeam-parser-dev.tags=${IMAGE_NAME}:latest-dev\n"
           echo -e "tag_lines<<EOF\n${TAG_LINES}EOF" >> $GITHUB_OUTPUT
+          echo "image=${IMAGE_NAME}:${IMAGE_TAG}" >> $GITHUB_OUTPUT
           echo "PYTHON_PACKAGE_VERSION=${PYTHON_PACKAGE_VERSION}"
           echo "python_package_version=${PYTHON_PACKAGE_VERSION}" >> $GITHUB_OUTPUT
 
@@ -90,6 +91,13 @@ jobs:
             sciencebeam-parser.cache-to=type=registry,ref=ghcr.io/elifepathways/sciencebeam-parser_unstable:buildcache-runtime,mode=max
           push: false
           load: false
+
+      - name: Report the runtime image size
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        env:
+          IMAGE: ${{ steps.set_tags.outputs.image }}
+        run: ./scripts/dev/report-image-size.sh "${IMAGE}" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: List dist-export contents
         run: ls -R -l ./dist-export
