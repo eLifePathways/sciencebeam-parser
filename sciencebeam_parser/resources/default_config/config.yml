@@ -354,7 +354,7 @@ sequence_model_profiles:
       task: 'reference_segmenter'
       response_shape: 'lines'
       model: 'qwen/qwen3.5-9b'
-      provider: 'venice'
+      provider: 'together'
       prompt_version: 'lines-v2'
       reasoning_enabled: false
   llm_citation:
@@ -365,12 +365,7 @@ sequence_model_profiles:
       feature_flavour: 'sciencebeam'
       response_shape: 'values'
       model: 'qwen/qwen3.5-9b'
-      # Venice over SiliconFlow on measurement, not preference: 33 references in
-      # 4 batches took 12s against 39s, at the same fp8 quantisation and price,
-      # and 100% reported uptime against 96%. It costs about 0.007 token accuracy
-      # (0.860 against 0.867), which is inside the run-to-run spread of most
-      # things measured here, and latency has been the binding constraint.
-      provider: 'venice'
+      provider: 'together'
       prompt_version: 'values-v3'
       reasoning_enabled: false
       # References of a document arrive in one call to the engine, which sends
