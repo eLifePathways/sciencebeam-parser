@@ -283,11 +283,14 @@ jobs:
             ${{ steps.image_tag.outputs.value }} \
             python -m sciencebeam_parser.model_artefacts.cli profiles)
           if grep -qxF "${BENCHMARK_PROFILE}" <<< "${IMAGE_PROFILES}"; then
-            echo "::notice::${BENCHMARK_PROFILE} runs offline, with a read-only filesystem"
+            MESSAGE="The parser runs with no network and a read-only filesystem: the image carries this profile's models."
             echo "value=true" >> "$GITHUB_OUTPUT"
           else
+            MESSAGE="The parser runs with a network and a writable filesystem: the image does not carry this profile's models."
             echo "value=false" >> "$GITHUB_OUTPUT"
           fi
+          echo "::notice::${MESSAGE}"
+          echo "${MESSAGE}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Checkout predictions repo
         id: checkout_predictions
@@ -417,7 +420,7 @@ jobs:
               echo "::error::The offline parser could write to its home directory"
               exit 1
             fi
-            echo "The parser ran with no network and a read-only filesystem." >> "$GITHUB_STEP_SUMMARY"
+            echo "Checked: the parser cannot reach huggingface.co or write to its home directory." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Wait for parser
