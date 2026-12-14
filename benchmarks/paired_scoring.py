@@ -9,7 +9,10 @@ from scipy.optimize import linear_sum_assignment
 
 from sciencebeam_judge.evaluation.document_scoring import DocumentScoringProps
 from sciencebeam_judge.evaluation.normalization import normalize_whitespace
-from sciencebeam_judge.evaluation.scoring_methods.scoring_methods import get_scoring_method
+from sciencebeam_judge.evaluation.scoring_methods.scoring_methods import (
+    get_scoring_method,
+    levenshtein_score,
+)
 from sciencebeam_judge.evaluation.scoring_types.scoring_type import ScoringType
 from sciencebeam_judge.evaluation.scoring_types.scoring_types import resolve_scoring_type
 
@@ -40,19 +43,19 @@ def combine_pair_scores(pair_scores: Sequence[Dict[str, Any]]) -> Dict[str, Any]
     return combined
 
 
-def _similarity(expected_text: str, actual_text: str) -> float:
-    method = get_scoring_method(PAIRING_METHOD)
-    return method.scoring_fn(
-        method.preprocessing_fn(normalize_whitespace(expected_text)),
-        method.preprocessing_fn(normalize_whitespace(actual_text)),
-    )
+def _comparable_texts(texts: Sequence[str]) -> List[str]:
+    preprocess = get_scoring_method(PAIRING_METHOD).preprocessing_fn
+    return [preprocess(normalize_whitespace(text)) for text in texts]
 
 
 def similarity_matrix(
     expected_texts: Sequence[str], actual_texts: Sequence[str]
 ) -> np.ndarray:
+    """The `edit_sim` of every expected text against every actual one."""
+    expected_comparable = _comparable_texts(expected_texts)
+    actual_comparable = _comparable_texts(actual_texts)
     return np.array(
-        [[_similarity(e, a) for a in actual_texts] for e in expected_texts],
+        [[levenshtein_score(e, a) for a in actual_comparable] for e in expected_comparable],
         dtype=float,
     ).reshape(len(expected_texts), len(actual_texts))
 
@@ -154,11 +157,11 @@ def iter_score_paired_fields(  # pylint: disable=too-many-arguments,too-many-pos
         actual_texts = actual.get(pair_by, [])
         _check_aligned(field, expected[field], pair_by, expected_texts)
         _check_aligned(field, actual.get(field, []), pair_by, actual_texts)
-        if pair_by not in pairings:
+        if pair_by not in pairings and any(_as_values(value) for value in expected[field]):
             pairings[pair_by] = pair_one_to_one(expected_texts, actual_texts)
         for scoring_type_name in scoring_types_by_field_map.get(field, ["string"]):
             scores = score_paired_values(
-                expected[field], actual.get(field, []), pairings[pair_by],
+                expected[field], actual.get(field, []), pairings.get(pair_by, {}),
                 resolve_scoring_type(scoring_type_name),
                 measures=measures, include_values=include_values,
             )

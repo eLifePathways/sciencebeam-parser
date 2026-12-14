@@ -103,6 +103,16 @@ class TestIterScorePairedFields:
             )
         assert pair.call_count == 1
 
+    def test_should_not_pair_where_no_gold_reference_gives_a_value(self):
+        with patch.object(
+            paired_scoring, "pair_one_to_one", wraps=paired_scoring.pair_one_to_one
+        ) as pair:
+            counts = _counts(
+                {"text": [TIDAL], "fpage": [""]}, {"text": [TIDAL], "fpage": ["1"]}
+            )
+        assert pair.call_count == 0
+        assert counts["fpage"] == (0, 0, 0)
+
     def test_should_refuse_a_field_that_is_not_one_value_per_reference(self):
         with pytest.raises(ValueError):
             _counts(
