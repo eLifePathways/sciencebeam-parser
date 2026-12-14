@@ -28,6 +28,8 @@ from sciencebeam_judge.evaluation.scoring_methods.scoring_methods import get_sco
 from sciencebeam_judge.evaluation.scoring_types.scoring_type import ScoringType
 from sciencebeam_judge.evaluation.scoring_types.string import STRING_SCORING_TYPE
 
+from benchmarks.paired_scoring import combine_pair_scores
+
 MATCHED_PROPERTY_SCORING_TYPE_NAME = "matched_property"
 
 # The mapping puts this between a value's property and its text. U+2063 is a formatting
@@ -82,32 +84,6 @@ def iter_matched_properties(
     return matched
 
 
-# Counts to add up across pairs, rather than take from the last of them. `score` is
-# averaged instead, and the booleans are true where any pair is true.
-SUMMED_KEYS = (
-    "true_positive", "true_negative", "false_positive", "false_negative",
-    "binary_expected", "binary_actual", "sim_sum", "expected_count", "predicted_count",
-)
-
-
-def _combine(pair_scores: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
-    """One score per pair, added up, so a document of three properties is three
-    observations rather than one all-or-nothing comparison."""
-    combined: Dict[str, Any] = {}
-    for key in SUMMED_KEYS:
-        values = [score[key] for score in pair_scores if key in score]
-        if values:
-            combined[key] = sum(values)
-    for key in ("expected_something", "actual_something"):
-        values = [score[key] for score in pair_scores if key in score]
-        if values:
-            combined[key] = any(values)
-    scores = [score["score"] for score in pair_scores if "score" in score]
-    if scores:
-        combined["score"] = sum(scores) / len(scores)
-    return combined
-
-
 class MatchedPropertyScoringType(ScoringType):
     def score(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
@@ -140,7 +116,7 @@ class MatchedPropertyScoringType(ScoringType):
             ).items():
                 pair_scores_by_method.setdefault(method, []).append(score)
         scores = {
-            method: _combine(pair_scores)
+            method: combine_pair_scores(pair_scores)
             for method, pair_scores in pair_scores_by_method.items()
         }
         extra = {

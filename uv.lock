@@ -4110,6 +4110,8 @@ benchmark = [
     { name = "numpy" },
     { name = "pyarrow" },
     { name = "sciencebeam-judge" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
 dev = [
     { name = "flake8" },
@@ -4157,6 +4159,7 @@ benchmark = [
     { name = "numpy", specifier = ">=1.26" },
     { name = "pyarrow", specifier = ">=18" },
     { name = "sciencebeam-judge", specifier = ">=0.0.26" },
+    { name = "scipy", specifier = ">=1.11" },
 ]
 dev = [
     { name = "flake8", specifier = ">=4.0.1" },

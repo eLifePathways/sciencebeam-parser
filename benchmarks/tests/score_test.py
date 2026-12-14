@@ -12,6 +12,7 @@ import yaml
 from benchmarks.judge_setup import prepare_judge
 from benchmarks.report_budget import COMMENT_BUDGET
 from benchmarks.score import (
+    _build_field_pair_by,
     _build_field_sources,
     _doc_scores_from_dict,
     _f1_from_aggregated,
@@ -1258,6 +1259,76 @@ class TestScoringTheDivisionOfTheReferenceList:
         assert scores[("reference_count", "exact")] == (2, 0, 1)
         assert scores[("reference_count_exact", "exact")] == (0, 1, 1)
         assert scores[("reference_text", "levenshtein")] == (1, 1, 1)
+
+
+PAGED_GOLD_JATS = f"""<article><back><ref-list>
+<ref><label>1</label><mixed-citation>Quill A. Tidal rhythms in imaginary estuaries.
+J Invented Sci. <year>2001</year>;<volume>3</volume>(<issue>2</issue>):
+<fpage>1</fpage>-<lpage>9</lpage>.
+</mixed-citation></ref>
+<ref><label>2</label><mixed-citation>{REFERENCE_THREE}</mixed-citation></ref>
+<ref><label>3</label><mixed-citation>Harrow B, Lantern C. Foraging by moonlight in an invented
+marsh. Fict Ecol. <year>2004</year>;<volume>7</volume>:<fpage>10</fpage>-<lpage>19</lpage>.
+</mixed-citation></ref>
+</ref-list></back></article>""".encode()
+
+
+def _tei_paged_reference(raw: str, year: str, volume: str, pages: Tuple[str, str]) -> str:
+    return (
+        f'<biblStruct><monogr><imprint><date type="published" when="{year}"/>'
+        f'<biblScope unit="volume">{volume}</biblScope>'
+        f'<biblScope unit="page" from="{pages[0]}" to="{pages[1]}"/></imprint></monogr>'
+        f'<note type="raw_reference">{raw}</note></biblStruct>'
+    )
+
+
+class TestScoringAReferencesFieldsThroughItsReference:
+    """What the shipped configuration makes of a reference's pages, volume, issue and year
+    in a list cut differently from the gold's."""
+
+    FIELDS = [
+        "reference_fpage", "reference_lpage", "reference_volume", "reference_issue",
+        "reference_year",
+    ]
+
+    def _scores(self, predicted: bytes) -> dict:
+        with open("benchmarks/eval.yml", encoding="utf-8") as config_file:
+            per_field = yaml.safe_load(config_file)["scoring"]["per_field"]
+        doc_scores = _score_pair(
+            PAGED_GOLD_JATS, predicted, self.FIELDS, ["exact"], prepare_judge(),
+            scoring_types_by_field_map={f: [per_field[f]["type"]] for f in self.FIELDS},
+            field_pair_by=_build_field_pair_by(self.FIELDS, per_field),
+        )
+        return {
+            score["field_name"]: (
+                score["match_score"]["true_positive"],
+                score["match_score"]["false_positive"],
+                score["match_score"]["false_negative"],
+            )
+            for score in doc_scores
+        }
+
+    def test_should_score_each_reference_against_its_own_in_another_order(self):
+        predicted = (
+            '<TEI xmlns="http://www.tei-c.org/ns/1.0"><text><back><div><listBibl>'
+            + _tei_paged_reference(REFERENCE_TWO, "2004", "7", ("10", "19"))
+            + _tei_paged_reference(REFERENCE_ONE, "2001", "3", ("1", "9"))
+            + "</listBibl></div></back></text></TEI>"
+        ).encode()
+        scores = self._scores(predicted)
+        assert scores["reference_fpage"] == (2, 0, 0)
+        assert scores["reference_lpage"] == (2, 0, 0)
+        assert scores["reference_volume"] == (2, 0, 0)
+        assert scores["reference_year"] == (2, 0, 0)
+        assert scores["reference_issue"] == (0, 0, 1)
+
+    def test_should_count_a_missed_reference_once_rather_than_shift_those_after_it(self):
+        predicted = (
+            '<TEI xmlns="http://www.tei-c.org/ns/1.0"><text><back><div><listBibl>'
+            + _tei_paged_reference(REFERENCE_TWO, "2004", "7", ("10", "19"))
+            + "</listBibl></div></back></text></TEI>"
+        ).encode()
+        assert self._scores(predicted)["reference_fpage"] == (1, 0, 1)
 
 
 class TestSingleVariantReportBudget:

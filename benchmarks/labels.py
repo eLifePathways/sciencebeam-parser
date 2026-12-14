@@ -58,6 +58,9 @@ FIELD_LABELS: Dict[str, str] = {
     "reference_doi": "Reference DOIs",
     "reference_fpage": "Reference first pages",
     "reference_lpage": "Reference last pages",
+    "reference_volume": "Reference volumes",
+    "reference_issue": "Reference issues",
+    "reference_year": "Reference years",
 }
 
 
