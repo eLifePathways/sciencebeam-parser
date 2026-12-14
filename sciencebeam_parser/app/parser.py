@@ -52,7 +52,10 @@ from sciencebeam_parser.document.tei_document import get_tei_for_semantic_docume
 from sciencebeam_parser.processors.fulltext.models import FullTextModels
 from sciencebeam_parser.transformers.doc_converter_wrapper import DocConverterWrapper
 from sciencebeam_parser.transformers.tei_to_jats import TeiToJatsConverter
-from sciencebeam_parser.utils.download import download_with_zip_path_support
+from sciencebeam_parser.utils.download import (
+    ReadOnlyAwareDownloadManager,
+    download_with_zip_path_support
+)
 from sciencebeam_parser.utils.lazy import LazyLoaded
 from sciencebeam_parser.utils.media_types import (
     MediaTypes
@@ -231,7 +234,7 @@ class ScienceBeamBaseParser:
         selectable_profile_names: Optional[Sequence[str]] = None
     ):
         self.config = config
-        self.download_manager = DownloadManager(
+        self.download_manager = ReadOnlyAwareDownloadManager(
             download_dir=get_download_dir(config)
         )
         # A configured path (local, URL, or `archive.zip!/inner/path`) overrides the

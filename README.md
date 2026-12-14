@@ -370,6 +370,8 @@ docker run --rm \
     ghcr.io/elifepathways/sciencebeam-parser
 ```
 
+The image carries the models of its selectable profiles, so it starts without a network.
+
 The CV (Computer Vision) model finds figures and tables on the rendered page. The `recommended_cv` profile uses it, and a request names it like any other profile:
 
 ```bash

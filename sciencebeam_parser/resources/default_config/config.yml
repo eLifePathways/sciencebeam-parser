@@ -784,6 +784,38 @@ cv_models:
       picture: 'Figure'
       table: 'Table'
 
+# The licence of each source the shipped models and lexicons come from,
+# matched by the start of an artefact's path.
+licences:
+  grobid:
+    licence: 'Apache-2.0'
+    text: 'https://raw.githubusercontent.com/kermitt2/grobid/0.9.1/LICENSE'
+    sources:
+      - 'https://github.com/kermitt2/grobid/'
+      - 'https://raw.githubusercontent.com/kermitt2/grobid/'
+  grobid_hub_models:
+    licence: 'Apache-2.0'
+    # the repos carry no licence at the pinned revisions; GROBID's maintainer confirmed Apache-2.0
+    text: 'https://raw.githubusercontent.com/kermitt2/grobid/0.9.1/LICENSE'
+    sources:
+      - 'hf://sciencialab/'
+  wapiti:
+    licence: 'BSD-2-Clause'
+    text: 'https://raw.githubusercontent.com/kermitt2/Wapiti/a9c25d2bcccd60f1a54a7019689bd5229e866f00/COPYING'
+    sources:
+      - 'https://github.com/kermitt2/Wapiti/'
+  sciencebeam_sequence_models:
+    licence: 'Apache-2.0'
+    text: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/8477352ac0b8c3ae57a7162ce9d6ddb469774269/LICENSE'
+    sources:
+      - 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/'
+  docling_layout_heron:
+    licence: 'Apache-2.0'
+    # the model card declares Apache-2.0 and the repo carries no licence text
+    text: 'https://www.apache.org/licenses/LICENSE-2.0.txt'
+    sources:
+      - 'docling-project/docling-layout-heron/'
+
 ocr_models:
   default:
     engine: 'tesserocr'

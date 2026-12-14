@@ -7,6 +7,7 @@ from sciencebeam_trainer_delft.utils.download_manager import DownloadManager
 
 from sciencebeam_parser.app.context import AppContext
 from sciencebeam_parser.models.model_impl import ModelImpl
+from sciencebeam_parser.utils.download import raising_artefact_not_in_image_when_unwritable
 from sciencebeam_parser.utils.lazy import LazyLoaded
 
 
@@ -35,15 +36,19 @@ class DelftModelImpl(ModelImpl):
         )
 
     def _load_model(self) -> Sequence:
+        download_manager = cast(DownloadManager, self.app_context.download_manager)
         embedding_manager = EmbeddingManager(
             path=REGISTRY_REGISTRY_PATH,
-            download_manager=cast(DownloadManager, self.app_context.download_manager)
+            download_manager=download_manager
         )
         model = Sequence(
             'dummy-model',
             embedding_manager=embedding_manager
         )
-        model.load_from(self.model_url, weight_file=self.weight_file)
+        with raising_artefact_not_in_image_when_unwritable(
+            self.model_url, str(download_manager.download_dir)
+        ):
+            model.load_from(self.model_url, weight_file=self.weight_file)
         LOGGER.info('loaded delft model: %r', self.model_url)
         return model
 
