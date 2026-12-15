@@ -470,29 +470,17 @@ def _is_grobid_header_block_end(
     return line_index == line_count - 1 and token_index == token_count - 1
 
 
-def get_grobid_header_line_status(
-    line_index: int, line_count: int, token_index: int, token_count: int
-) -> str:
-    # GROBID HeaderParser: a block's last token takes LINEEND, even when it is also
-    # its first; any other line of a single token keeps LINESTART.
-    if _is_grobid_header_block_end(line_index, line_count, token_index, token_count):
-        return 'LINEEND'
-    if _is_grobid_header_block_start(line_index, token_index):
-        return 'LINESTART'
-    if token_index == 0:
-        return 'LINESTART'
-    if token_index == token_count - 1:
-        return 'LINEEND'
-    return 'LINEIN'
-
-
 def get_grobid_header_block_status(
     line_index: int, line_count: int, token_index: int, token_count: int
 ) -> str:
-    if _is_grobid_header_block_end(line_index, line_count, token_index, token_count):
-        return 'BLOCKEND'
+    # GROBID HeaderParser, whose line statuses are those of
+    # get_line_status_with_linestart_for_single_token: a block's first token starts it,
+    # and its last ends it, alone on its line too. Since grobidOrg/grobid#1691 a block of
+    # a single token keeps BLOCKSTART (and its last token, when it starts a line, LINESTART).
     if _is_grobid_header_block_start(line_index, token_index):
         return 'BLOCKSTART'
+    if _is_grobid_header_block_end(line_index, line_count, token_index, token_count):
+        return 'BLOCKEND'
     return 'BLOCKIN'
 
 
@@ -840,14 +828,6 @@ class ContextAwareLayoutTokenFeatures(  # pylint: disable=too-many-public-method
 
     def get_grobid_reference_segmenter_block_status(self) -> str:
         return get_grobid_reference_segmenter_block_status(
-            line_index=self.line_index,
-            line_count=self.line_count,
-            token_index=self.token_index,
-            token_count=self.token_count
-        )
-
-    def get_grobid_header_line_status(self) -> str:
-        return get_grobid_header_line_status(
             line_index=self.line_index,
             line_count=self.line_count,
             token_index=self.token_index,

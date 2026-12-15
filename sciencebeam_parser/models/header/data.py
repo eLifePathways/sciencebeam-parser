@@ -27,7 +27,9 @@ class HeaderDataGenerator(ContextAwareLayoutTokenModelDataGenerator):
         line_status_fn: Callable[[ContextAwareLayoutTokenFeatures], str]
         if feature_flavour == FEATURE_FLAVOUR_GROBID:
             block_status_fn = ContextAwareLayoutTokenFeatures.get_grobid_header_block_status
-            line_status_fn = ContextAwareLayoutTokenFeatures.get_grobid_header_line_status
+            line_status_fn = (
+                ContextAwareLayoutTokenFeatures.get_line_status_with_linestart_for_single_token
+            )
         else:
             block_status_fn = (
                 ContextAwareLayoutTokenFeatures.get_block_status_with_blockend_for_single_token
