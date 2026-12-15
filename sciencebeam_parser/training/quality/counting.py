@@ -116,8 +116,8 @@ def count_citation_labels(
     """Count, per citation label, references whose JATS carries it and references marking it.
 
     Presence per reference rather than occurrences, since the label conventions
-    differ: `<author>` covers a whole author list where `<pages>` is written once
-    per page number.  The two sides are counted independently -- a reference
+    differ: `<author>` covers a whole author list where a reference can set two
+    `<pages>` values apart.  The two sides are counted independently -- a reference
     legitimately does not print everything its JATS carries, so what the record
     holds is a rate to compare across regenerations, not a per-reference
     requirement.
