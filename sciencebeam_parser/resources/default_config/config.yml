@@ -367,7 +367,7 @@ sequence_model_profiles:
       response_shape: 'values'
       model: 'qwen/qwen3.5-9b'
       provider: 'together'
-      prompt_version: 'values-v3'
+      prompt_version: 'values-v4'
       reasoning_enabled: false
       # References of a document arrive in one call to the engine, which sends
       # them in batches. Decode cost is linear in output tokens however they are

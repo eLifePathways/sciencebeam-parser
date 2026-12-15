@@ -152,9 +152,12 @@ PAGE_RANGE_SEPARATOR_PATTERN = re.compile(r'[-\u00ad\u2010-\u2015\u2212]+')
 _PAGE_RANGE_WITHOUT_A_DASH_PATTERN = re.compile(r'\s*([^\W_]*\d+)\s+([^\W_]*\d+)\s*')
 
 
-# the run of letters and digits nearest the dash, leaving out a "pp." or a full stop
-_FROM_PAGE_PATTERN = re.compile(r'[^\W_]+$')
-_TO_PAGE_PATTERN = re.compile(r'^[^\W_]+')
+# the run of letters and digits nearest the dash, leaving out a "pp." or a full stop,
+# and a lowercase "p" or "pp" set against the number ("p123"); an uppercase "P" is part of
+# the page number ("P06007")
+_GLUED_PAGE_LABEL = r'(?:\bp{1,2}(?=\d))?'
+_FROM_PAGE_PATTERN = re.compile(_GLUED_PAGE_LABEL + r'([^\W_]+)$')
+_TO_PAGE_PATTERN = re.compile(r'^' + _GLUED_PAGE_LABEL + r'([^\W_]+)')
 
 
 def _split_page_range(page_range_text: str) -> List[str]:
@@ -170,8 +173,10 @@ def parse_page_range(layout_block: LayoutBlock) -> SemanticPageRange:
     page_range_text = layout_block.text
     page_parts = _split_page_range(page_range_text)
     if len(page_parts) == 2:
-        from_page = page_parts[0].strip()
-        to_page = page_parts[1].strip()
+        from_page_match = _FROM_PAGE_PATTERN.search(page_parts[0].strip())
+        to_page_match = _TO_PAGE_PATTERN.search(page_parts[1].strip())
+        from_page = from_page_match.group(1) if from_page_match else page_parts[0].strip()
+        to_page = to_page_match.group(1) if to_page_match else page_parts[1].strip()
         if to_page and len(to_page) < len(from_page):
             to_page = from_page[:-(len(to_page))] + to_page
         from_text = remove_whitespace(page_parts[0])
@@ -183,9 +188,9 @@ def parse_page_range(layout_block: LayoutBlock) -> SemanticPageRange:
             layout_block=layout_block,
             from_page=from_page,
             to_page=to_page,
-            from_page_span=NonWhitespaceSpan(*from_match.span()) if from_match else None,
+            from_page_span=NonWhitespaceSpan(*from_match.span(1)) if from_match else None,
             to_page_span=(
-                NonWhitespaceSpan(to_start + to_match.start(), to_start + to_match.end())
+                NonWhitespaceSpan(to_start + to_match.start(1), to_start + to_match.end(1))
                 if to_match else None
             )
         )
