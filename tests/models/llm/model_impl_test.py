@@ -133,7 +133,7 @@ CITATION_CONFIG = {
     'task': 'citation',
     'response_shape': 'values',
     'model': 'qwen/qwen3.5-9b',
-    'prompt_version': 'values-v3',
+    'prompt_version': 'values-v4',
 }
 
 CITATION_TOKENS = ['Fleming', 'PS', ',', 'Koletsi', 'D', ':', 'High', 'quality']
@@ -201,7 +201,7 @@ class TestLlmModelImplValuesShape:
         model_impl.predict_labels([CITATION_TOKENS], no_features([CITATION_TOKENS]))
         prompt = model_impl.client.prompts[0]
         assert 'REFERENCE 0\nFleming PS , Koletsi D : High quality' in prompt
-        assert 'page range is TWO' in prompt
+        assert 'page range is ONE' in prompt
 
 
 class TestCitationBatching:

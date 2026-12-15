@@ -120,6 +120,41 @@ class TestParsePageRange:
         assert page_range.from_page_span == NonWhitespaceSpan(3, 5)
         assert page_range.to_page_span == NonWhitespaceSpan(6, 8)
 
+    @pytest.mark.parametrize('text', [
+        'pp. 123-145.', 'p 123 - 145', 'P. 123-145', 'p123-145', 'pp123-45', 'p123-p145'
+    ])
+    def test_should_leave_a_label_out_of_the_pages(self, text: str):
+        page_range = parse_page_range(LayoutBlock.for_text(text))
+        assert page_range.from_page == '123'
+        assert page_range.to_page == '145'
+
+    def test_should_leave_a_label_set_against_the_number_outside_the_page_spans(self):
+        page_range = parse_page_range(LayoutBlock.for_text('p123-p145'))
+        assert page_range.from_page_span == NonWhitespaceSpan(1, 4)
+        assert page_range.to_page_span == NonWhitespaceSpan(6, 9)
+
+    @pytest.mark.parametrize('text, from_page, to_page', [
+        ('e123-e145', 'e123', 'e145'),
+        ('S12-S19', 'S12', 'S19'),
+        ('P06007-P06020', 'P06007', 'P06020'),
+        ('app1-app9', 'app1', 'app9'),
+    ])
+    def test_should_keep_a_prefix_that_is_part_of_the_page(
+        self, text: str, from_page: str, to_page: str
+    ):
+        page_range = parse_page_range(LayoutBlock.for_text(text))
+        assert page_range.from_page == from_page
+        assert page_range.to_page == to_page
+
+    def test_should_complete_end_page_after_a_label(self):
+        page_range = parse_page_range(LayoutBlock.for_text('p. 1234 - 56'))
+        assert page_range.from_page == '1234'
+        assert page_range.to_page == '1256'
+
+    def test_should_leave_a_unit_after_the_end_page_out_of_it(self):
+        page_range = parse_page_range(LayoutBlock.for_text('208 - 227 p'))
+        assert page_range.to_page == '227'
+
     def test_should_give_no_end_page_span_for_a_range_without_an_end(self):
         page_range = parse_page_range(LayoutBlock.for_text('1234-'))
         assert page_range.from_page_span == NonWhitespaceSpan(0, 4)
