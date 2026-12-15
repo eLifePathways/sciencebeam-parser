@@ -27,10 +27,10 @@ Each `<biblStruct>` carries the reference as it is set in `<note type="raw_refer
 | `doi` | a DOI, without the `doi:` or address before it | `<pub-id pub-id-type="doi">`, without whitespace |
 | `url` | an address | `<ext-link>`, or its text where JATS would not accept the address |
 
-A part is marked only where its text follows the part before it in the reference. A DOI taken from a link on the page, rather than from the reference's text, is in `<biblStruct>` alone.
+A part is marked only where its text follows the part before it in the reference. A DOI taken from a link on the page, rather than from the reference's text, is in `<biblStruct>` and not marked in the note.
 
 ## The reference in JATS
 
-A reference whose note marks any part becomes a `<mixed-citation>`: the reference's text, with each marked part tagged as the table gives and the rest kept as text. A last page is tagged as set, `<lpage>56</lpage>` for `1234-56`, and the completed page is in the TEI's `@to`. Formatting is carried only inside a title or source, and not where it covers the whole of it.
+A reference whose note marks any part becomes a `<mixed-citation>`: the reference's text, with each marked part tagged as the table gives and the rest kept as text. A last page is tagged as set, `<lpage>56</lpage>` for `1234-56`, and the completed page is in the TEI's `@to`. A DOI in `<biblStruct>` that the note does not mark is written after the text, as `<pub-id pub-id-type="doi">`. Formatting is carried only inside a title or source, and not where it covers the whole of it.
 
 A reference whose note marks nothing, such as TEI written by an earlier version, becomes an `<element-citation>` built from `<biblStruct>`.
