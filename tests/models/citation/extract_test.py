@@ -68,6 +68,33 @@ class TestParsePageRange:
         assert page_range.from_page == '309'
         assert page_range.to_page == '321'
 
+    @pytest.mark.parametrize('separator', ['--', '---', '-----', ' -- ', '\u00ad-'])
+    def test_should_parse_page_range_with_a_run_of_dashes(self, separator: str):
+        page_range = parse_page_range(LayoutBlock.for_text(f'1423{separator}4'))
+        assert page_range.from_page == '1423'
+        assert page_range.to_page == '1424'
+        assert page_range.from_page_span == NonWhitespaceSpan(0, 4)
+        to_start = 4 + len(separator.strip())
+        assert page_range.to_page_span == NonWhitespaceSpan(to_start, to_start + 1)
+
+    @pytest.mark.parametrize('page_range_text, from_page, to_page', [
+        ('727 733', '727', '733'),
+        ('e99 e101', 'e99', 'e101'),
+        ('1259 67', '1259', '1267')
+    ])
+    def test_should_parse_two_page_numbers_with_only_a_space_between_them(
+        self, page_range_text: str, from_page: str, to_page: str
+    ):
+        page_range = parse_page_range(LayoutBlock.for_text(page_range_text))
+        assert (page_range.from_page, page_range.to_page) == (from_page, to_page)
+        assert page_range.from_page_span == NonWhitespaceSpan(0, len(from_page))
+
+    @pytest.mark.parametrize('page_range_text', ['123 p', '200 pp', '075039 (22pp)', '1 KB 256'])
+    def test_should_not_parse_a_page_count_as_a_range(self, page_range_text: str):
+        page_range = parse_page_range(LayoutBlock.for_text(page_range_text))
+        assert page_range.from_page is None
+        assert page_range.to_page is None
+
     def test_should_parse_page_range_with_en_dash_and_spaces(self):
         page_range = parse_page_range(LayoutBlock.for_text('309 \u2013 321'))
         assert page_range.from_page == '309'
@@ -503,6 +530,13 @@ class TestCitationSemanticExtractorPageRangeSplitAtTheDash:
             ('O', LayoutBlock.for_text('\u2013')),
             ('<pages>', LayoutBlock.for_text('56'))
         ]) == [('1234', '1256')]
+
+    def test_should_join_two_page_spans_with_a_run_of_dashes_between_them(self):
+        assert self._page_ranges([
+            ('<pages>', LayoutBlock.for_text('22')),
+            ('O', LayoutBlock.for_text('--')),
+            ('<pages>', LayoutBlock.for_text('28'))
+        ]) == [('22', '28')]
 
     def test_should_keep_two_page_spans_with_other_text_between_them_apart(self):
         assert self._page_ranges([

@@ -146,7 +146,10 @@ def validate_reference_field_names(field_names: Sequence[str]) -> Sequence[str]:
     return field_names
 
 
-PAGE_RANGE_SEPARATOR_PATTERN = re.compile(r'[-\u2010-\u2015\u2212]')
+PAGE_RANGE_SEPARATOR_PATTERN = re.compile(r'[-\u00ad\u2010-\u2015\u2212]+')
+
+# a range whose dash has no character in the PDF's text layer
+_PAGE_RANGE_WITHOUT_A_DASH_PATTERN = re.compile(r'\s*([^\W_]*\d+)\s+([^\W_]*\d+)\s*')
 
 
 # the run of letters and digits nearest the dash, leaving out a "pp." or a full stop
@@ -154,18 +157,28 @@ _FROM_PAGE_PATTERN = re.compile(r'[^\W_]+$')
 _TO_PAGE_PATTERN = re.compile(r'^[^\W_]+')
 
 
+def _split_page_range(page_range_text: str) -> List[str]:
+    page_parts = PAGE_RANGE_SEPARATOR_PATTERN.split(page_range_text)
+    if len(page_parts) == 1:
+        without_a_dash = _PAGE_RANGE_WITHOUT_A_DASH_PATTERN.fullmatch(page_range_text)
+        if without_a_dash:
+            return list(without_a_dash.groups())
+    return page_parts
+
+
 def parse_page_range(layout_block: LayoutBlock) -> SemanticPageRange:
     page_range_text = layout_block.text
-    page_parts = PAGE_RANGE_SEPARATOR_PATTERN.split(page_range_text)
+    page_parts = _split_page_range(page_range_text)
     if len(page_parts) == 2:
         from_page = page_parts[0].strip()
         to_page = page_parts[1].strip()
         if to_page and len(to_page) < len(from_page):
             to_page = from_page[:-(len(to_page))] + to_page
         from_text = remove_whitespace(page_parts[0])
-        to_start = len(from_text) + 1
+        to_text = remove_whitespace(page_parts[1])
+        to_start = len(remove_whitespace(page_range_text)) - len(to_text)
         from_match = _FROM_PAGE_PATTERN.search(from_text)
-        to_match = _TO_PAGE_PATTERN.search(remove_whitespace(page_parts[1]))
+        to_match = _TO_PAGE_PATTERN.search(to_text)
         return SemanticPageRange(
             layout_block=layout_block,
             from_page=from_page,
@@ -350,7 +363,7 @@ def join_page_ranges_split_at_the_dash(
             len(window) == 3
             and window[0][0] == '<pages>'
             and window[1][0] != '<pages>'
-            and PAGE_RANGE_SEPARATOR_PATTERN.fullmatch(window[1][1].text.strip())
+            and PAGE_RANGE_SEPARATOR_PATTERN.fullmatch(remove_whitespace(window[1][1].text))
             and window[2][0] == '<pages>'
         ):
             joined.append(('<pages>', LayoutBlock.merge_blocks(block for _, block in window)))
