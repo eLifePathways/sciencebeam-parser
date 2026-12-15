@@ -329,6 +329,16 @@ sequence_model_profiles:
       path: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/8ec54ceae6aeb0b5862984272644bdefb55dd4b9/name-header/wapiti/2026-11-10_wapiti_grobid_multilang'
       engine: 'wapiti'
       ignore_line_breaks: true
+  # GROBID's header wapiti model retrained in grobidOrg/grobid#1691, on the features the
+  # grobid flavour gives now: a block's last token keeps LINESTART when it starts its line,
+  # and BLOCKSTART when it starts its block, where the 0.9.1 model saw LINEEND and BLOCKEND.
+  wapiti_header_grobid_master:
+    extends: grobid_crf
+    header:
+      path: 'https://github.com/kermitt2/grobid/raw/23b71ba2cfda36fe6c11f7247bcd1c2967295eae/grobid-home/models/header'
+      engine: 'wapiti'
+      feature_flavour: 'grobid'
+      persist_indentation_reference_across_blocks: true
   # Every retrained model of an engine at once. The pair above it --
   # wapiti_references_scielo_preprints_ore and delft_references_scielo_preprints_ore -- stays the
   # reference models alone, so a change in the references can still be read
@@ -615,6 +625,16 @@ profiles:
       fulltext:
         noise_filter:
           enabled: false
+  wapiti_header_grobid_master:
+    label: 'GROBID CRF header from GROBID master'
+    description: 'GROBID with the header wapiti model GROBID retrained on its fixed line and block statuses (grobidOrg/grobid#1691).'
+    sequence_models: wapiti_header_grobid_master
+    processors:
+      fulltext:
+        noise_filter:
+          enabled: false
+        references:
+          kept_by_any_of: [title, journal, book_title, authors, collaboration, doi]
   wapiti_all_scielo_preprints_ore:
     label: 'Wapiti retrained models, SciELO preprints and ORE'
     description: 'GROBID with segmentation and both reference models retrained as wapiti CRFs on SciELO preprints and ORE.'
