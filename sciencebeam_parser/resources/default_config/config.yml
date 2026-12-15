@@ -348,17 +348,18 @@ sequence_model_profiles:
   # Requires an api key in SCIENCEBEAM_LLM_API_KEY or OPENROUTER_API_KEY.
   # One profile per model so a failure can be attributed, plus a combined one.
   llm_reference_segmenter:
-    extends: grobid_crf
+    extends: delft_all_scielo_preprints_ore
     reference_segmenter:
       engine: 'llm'
       task: 'reference_segmenter'
+      feature_flavour: 'grobid'
       response_shape: 'lines'
       model: 'qwen/qwen3.5-9b'
       provider: 'together'
       prompt_version: 'lines-v2'
       reasoning_enabled: false
   llm_citation:
-    extends: grobid_crf
+    extends: delft_all_scielo_preprints_ore
     citation:
       engine: 'llm'
       task: 'citation'
@@ -380,10 +381,11 @@ sequence_model_profiles:
       max_references_per_request: 10
       max_concurrent_requests: 4
   llm_segmentation:
-    extends: grobid_crf
+    extends: delft_all_scielo_preprints_ore
     segmentation:
       engine: 'llm'
       task: 'segmentation'
+      feature_flavour: 'grobid'
       response_shape: 'regions'
       # Chosen by measurement over six models on the failure that separates this
       # from the CRF -- a bibliography the model has already delimited and then
@@ -644,26 +646,32 @@ profiles:
         use_cv_model: true
   llm_reference_segmenter:
     label: 'LLM reference segmenter'
-    description: 'GROBID with the references split apart by an LLM rather than a CRF. Needs an API key.'
+    description: 'The recommended models with the references split apart by an LLM rather than a CRF. Needs an API key.'
     sequence_models: llm_reference_segmenter
     processors:
       fulltext:
+        front:
+          select_abstracts: 'variants'
         noise_filter:
           enabled: false
   llm_citation:
     label: 'LLM citation'
-    description: 'GROBID with each reference parsed into fields by an LLM rather than a CRF. Needs an API key.'
+    description: 'The recommended models with each reference parsed into fields by an LLM rather than a CRF. Needs an API key.'
     sequence_models: llm_citation
     processors:
       fulltext:
+        front:
+          select_abstracts: 'variants'
         noise_filter:
           enabled: false
   llm_segmentation:
     label: 'LLM segmentation'
-    description: 'GROBID with the regions of the document named by an LLM reading its text. Needs an API key.'
+    description: 'The recommended models with the regions of the document named by an LLM reading its text. Needs an API key.'
     sequence_models: llm_segmentation
     processors:
       fulltext:
+        front:
+          select_abstracts: 'variants'
         noise_filter:
           enabled: true
           outside_main_area: true
@@ -674,20 +682,24 @@ profiles:
           action: 'relabel'
   llm_all:
     label: 'LLM segmentation and references'
-    description: 'GROBID with segmentation and both reference models served by an LLM. Needs an API key.'
+    description: 'The recommended models with segmentation and both reference models served by an LLM. Needs an API key.'
     sequence_models: llm_all
     processors:
       fulltext:
+        front:
+          select_abstracts: 'variants'
         noise_filter:
           enabled: true
           outside_main_area: true
           action: 'relabel'
   llm_references:
     label: 'LLM references'
-    description: 'GROBID with both reference models served by an LLM. Needs an API key.'
+    description: 'The recommended models with both reference models served by an LLM. Needs an API key.'
     sequence_models: llm_references
     processors:
       fulltext:
+        front:
+          select_abstracts: 'variants'
         noise_filter:
           enabled: false
   delft_hub:
