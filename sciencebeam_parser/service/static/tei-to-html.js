@@ -241,9 +241,9 @@ function getReference(node) {
   const authorParent = analytic && getAuthorElements(analytic).length
     ? analytic
     : monogr;
-  const doi = node
-    ? getChildByAttribute(node, 'idno', 'type', 'DOI')
-    : null;
+  const doi = [analytic, monogr]
+    .map((parent) => parent && getChildByAttribute(parent, 'idno', 'type', 'DOI'))
+    .find(Boolean) || null;
   const reference = {
     label: node.name,
     path: node.path,
