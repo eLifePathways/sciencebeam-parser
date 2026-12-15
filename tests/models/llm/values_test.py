@@ -1,13 +1,13 @@
 import json
+import unicodedata
 
 import pytest
 
-from sciencebeam_parser.models.llm.decode import LlmResponseError
+from sciencebeam_parser.models.llm.decode import LlmResponseError, iter_words
 from sciencebeam_parser.models.llm.tasks import get_citation_labels
 from sciencebeam_parser.models.llm.values import (
     decode_values_response,
-    get_values_response_schema,
-    iter_words
+    get_values_response_schema
 )
 
 
@@ -42,6 +42,14 @@ class TestIterWords:
 
     def test_should_split_a_hyphenated_surname(self):
         assert iter_words('Treble-Barna A') == ['Treble', 'Barna', 'A']
+
+    @pytest.mark.parametrize('text,words', [
+        ('Бартикян Р. М.', ['Бартикян', 'Р', 'М']),
+        ('Παπαδόπουλος Γ', ['Παπαδόπουλος', 'Γ']),
+        ('艺术评论, 2019', ['艺术评论', '2019']),
+    ])
+    def test_should_keep_words_in_any_script(self, text: str, words: list):
+        assert iter_words(text) == words
 
 
 class TestGetValuesResponseSchema:
@@ -178,3 +186,59 @@ class TestCharacterLevelMatching:
             json.dumps({'fields': [{'label': 'author', 'text': 'leming'}]}),
             ['Fleming', 'PS']
         ) == 1
+
+    def test_should_match_a_value_after_a_dotted_capital_i(self):
+        assert get_labels(
+            response([('publisher', 'İzmir Üniversitesi'), ('date', '2019')]),
+            ['İzmir', 'Üniversitesi', ',', '2019']
+        ) == ['B-<publisher>', 'I-<publisher>', 'O', 'B-<date>']
+
+    def test_should_match_a_value_ending_on_the_last_character_after_a_dotted_capital_i(self):
+        assert get_labels(
+            response([('author', 'İnan A')]), ['İnan', 'A']
+        ) == ['B-<author>', 'I-<author>']
+
+    @pytest.mark.parametrize('tokens,text', [
+        (['Бартикян', 'Р', '.', 'М', '.'], 'Бартикян Р. М.'),
+        (['ΟΔΟΣ'], 'Οδος'),
+        (['艺术评论'], '艺术评论'),
+        (['Straße'], 'STRASSE'),
+    ])
+    def test_should_match_a_value_in_any_script(self, tokens: list, text: str):
+        labels = get_labels(response([('title', text)]), tokens)
+        assert labels[0] == 'B-<title>'
+        assert get_dropped(response([('title', text)]), tokens) == 0
+
+    @pytest.mark.parametrize('token,text', [
+        (unicodedata.normalize('NFD', 'Müller'), 'Müller'),
+        ('Müller', unicodedata.normalize('NFD', 'Müller')),
+        (unicodedata.normalize('NFD', '한국'), '한국'),
+    ])
+    def test_should_match_composed_and_decomposed_characters(self, token: str, text: str):
+        assert get_labels(response([('author', text)]), [token, 'A']) == ['B-<author>', 'O']
+
+    def test_should_match_a_greek_letter_inside_a_latin_word(self):
+        assert get_labels(
+            response([('title', 'NF-κB signalling')]), ['NF', '-', 'κB', 'signalling']
+        ) == ['B-<title>', 'I-<title>', 'I-<title>', 'I-<title>']
+
+    @pytest.mark.parametrize('tokens,text', [
+        (['nº', '5'], 'nº 5'),
+        (['2ª', 'ed'], '2ª ed'),
+    ])
+    def test_should_match_an_ordinal_indicator(self, tokens: list, text: str):
+        assert get_labels(response([('issue', text)]), tokens) == ['B-<issue>', 'I-<issue>']
+
+    def test_should_count_an_absent_non_latin_value_as_dropped(self):
+        assert get_dropped(response([('title', 'Флора')]), ['Fungi']) == 1
+
+    @pytest.mark.parametrize('tokens,text', [
+        (['10×2'], '10×2'),
+        (["Il'in", 'A'], 'Ilʼin A'),
+        (["Sa'id", 'A'], 'Saꞌid A'),
+    ])
+    def test_should_compare_only_letters_and_digits_on_both_sides(self, tokens: list, text: str):
+        assert get_labels(response([('author', text)]), tokens)[0] == 'B-<author>'
+
+    def test_should_keep_a_japanese_length_mark(self):
+        assert get_dropped(response([('title', 'ビル')]), ['ビール']) == 1

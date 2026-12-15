@@ -1,4 +1,5 @@
 import json
+import unicodedata
 
 import pytest
 
@@ -90,6 +91,23 @@ class TestCountEvidenceMismatches:
 
     def test_should_ignore_an_empty_quote(self):
         assert count_evidence_mismatches([1], [''], LINES) == 0
+
+    @pytest.mark.parametrize('line,quote', [
+        (['¹', 'Smith', 'J'], 'Smith J'),
+        (['Smith²', 'J'], 'Smith J'),
+        (['ʻOhana', 'A'], 'Ohana A'),
+    ])
+    def test_should_ignore_superscripts_and_modifier_letters(self, line: list, quote: str):
+        assert count_evidence_mismatches([1], [quote], [['1', '.'], line]) == 0
+
+    def test_should_compare_a_decomposed_line_with_a_composed_quote(self):
+        lines = [['1', '.'], [unicodedata.normalize('NFD', 'Müller'), 'A']]
+        assert count_evidence_mismatches([1], ['Müller A'], lines) == 0
+
+    def test_should_compare_a_quote_in_another_script(self):
+        lines = [['1', '.'], ['Бартикян', 'Р', '.', 'М', '.']]
+        assert count_evidence_mismatches([1], ['Бартикян Р'], lines) == 0
+        assert count_evidence_mismatches([1], ['Иванов И'], lines) == 1
 
 
 class TestDecodeEvidenceResponse:

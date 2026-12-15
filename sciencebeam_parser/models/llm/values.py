@@ -1,5 +1,6 @@
 import json
 import logging
+import unicodedata
 from typing import (
     Any,
     Dict,
@@ -13,7 +14,7 @@ from typing import (
 from sciencebeam_parser.models.llm.decode import (
     LlmMalformedResponseError,
     get_json_payload,
-    iter_words
+    is_word_character
 )
 
 
@@ -42,8 +43,18 @@ def get_values_response_schema(labels: Sequence[str]) -> Mapping[str, Any]:
     }
 
 
+def get_comparable_characters(text: str) -> str:
+    """Word characters case-folded one at a time; folding can lengthen one (`ß`, `İ`)."""
+    return ''.join(
+        folded
+        for character in unicodedata.normalize('NFC', text)
+        for folded in character.casefold()
+        if is_word_character(folded)
+    )
+
+
 def get_character_positions(tokens: Sequence[str]) -> Tuple[str, List[int], List[int]]:
-    """Alphanumeric characters of every token, and where each came from.
+    """Word characters of every token, and where each came from.
 
     Compared as characters rather than as words because models join and split
     words differently from the tokeniser: `Moreno-San Segundo` comes back as
@@ -54,10 +65,9 @@ def get_character_positions(tokens: Sequence[str]) -> Tuple[str, List[int], List
     first_character_of_token: List[int] = []
     for token_index, token in enumerate(tokens):
         first_character_of_token.append(len(characters))
-        for character in token:
-            if character.isalnum():
-                characters.append(character.lower())
-                token_of_character.append(token_index)
+        comparable = get_comparable_characters(token)
+        characters.extend(comparable)
+        token_of_character.extend([token_index] * len(comparable))
     return ''.join(characters), token_of_character, first_character_of_token
 
 
@@ -174,7 +184,7 @@ def get_labels_for_fields(
     token_labels = ['O'] * len(tokens)
     dropped = 0
     for entry in fields:
-        wanted = ''.join(iter_words(entry['text'])).lower()
+        wanted = get_comparable_characters(entry['text'])
         if not wanted:
             continue
         span = find_unclaimed_span(
