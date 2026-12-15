@@ -115,5 +115,8 @@ class CitationModel(Model):
     def get_tei_training_data_generator(self) -> CitationTeiTrainingDataGenerator:
         return CitationTeiTrainingDataGenerator()
 
-    def get_training_tei_parser(self) -> CitationTrainingTeiParser:
-        return CitationTrainingTeiParser()
+    def get_training_tei_parser(
+        self,
+        retokenize_subdigits: bool = False
+    ) -> CitationTrainingTeiParser:
+        return CitationTrainingTeiParser(retokenize_subdigits=retokenize_subdigits)

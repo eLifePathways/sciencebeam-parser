@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import logging
 import re
 from typing import (
+    Callable,
     Counter as CounterType,
     Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple, TypeVar, Union
 )
@@ -627,7 +628,9 @@ class AbstractTrainingTeiParser(TrainingTeiParser):
         additional_element_paths_by_label: Optional[
             Mapping[str, Sequence[Sequence[str]]]
         ] = None,
+        tokenize_fn: Callable[[str], List[str]] = get_tokenized_tokens,
     ) -> None:
+        self.tokenize_fn = tokenize_fn
         self.label_by_relative_element_path_map = {
             tuple(element_path[len(root_training_xml_element_path):]): label
             for label, element_path in training_xml_element_path_by_label.items()
@@ -722,7 +725,7 @@ class AbstractTrainingTeiParser(TrainingTeiParser):
                         prefix = ''
                     if label in OTHER_LABELS:
                         prefix = ''
-                    for token_text in get_tokenized_tokens(text.text):
+                    for token_text in self.tokenize_fn(text.text):
                         yield LabeledLayoutToken(
                             label=prefix + label,
                             layout_token=LayoutToken(

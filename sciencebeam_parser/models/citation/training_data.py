@@ -1,5 +1,5 @@
 import logging
-from typing import Counter as CounterType, Optional
+from typing import Counter as CounterType, List, Optional
 
 from lxml import etree
 
@@ -13,6 +13,10 @@ from sciencebeam_parser.models.citation.extract import (
     get_detected_external_identifier_type_for_text
 )
 from sciencebeam_parser.models.citation.labels import IDENTIFIER_LABEL
+from sciencebeam_parser.utils.tokenizer import (
+    get_subdigit_tokenized_tokens,
+    get_tokenized_tokens
+)
 from sciencebeam_parser.utils.xml import get_text_content
 
 # training TEI element paths carry local names, whichever dialect was written
@@ -80,12 +84,26 @@ class CitationTeiTrainingDataGenerator(AbstractTeiTrainingDataGenerator):
         return xml_root
 
 
+def get_subdigit_retokenized_tokens(text: str) -> List[str]:
+    """The tokens of `text`, each split again where the citation model splits it at inference."""
+    return [
+        subtoken
+        for token in get_tokenized_tokens(text)
+        for subtoken in get_subdigit_tokenized_tokens(token)
+    ]
+
+
 class CitationTrainingTeiParser(AbstractTrainingTeiParser):
-    def __init__(self) -> None:
+    def __init__(self, retokenize_subdigits: bool = False) -> None:
         super().__init__(
             root_training_xml_element_path=ROOT_TRAINING_XML_ELEMENT_PATH,
             training_xml_element_path_by_label=(
                 TRAINING_XML_ELEMENT_PATH_BY_LABEL
+            ),
+            tokenize_fn=(
+                get_subdigit_retokenized_tokens
+                if retokenize_subdigits
+                else get_tokenized_tokens
             ),
         )
 
