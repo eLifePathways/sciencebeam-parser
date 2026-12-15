@@ -1,5 +1,4 @@
 import logging
-import re
 from typing import Counter as CounterType, Optional
 
 from lxml import etree
@@ -11,7 +10,6 @@ from sciencebeam_parser.models.training_data import (
     TeiTrainingElementPath
 )
 from sciencebeam_parser.models.citation.extract import (
-    PAGE_RANGE_SEPARATOR_PATTERN,
     get_detected_external_identifier_type_for_text
 )
 from sciencebeam_parser.models.citation.labels import IDENTIFIER_LABEL
@@ -19,11 +17,6 @@ from sciencebeam_parser.utils.xml import get_text_content
 
 # training TEI element paths carry local names, whichever dialect was written
 _IDNO_TAG = 'idno'
-
-# Matches "388 - 412", "281-282", "1199 -1207", "309–321" etc.
-_PAGE_RANGE_RE = re.compile(
-    rf'^(\S+)\s*{PAGE_RANGE_SEPARATOR_PATTERN.pattern}\s*(\S+)$'
-)
 
 
 LOGGER = logging.getLogger(__name__)
@@ -84,13 +77,6 @@ class CitationTeiTrainingDataGenerator(AbstractTeiTrainingDataGenerator):
             if not external_identifier_type:
                 continue
             idno_element.attrib['type'] = external_identifier_type
-        for page_el in tei_xpath(xml_root, '//tei:biblScope[@unit="page"]'):
-            full_text = ' '.join(page_el.itertext()).replace('\n', ' ').strip()
-            full_text = re.sub(r'\s+', ' ', full_text)
-            m = _PAGE_RANGE_RE.match(full_text)
-            if m and 'from' not in page_el.attrib:
-                page_el.attrib['from'] = m.group(1)
-                page_el.attrib['to'] = m.group(2)
         return xml_root
 
 

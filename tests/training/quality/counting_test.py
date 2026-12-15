@@ -114,8 +114,8 @@ class TestCountCitationLabels:
         assert counts['<author>'] == {'jats': 1, 'marked': 1}
 
     def test_should_count_a_sub_field_appearing_twice_in_one_reference_once(self):
-        # fpage and lpage both map to <pages>, and <pages> is written once per
-        # page number, so neither side may count an occurrence.
+        # fpage and lpage both map to <pages>, and a reference can set two page
+        # values apart, so neither side may count an occurrence.
         counts = count_citation_labels(
             [frozenset({
                 JatsSubFieldNames.REFERENCE_FPAGE, JatsSubFieldNames.REFERENCE_LPAGE

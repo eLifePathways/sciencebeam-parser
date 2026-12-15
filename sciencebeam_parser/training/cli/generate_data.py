@@ -56,6 +56,7 @@ from sciencebeam_parser.models.model import (
     iter_data_lines_for_model_data_iterables,
     iter_labeled_layout_token_for_layout_model_label
 )
+from sciencebeam_parser.models.citation.extract import PAGE_RANGE_SEPARATOR_PATTERN
 from sciencebeam_parser.models.citation.labels import IDENTIFIER_LABEL
 from sciencebeam_parser.models.training_data import (
     AbstractTeiTrainingDataGenerator,
@@ -830,6 +831,68 @@ def bridge_punctuation_between_same_label(
             continue
         previous_label = None
         pending = []
+    return result
+
+
+def join_page_ranges_at_the_dash(
+    model_data_list: Sequence[LabeledLayoutModelData],
+) -> Sequence[LabeledLayoutModelData]:
+    """The labels, with the dash between two page numbers labelled as part of one range."""
+    result = list(model_data_list)
+    previous_page_index: Optional[int] = None
+    for index, model_data in enumerate(result):
+        base_label = _get_base_label(model_data.label)
+        if base_label != '<pages>':
+            if base_label is not None:
+                previous_page_index = None
+            continue
+        if previous_page_index is not None:
+            between = result[previous_page_index + 1:index]
+            if between and PAGE_RANGE_SEPARATOR_PATTERN.fullmatch(''.join(
+                between_model_data.layout_token.text
+                for between_model_data in between
+                if between_model_data.layout_token is not None
+            )):
+                for between_index in range(previous_page_index + 1, index):
+                    result[between_index] = LabeledLayoutModelData.from_model_data(
+                        result[between_index], label='<pages>'
+                    )
+        previous_page_index = index
+    return result
+
+
+_PAGE_LIST_SEPARATORS = frozenset({',', ';'})
+_A_PAGE_RANGE_PATTERN = re.compile(
+    rf'[^\W_]*\d+{PAGE_RANGE_SEPARATOR_PATTERN.pattern}[^\W_]*\d+'
+)
+
+
+def split_page_spans_before_a_second_range(
+    model_data_list: Sequence[LabeledLayoutModelData],
+) -> Sequence[LabeledLayoutModelData]:
+    """The labels, with a comma or semicolon before another page range left out of the pages."""
+    result = list(model_data_list)
+    for index, model_data in enumerate(result):
+        token = model_data.layout_token
+        if (
+            token is None
+            or token.text not in _PAGE_LIST_SEPARATORS
+            or not token.whitespace
+            or _get_base_label(model_data.label) != '<pages>'
+        ):
+            continue
+        following_texts: List[str] = []
+        for following in result[index + 1:]:
+            following_token = following.layout_token
+            if (
+                following_token is None
+                or following_token.text in _PAGE_LIST_SEPARATORS
+                or _get_base_label(following.label) != '<pages>'
+            ):
+                break
+            following_texts.append(following_token.text)
+        if _A_PAGE_RANGE_PATTERN.fullmatch(''.join(following_texts)):
+            result[index] = LabeledLayoutModelData.from_model_data(model_data, label=None)
     return result
 
 
@@ -1822,6 +1885,14 @@ class CitationModelTrainingDataGenerator(AbstractDocumentModelTrainingDataGenera
 
     def get_main_model(self, document_context: TrainingDataDocumentContext) -> Model:
         return document_context.fulltext_models.citation_model
+
+    def post_process_jats_labels(
+        self,
+        model_data_list: Sequence[LabeledLayoutModelData]
+    ) -> Sequence[LabeledLayoutModelData]:
+        return split_page_spans_before_a_second_range(
+            join_page_ranges_at_the_dash(model_data_list)
+        )
 
     def get_quality_label_counts(
         self,

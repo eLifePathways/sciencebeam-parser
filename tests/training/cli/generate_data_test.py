@@ -56,6 +56,8 @@ import sciencebeam_parser.training.cli.generate_data as generate_data_module
 from sciencebeam_parser.training.cli.generate_data import (
     HEADER_LABELS_BANDED_PER_VALUE,
     bridge_punctuation_between_same_label,
+    join_page_ranges_at_the_dash,
+    split_page_spans_before_a_second_range,
     CitationModelTrainingDataGenerator,
     HeaderModelTrainingDataGenerator,
     ModelResultCache,
@@ -2214,3 +2216,117 @@ class TestBridgePunctuationBetweenSameLabel:
             ['Titulo', '.', 'Title'],
             ['B-<title>', 'O', 'B-<title>']
         ) == ['B-<title>', 'O', 'B-<title>']
+
+
+@log_on_exception
+class TestJoinPageRangesAtTheDash:
+    def _labels(self, texts, labels):
+        line = LayoutLine.for_text(' '.join(texts))
+        assert [token.text for token in line.tokens] == texts
+        model_data_list = [
+            LabeledLayoutModelData(data_line='token', label=label, layout_token=token)
+            for token, label in zip(line.tokens, labels)
+        ]
+        return [md.label for md in join_page_ranges_at_the_dash(model_data_list)]
+
+    def test_should_label_the_dash_of_a_page_range_as_pages(self):
+        assert self._labels(
+            ['12', ':', '34', '-', '42', '.'],
+            ['<volume>', None, '<pages>', None, '<pages>', None]
+        ) == ['<volume>', None, '<pages>', '<pages>', '<pages>', None]
+
+    def test_should_take_an_en_dash(self):
+        assert self._labels(
+            ['34', '\u2013', '42'],
+            ['<pages>', None, '<pages>']
+        ) == ['<pages>', '<pages>', '<pages>']
+
+    def test_should_leave_a_dash_and_a_letter_between_two_page_numbers(self):
+        assert self._labels(
+            ['40', '-', 'S', '56'],
+            ['<pages>', None, None, '<pages>']
+        ) == ['<pages>', None, None, '<pages>']
+
+    def test_should_take_a_run_of_dashes(self):
+        assert self._labels(
+            ['1423', '-', '-', '-', '4'],
+            ['<pages>', None, None, None, '<pages>']
+        ) == ['<pages>'] * 5
+
+    def test_should_leave_a_dash_no_page_number_follows(self):
+        assert self._labels(
+            ['34', '-', '2020'],
+            ['<pages>', None, '<date>']
+        ) == ['<pages>', None, '<date>']
+
+    def test_should_leave_two_page_numbers_set_apart_by_a_comma(self):
+        assert self._labels(
+            ['34', ',', '42'],
+            ['<pages>', None, '<pages>']
+        ) == ['<pages>', None, '<pages>']
+
+    def test_should_leave_a_dash_between_two_other_values(self):
+        assert self._labels(
+            ['3', '-', '4'],
+            ['<issue>', None, '<issue>']
+        ) == ['<issue>', None, '<issue>']
+
+    def test_should_be_how_the_citation_generator_finishes_its_labels(self):
+        line = LayoutLine.for_text('243 - 249 , 255 - 263')
+        labels = ['<pages>', None, '<pages>', '<pages>', '<pages>', '<pages>', '<pages>']
+        model_data_list = [
+            LabeledLayoutModelData(data_line='token', label=label, layout_token=token)
+            for token, label in zip(line.tokens, labels)
+        ]
+        assert [
+            md.label
+            for md in CitationModelTrainingDataGenerator().post_process_jats_labels(
+                model_data_list
+            )
+        ] == ['<pages>', '<pages>', '<pages>', None, '<pages>', '<pages>', '<pages>']
+
+
+@log_on_exception
+class TestSplitPageSpansBeforeASecondRange:
+    def _labels(self, texts, labels):
+        line = LayoutLine.for_text(' '.join(texts))
+        assert [token.text for token in line.tokens] == texts
+        model_data_list = [
+            LabeledLayoutModelData(data_line='token', label=label, layout_token=token)
+            for token, label in zip(line.tokens, labels)
+        ]
+        return [md.label for md in split_page_spans_before_a_second_range(model_data_list)]
+
+    def test_should_leave_the_comma_between_two_ranges_out_of_the_pages(self):
+        assert self._labels(
+            ['243', '-', '249', ',', '255', '-', '263'],
+            ['<pages>'] * 7
+        ) == ['<pages>'] * 3 + [None] + ['<pages>'] * 3
+
+    def test_should_split_at_each_separator_of_a_longer_list(self):
+        assert self._labels(
+            ['21', '-', '30', ';', '51', '-', '74', ',', '96', '-', '111'],
+            ['<pages>'] * 11
+        ) == ['<pages>'] * 3 + [None] + ['<pages>'] * 3 + [None] + ['<pages>'] * 3
+
+    def test_should_keep_a_thousands_comma(self):
+        line = LayoutLine.for_text('1,234-1,240')
+        model_data_list = [
+            LabeledLayoutModelData(data_line='token', label='<pages>', layout_token=token)
+            for token in line.tokens
+        ]
+        assert [
+            md.label for md in split_page_spans_before_a_second_range(model_data_list)
+        ] == ['<pages>'] * len(line.tokens)
+
+    def test_should_keep_a_comma_no_range_follows(self):
+        assert self._labels(
+            ['1450015', ',', '23'],
+            ['<pages>'] * 3
+        ) == ['<pages>'] * 3
+
+    def test_should_leave_a_comma_outside_the_pages_alone(self):
+        assert self._labels(
+            ['12', ',', '255', '-', '263'],
+            ['<volume>', None, '<pages>', '<pages>', '<pages>']
+        ) == ['<volume>', None, '<pages>', '<pages>', '<pages>']
