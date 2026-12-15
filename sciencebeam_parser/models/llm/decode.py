@@ -1,5 +1,7 @@
 import json
 import re
+import unicodedata
+from itertools import groupby
 from typing import Any, List, Mapping, NamedTuple, Sequence, Tuple
 
 
@@ -11,16 +13,31 @@ OTHER_LABEL = '<other>'
 
 LABEL_ONLY_LINE = re.compile(r'^[\[(]?\d{1,3}[\])]?[.)]?$')
 
-WORD_SEPARATOR = re.compile(r'[^0-9A-Za-zÀ-ɏ]+')
+
+SPACING_MODIFIER_LETTERS = ('\u02b0', '\u02ff')  # `ʰ`, `ʻ`, `ʼ`
+SALTILLO_LETTERS = '\ua78b\ua78c'  # `Ꞌ`, `ꞌ`, which stand in for an apostrophe
+
+
+def is_word_character(character: str) -> bool:
+    """A letter or decimal digit in any script, other than the modifier letters above."""
+    category = unicodedata.category(character)
+    first_modifier, last_modifier = SPACING_MODIFIER_LETTERS
+    return category == 'Nd' or (
+        category[0] == 'L'
+        and not first_modifier <= character <= last_modifier
+        and character not in SALTILLO_LETTERS
+    )
 
 
 def iter_words(text: str) -> List[str]:
-    """Words with punctuation removed, so a quote can be compared with tokens.
-
-    One implementation, imported by the value shapes too: two of these drifting
-    apart is how a match silently stops matching.
-    """
-    return [word for word in WORD_SEPARATOR.split(text) if word]
+    """Words with punctuation removed, so a quote can be compared with tokens."""
+    return [
+        ''.join(characters)
+        for is_word, characters in groupby(
+            unicodedata.normalize('NFC', text), key=is_word_character
+        )
+        if is_word
+    ]
 
 
 LINES_RESPONSE_SCHEMA: Mapping[str, Any] = {
