@@ -365,13 +365,13 @@ REFERENCE_BACK = (
     '<author><persName><forename type="first">A</forename>'
     '<surname>Jones</surname></persName></author>'
     '<title level="a" type="main">The cited title</title>'
+    '<idno type="DOI">10.1000/xyz</idno>'
     '</analytic>'
     '<monogr><title level="j">A Journal</title>'
     '<imprint><date type="published" when="2020">2020</date>'
     '<biblScope unit="volume">12</biblScope>'
     '<biblScope unit="issue">3</biblScope>'
     '<biblScope unit="page" from="100" to="110"/></imprint></monogr>'
-    '<idno type="DOI">10.1000/xyz</idno>'
     '</biblStruct></listBibl></div>'
 )
 
@@ -391,6 +391,17 @@ class TestReferences:
         assert reference['firstPage'] == {'label': 'page', 'text': '100'}
         assert reference['lastPage'] == {'label': 'page', 'text': '110'}
         assert reference['doi'] == {'label': 'idno', 'text': '10.1000/xyz'}
+
+    def test_should_show_the_doi_of_a_book_cited_whole(self):
+        view_model = get_tei_view_model(get_tei_xml(back=(
+            '<div type="references"><listBibl><biblStruct xml:id="b0">'
+            '<monogr><title level="m" type="main">A Field Guide</title>'
+            '<idno type="DOI">10.1000/guide</idno></monogr>'
+            '</biblStruct></listBibl></div>'
+        )))
+        assert without_paths(view_model['references'][0]['doi']) == {
+            'label': 'idno', 'text': '10.1000/guide'
+        }
 
     def test_should_read_the_authors_of_a_citation(self):
         view_model = get_tei_view_model(get_tei_xml(back=REFERENCE_BACK))
