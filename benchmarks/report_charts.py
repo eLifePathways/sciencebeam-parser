@@ -623,9 +623,10 @@ def fields_chart_specs(
         )
     rows = [row for row in found if row is not None]
     scopes = {row.scope for row in rows}
+    one_document_set = len(scopes) == 1 and len({row.n_docs for row in rows}) == 1
     return [ChartSpec(
         field=rows[0].field, method=rows[0].method,
-        scope=rows[0].scope if len(scopes) == 1 else SCOPE_MIXED,
+        scope=rows[0].scope if one_document_set else SCOPE_MIXED,
         n_docs=max(row.n_docs for row in rows),
         corpora=tuple(row.field for row in rows),
         group_labels=tuple(_fields_chart_group(chart, row, len(scopes) > 1) for row in rows),

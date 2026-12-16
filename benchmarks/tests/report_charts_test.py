@@ -85,6 +85,17 @@ class TestFieldsChartSpecs:
     def test_should_not_caption_headline_rows_of_mixed_scopes_as_the_gold_documents(self):
         assert "whose gold records it" not in self._spec().caption
 
+    def test_should_not_caption_gold_rows_over_different_documents_by_one_count(self):
+        chart = FieldsChartConfig(rows=(
+            ("abstract", "exact", SCOPE_HEADLINE), ("title", "exact", SCOPE_HEADLINE),
+        ))
+        rows = [
+            GridRow("abstract", "exact", "gold", True, 12, (0.9,)),
+            GridRow("title", "exact", "gold", True, 30, (0.8,)),
+        ]
+        (spec,) = fields_chart_specs(chart, ["head"], rows)
+        assert "30" not in spec.caption
+
     def test_should_name_the_scope_of_each_headline_row_where_they_differ(self):
         assert self._spec().group_labels == ("Abstract [gold]", "Title [all]")
 
