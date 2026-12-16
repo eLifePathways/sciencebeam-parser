@@ -94,8 +94,12 @@ class BackgroundProcess:
 
     def stop(self, wait: bool = True, kill_timeout: int = 60) -> None:
         self.terminate()
+        kill_timer: Optional[Timer] = None
         if kill_timeout:
-            Timer(kill_timeout, self.kill_if_runing).start()
+            kill_timer = Timer(kill_timeout, self.kill_if_runing)
+            # or the interpreter joins it on the way out, for the whole timeout
+            kill_timer.daemon = True
+            kill_timer.start()
         if wait:
             LOGGER.info('waiting for process(pid=%s) to stop', self.process.pid)
             self.wait()
@@ -103,8 +107,13 @@ class BackgroundProcess:
                 'process(pid=%s) has stopped with returncode: %s',
                 self.process.pid, self.returncode
             )
+            if kill_timer is not None:
+                kill_timer.cancel()
 
     def stop_due_to_timeout(self, **kwargs) -> None:
+        if not self.is_running():
+            LOGGER.debug('process has already stopped, not a timeout: %s', self.process.pid)
+            return
         LOGGER.info('process timeout, stopping: %s', self.process.pid)
         self._stopped_by_timeout = True
         self.stop(**kwargs)
@@ -166,6 +175,7 @@ def exec_with_logging(
         timer = None
         if process_timeout:
             timer = Timer(process_timeout, p.stop_due_to_timeout)
+            timer.daemon = True
             timer.start()
         assert p.process.stdout is not None
         stream_lines_to_logger(p.process.stdout, LOGGER, logging_prefix)

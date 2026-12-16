@@ -55,7 +55,7 @@ pdfalto:
   # path: https://github.com/kermitt2/pdfalto/releases/download/v0.6.0/pdfalto-bin-linux-64.zip!/pdfalto/linux/64/pdfalto
   # Setting the PDFALTO_BINARY environment variable also overrides the bundled executable.
   path:
-  # Seconds one document may take before pdfalto is stopped. `null` is no limit.
+  # Seconds one document may take before pdfalto is stopped. `null` or `0` is no limit.
   timeout_seconds: 120
 wapiti:
   install_source: 'https://github.com/kermitt2/Wapiti/archive/a9c25d2bcccd60f1a54a7019689bd5229e866f00.tar.gz'

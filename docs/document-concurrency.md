@@ -42,4 +42,8 @@ request. A request waits only once its upload has arrived, so a slow upload
 holds no slot, and `max_queued` also bounds how many uploads wait on the
 service.
 
+A document that gets stuck converting cannot hold its slot indefinitely:
+`pdfalto.timeout_seconds` (120 as shipped) stops the conversion and fails the
+request.
+
 The limit is per process. The service runs one process, so it is per instance.
