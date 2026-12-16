@@ -57,6 +57,13 @@ pdfalto:
   path:
   # Seconds one document may take before pdfalto is stopped. `null` or `0` is no limit.
   timeout_seconds: 120
+  # Megabytes of address space pdfalto may map. `null` or `0` is no limit.
+  memory_limit_mb: 6096
+layout_document:
+  # Blocks one document may have. `null` or `0` is no limit.
+  max_block_count: 200000
+  # Layout tokens one document may have, after tokenizing. `null` or `0` is no limit.
+  max_token_count: 1000000
 wapiti:
   install_source: 'https://github.com/kermitt2/Wapiti/archive/a9c25d2bcccd60f1a54a7019689bd5229e866f00.tar.gz'
   # Seconds one tagging attempt may take before the process is killed and retried.

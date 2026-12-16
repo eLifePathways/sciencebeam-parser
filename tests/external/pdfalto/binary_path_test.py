@@ -1,14 +1,19 @@
+import logging
 import os
+import shutil
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from sciencebeam_parser.external.pdfalto import wrapper as wrapper_module
 from sciencebeam_parser.external.pdfalto.wrapper import (
     PDFALTO_VERSION,
+    PRLIMIT_BINARY_NAME,
     PdfAltoWrapper,
     get_annotation_xml_path,
-    get_default_pdfalto_binary_path
+    get_default_pdfalto_binary_path,
+    get_memory_limited_command
 )
 from sciencebeam_parser.utils.background_process import ChildProcessTimeoutError
 
@@ -84,3 +89,63 @@ class TestPdfAltoWrapperTimeout:
         wrapper = PdfAltoWrapper(binary_path, timeout_seconds=None)
         wrapper.convert_pdf_to_pdfalto_xml(str(tmp_path / 'in.pdf'), str(output_path))
         assert output_path.exists()
+
+
+PRLIMIT_PATH_1 = f'/usr/bin/{PRLIMIT_BINARY_NAME}'
+
+
+class TestGetMemoryLimitedCommand:
+    def test_should_run_the_command_under_the_limit(self):
+        assert get_memory_limited_command(
+            ['pdfalto', 'in.pdf'], memory_limit_mb=64, prlimit_path=PRLIMIT_PATH_1
+        ) == [PRLIMIT_PATH_1, '--as=67108864', '--', 'pdfalto', 'in.pdf']
+
+    def test_should_leave_the_command_alone_without_a_limit(self):
+        assert get_memory_limited_command(
+            ['pdfalto', 'in.pdf'], memory_limit_mb=None, prlimit_path=PRLIMIT_PATH_1
+        ) == ['pdfalto', 'in.pdf']
+
+    def test_should_leave_the_command_alone_where_prlimit_is_not_installed(self):
+        assert get_memory_limited_command(
+            ['pdfalto', 'in.pdf'], memory_limit_mb=64, prlimit_path=None
+        ) == ['pdfalto', 'in.pdf']
+
+
+class TestPdfAltoWrapperWherePrlimitIsNotInstalled:
+    def test_should_say_so_once_and_run_the_command_as_it_is(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ):
+        with patch.object(wrapper_module, 'get_prlimit_path', return_value=None):
+            with caplog.at_level(logging.WARNING):
+                wrapper = PdfAltoWrapper(str(tmp_path / 'pdfalto'), memory_limit_mb=64)
+        assert caplog.text.count(PRLIMIT_BINARY_NAME) == 1
+        command = wrapper.get_command(str(tmp_path / 'in.pdf'), str(tmp_path / 'out.lxml'))
+        assert PRLIMIT_BINARY_NAME not in ' '.join(command)
+
+
+@pytest.mark.skipif(
+    shutil.which(PRLIMIT_BINARY_NAME) is None,
+    reason=f'{PRLIMIT_BINARY_NAME} is not installed'
+)
+class TestPdfAltoWrapperMemoryLimit:
+    def test_should_give_the_process_the_configured_address_space(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ):
+        binary_path = _write_fake_binary(tmp_path / 'pdfalto', 'ulimit -v')
+        wrapper = PdfAltoWrapper(binary_path, memory_limit_mb=64)
+        with caplog.at_level(logging.INFO):
+            wrapper.convert_pdf_to_pdfalto_xml(
+                str(tmp_path / 'in.pdf'), str(tmp_path / 'out.lxml')
+            )
+        assert '65536' in caplog.text
+
+    def test_should_leave_the_process_unlimited_without_a_memory_limit(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ):
+        binary_path = _write_fake_binary(tmp_path / 'pdfalto', 'ulimit -v')
+        wrapper = PdfAltoWrapper(binary_path, memory_limit_mb=None)
+        with caplog.at_level(logging.INFO):
+            wrapper.convert_pdf_to_pdfalto_xml(
+                str(tmp_path / 'in.pdf'), str(tmp_path / 'out.lxml')
+            )
+        assert 'unlimited' in caplog.text

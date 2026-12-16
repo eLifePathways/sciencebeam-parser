@@ -21,6 +21,7 @@ from sciencebeam_parser.app.profiles import (
 )
 from sciencebeam_parser.config.config import AppConfig, get_download_dir
 from sciencebeam_parser.external.pdfalto.wrapper import (
+    DEFAULT_PDFALTO_MEMORY_LIMIT_MB,
     DEFAULT_PDFALTO_TIMEOUT_SECONDS,
     PdfAltoWrapper,
     get_annotation_xml_path,
@@ -43,7 +44,10 @@ from sciencebeam_parser.lookup.phrase_match import (
     load_phrase_match_from_paths
 )
 from sciencebeam_parser.models.data import AppFeaturesContext
-from sciencebeam_parser.document.layout_document import LayoutDocument
+from sciencebeam_parser.document.layout_document import (
+    LayoutDocument,
+    LayoutDocumentTooLargeError
+)
 from sciencebeam_parser.document.semantic_document import (
     SemanticDocument,
     SemanticGraphic
@@ -99,6 +103,26 @@ ZIP_ENTRY_NAME_BY_MEDIA_TYPE = {
 }
 
 
+LAYOUT_DOCUMENT_CONFIG_KEY = 'layout_document'
+
+
+@dataclass(frozen=True)
+class LayoutDocumentLimits:
+    max_block_count: Optional[int] = None
+    max_token_count: Optional[int] = None
+
+    @staticmethod
+    def from_app_config(config: AppConfig) -> 'LayoutDocumentLimits':
+        """The limits the configuration gives, each `None` where it gives none."""
+        limits_config = config.get(LAYOUT_DOCUMENT_CONFIG_KEY) or {}
+        max_block_count = limits_config.get('max_block_count')
+        max_token_count = limits_config.get('max_token_count')
+        return LayoutDocumentLimits(
+            max_block_count=int(max_block_count) if max_block_count else None,
+            max_token_count=int(max_token_count) if max_token_count else None
+        )
+
+
 def normalize_and_tokenize_text(text: str) -> List[str]:
     return get_tokenized_tokens(
         normalize_text(text),
@@ -106,14 +130,48 @@ def normalize_and_tokenize_text(text: str) -> List[str]:
     )
 
 
+class TokenCountingTokenizer:
+    """Tokenizes text, refusing the document once it has produced too many tokens."""
+
+    def __init__(self, max_token_count: int):
+        self.max_token_count = max_token_count
+        self.token_count = 0
+
+    def __call__(self, text: str) -> List[str]:
+        token_texts = normalize_and_tokenize_text(text)
+        self.token_count += sum(1 for token_text in token_texts if token_text.strip())
+        if self.token_count > self.max_token_count:
+            raise LayoutDocumentTooLargeError(
+                'document has more than %d layout tokens' % self.max_token_count
+            )
+        return token_texts
+
+
 def normalize_layout_document(
     layout_document: LayoutDocument,
+    max_token_count: Optional[int] = None,
     **kwargs
 ) -> LayoutDocument:
     return (
         layout_document
-        .retokenize(tokenize_fn=normalize_and_tokenize_text)
+        .retokenize(tokenize_fn=(
+            TokenCountingTokenizer(max_token_count)
+            if max_token_count
+            else normalize_and_tokenize_text
+        ))
         .remove_empty_blocks(**kwargs)
+    )
+
+
+def get_normalized_layout_document_for_alto_root(
+    root: etree.ElementBase,
+    limits: 'LayoutDocumentLimits',
+    **kwargs
+) -> LayoutDocument:
+    return normalize_layout_document(
+        parse_alto_root(root, max_block_count=limits.max_block_count),
+        max_token_count=limits.max_token_count,
+        **kwargs
     )
 
 
@@ -241,15 +299,22 @@ class ScienceBeamBaseParser:
         # A configured path (local, URL, or `archive.zip!/inner/path`) overrides the
         # executable bundled with the `pdfalto` wheel.
         configured_pdfalto_path = config['pdfalto'].get('path')
+        configured_memory_limit_mb = config['pdfalto'].get(
+            'memory_limit_mb', DEFAULT_PDFALTO_MEMORY_LIMIT_MB
+        )
         self.pdfalto_wrapper = PdfAltoWrapper(
             download_with_zip_path_support(self.download_manager, configured_pdfalto_path)
             if configured_pdfalto_path
             else get_default_pdfalto_binary_path(),
             timeout_seconds=config['pdfalto'].get(
                 'timeout_seconds', DEFAULT_PDFALTO_TIMEOUT_SECONDS
+            ),
+            memory_limit_mb=(
+                int(configured_memory_limit_mb) if configured_memory_limit_mb else None
             )
         )
         self.pdfalto_wrapper.ensure_executable()
+        self.layout_document_limits = LayoutDocumentLimits.from_app_config(config)
         self.app_context = AppContext(
             app_config=config,
             download_manager=self.download_manager,
@@ -624,8 +689,9 @@ class ScienceBeamParserSessionSource(_ScienceBeamParserSessionDerivative):
     ) -> ScienceBeamParserSessionParsedLayoutDocument:
         pdf_path = self.lazy_pdf_path.get()
         alto_xml_path = self.lazy_alto_xml_path.get()
-        layout_document = normalize_layout_document(
-            parse_alto_root(etree.parse(alto_xml_path)),
+        layout_document = get_normalized_layout_document_for_alto_root(
+            etree.parse(alto_xml_path),
+            limits=self.parser.layout_document_limits,
             preserve_empty_pages=True
         )
         annotation_xml_path = get_annotation_xml_path(alto_xml_path)

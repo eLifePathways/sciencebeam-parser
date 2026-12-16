@@ -1,8 +1,13 @@
+from typing import Sequence
+
+import pytest
+
 from lxml.builder import ElementMaker, E
 
 from sciencebeam_parser.document.layout_document import (
     LayoutBlock,
     LayoutDocument,
+    LayoutDocumentTooLargeError,
     LayoutLink,
     LayoutPage,
     LayoutPageCoordinates,
@@ -323,3 +328,33 @@ class TestGetLayoutDocumentWithLinks:
             [link]
         )
         assert [list(page.links) for page in layout_document.pages] == [[], [link]]
+
+
+def _get_alto_root_with_blocks_per_page(blocks_per_page: Sequence[int]):
+    return ALTO_E.alto(ALTO_E.Layout(*[
+        ALTO_E.Page(ALTO_E.PrintSpace(*[
+            ALTO_E.TextBlock(ALTO_E.TextLine(ALTO_E.String(CONTENT=TOKEN_1)))
+            for _ in range(block_count)
+        ]))
+        for block_count in blocks_per_page
+    ]))
+
+
+class TestParseAltoRootWithMaxBlockCount:
+    def test_should_parse_document_with_blocks_up_to_the_limit(self):
+        layout_document = parse_alto_root(
+            _get_alto_root_with_blocks_per_page([2]), max_block_count=2
+        )
+        assert len(layout_document.pages[0].blocks) == 2
+
+    def test_should_reject_document_with_more_blocks_than_the_limit(self):
+        with pytest.raises(LayoutDocumentTooLargeError):
+            parse_alto_root(_get_alto_root_with_blocks_per_page([3]), max_block_count=2)
+
+    def test_should_count_blocks_across_pages(self):
+        with pytest.raises(LayoutDocumentTooLargeError):
+            parse_alto_root(_get_alto_root_with_blocks_per_page([2, 2]), max_block_count=3)
+
+    def test_should_not_limit_blocks_without_a_max_block_count(self):
+        layout_document = parse_alto_root(_get_alto_root_with_blocks_per_page([10]))
+        assert len(layout_document.pages[0].blocks) == 10

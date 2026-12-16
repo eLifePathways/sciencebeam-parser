@@ -1,8 +1,9 @@
 import logging
 import os
 import re
+import shutil
 import stat
-from typing import Optional
+from typing import List, Optional, Sequence
 
 import pdfalto
 
@@ -17,6 +18,11 @@ PDFALTO_VERSION = f'v{pdfalto.__version__}'
 # A document that takes longer than this is not one the service can serve.
 DEFAULT_PDFALTO_TIMEOUT_SECONDS = 120.0
 
+# What Grobid allows the same binary over the same documents.
+DEFAULT_PDFALTO_MEMORY_LIMIT_MB = 6096
+
+PRLIMIT_BINARY_NAME = 'prlimit'
+
 
 def get_default_pdfalto_binary_path() -> str:
     """Path of the pdfalto executable shipped by the ``pdfalto`` wheel.
@@ -28,6 +34,28 @@ def get_default_pdfalto_binary_path() -> str:
     return str(pdfalto.binary_path())
 
 
+def get_prlimit_path() -> Optional[str]:
+    """Path of `prlimit`, on a platform that has it."""
+    return shutil.which(PRLIMIT_BINARY_NAME)
+
+
+def get_memory_limited_command(
+    command: Sequence[str],
+    memory_limit_mb: Optional[int],
+    prlimit_path: Optional[str]
+) -> List[str]:
+    """Return the command run under a limit on the address space it may map."""
+    if not memory_limit_mb or not prlimit_path:
+        return list(command)
+    # Setting the limit in a `preexec_fn` would run after fork in a service that
+    # is threaded, which Python does not support.
+    return [
+        prlimit_path,
+        '--as=%d' % (memory_limit_mb * 1024 * 1024),
+        '--'
+    ] + list(command)
+
+
 def get_annotation_xml_path(alto_xml_path: str) -> str:
     """Return the path pdfalto writes the PDF's annotations to, beside the ALTO XML."""
     return re.sub(r'\.xml$', '', alto_xml_path) + '_annot.xml'
@@ -37,10 +65,17 @@ class PdfAltoWrapper:
     def __init__(
         self,
         binary_path: str,
-        timeout_seconds: Optional[float] = DEFAULT_PDFALTO_TIMEOUT_SECONDS
+        timeout_seconds: Optional[float] = DEFAULT_PDFALTO_TIMEOUT_SECONDS,
+        memory_limit_mb: Optional[int] = DEFAULT_PDFALTO_MEMORY_LIMIT_MB
     ):
         self.binary_path = binary_path
         self.timeout_seconds = timeout_seconds
+        self.memory_limit_mb = memory_limit_mb
+        self.prlimit_path = get_prlimit_path()
+        if memory_limit_mb and not self.prlimit_path:
+            LOGGER.warning(
+                'no %r: pdfalto will run without a memory limit', PRLIMIT_BINARY_NAME
+            )
 
     def ensure_executable(self):
         if os.access(self.binary_path, os.X_OK):
@@ -71,7 +106,9 @@ class PdfAltoWrapper:
             pdf_path,
             output_path
         ])
-        return command
+        return get_memory_limited_command(
+            command, self.memory_limit_mb, self.prlimit_path
+        )
 
     def convert_pdf_to_pdfalto_xml(self,  *args, **kwargs):
         command = self.get_command(*args, **kwargs)

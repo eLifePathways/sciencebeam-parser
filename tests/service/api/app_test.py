@@ -29,6 +29,7 @@ from sciencebeam_parser.app.profiles import (
     TooManyLoadedModelsError
 )
 from sciencebeam_parser.config.config import AppConfig, UnknownProfileError
+from sciencebeam_parser.document.layout_document import LayoutDocumentTooLargeError
 from sciencebeam_parser.models.llm.decode import LlmResponseError
 from sciencebeam_parser.processors.fulltext.config import FullTextProcessorConfig
 from sciencebeam_parser.models.llm.usage import USAGE_HEADER_NAME, record_llm_usage
@@ -260,6 +261,20 @@ class TestApiApp:
                 'input': (PDF_FILENAME_1, BytesIO(PDF_CONTENT_1))
             }, headers={'Accept': 'media/unsupported'})
             assert response.status_code == 406
+
+        def test_should_reject_document_beyond_the_layout_document_limits(
+            self,
+            test_client: TestClient,
+            get_local_file_for_response_media_type_mock: MagicMock
+        ):
+            get_local_file_for_response_media_type_mock.side_effect = (
+                LayoutDocumentTooLargeError('document has more than 10 layout tokens')
+            )
+            response = test_client.post(self.get_api_path(), files={
+                'input': (PDF_FILENAME_1, BytesIO(PDF_CONTENT_1))
+            })
+            assert response.status_code == 413
+            assert 'layout tokens' in response.json()['detail']
 
         def test_should_log_the_uploaded_filename(
             self,

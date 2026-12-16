@@ -1,7 +1,7 @@
 import logging
 from collections import defaultdict
 from itertools import accumulate
-from typing import Dict, Iterable, List, Sequence
+from typing import Dict, Iterable, List, Optional, Sequence
 
 from lxml import etree
 
@@ -17,6 +17,7 @@ from sciencebeam_parser.document.layout_document import (
     LayoutBlock,
     LayoutPage,
     LayoutDocument,
+    LayoutDocumentTooLargeError,
     EMPTY_FONT
 )
 
@@ -38,8 +39,17 @@ def _is_empty_block(block_node: etree.ElementBase) -> bool:
 
 
 class AltoParser:
-    def __init__(self):
+    def __init__(self, max_block_count: Optional[int] = None):
+        self.max_block_count = max_block_count
         self.font_by_id_map: Dict[str, LayoutFont] = {}
+        self.block_count = 0
+
+    def add_to_block_count(self, block_count: int) -> None:
+        self.block_count += block_count
+        if self.max_block_count and self.block_count > self.max_block_count:
+            raise LayoutDocumentTooLargeError(
+                'document has more than %d blocks' % self.max_block_count
+            )
 
     def parse_page_coordinates(
         self,
@@ -184,6 +194,7 @@ class AltoParser:
             else None
         )
         block_nodes = alto_xpath(page_node, './/alto:TextBlock')
+        self.add_to_block_count(len(block_nodes))
         empty_block_flags = [_is_empty_block(block_node) for block_node in block_nodes]
         page_meta = LayoutPageMeta(
             page_number=page_number,
@@ -248,8 +259,11 @@ class AltoParser:
         return LayoutDocument(pages=pages)
 
 
-def parse_alto_root(root: etree.ElementBase) -> LayoutDocument:
-    return AltoParser().parse_root(root)
+def parse_alto_root(
+    root: etree.ElementBase,
+    max_block_count: Optional[int] = None
+) -> LayoutDocument:
+    return AltoParser(max_block_count=max_block_count).parse_root(root)
 
 
 def _parse_quadrilateral(

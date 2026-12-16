@@ -2,7 +2,7 @@ import logging
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch, MagicMock
-from typing import Iterable, Iterator, List, Tuple
+from typing import Iterable, Iterator, List, Sequence, Tuple
 from zipfile import ZipFile
 
 from lxml import etree
@@ -10,7 +10,13 @@ from lxml import etree
 import pytest
 
 from sciencebeam_parser.config.config import AppConfig
-from sciencebeam_parser.document.layout_document import LayoutGraphic
+from sciencebeam_parser.document.layout_document import (
+    LayoutBlock,
+    LayoutDocument,
+    LayoutDocumentTooLargeError,
+    LayoutGraphic,
+    LayoutToken
+)
 from sciencebeam_parser.document.semantic_document import SemanticDocument, SemanticGraphic
 from sciencebeam_parser.document.tei.attribution import DocumentAttribution
 from sciencebeam_parser.document.tei.document import TeiDocument
@@ -23,10 +29,12 @@ from sciencebeam_parser.app import parser as parser_module
 from sciencebeam_parser.app import profiles as profiles_module
 from sciencebeam_parser.app.parser import (
     TEMP_ALTO_XML_FILENAME,
+    LayoutDocumentLimits,
     ScienceBeamParser,
     ScienceBeamParserSession,
     UnsupportedRequestMediaTypeScienceBeamParserError,
-    UnsupportedResponseMediaTypeScienceBeamParserError
+    UnsupportedResponseMediaTypeScienceBeamParserError,
+    normalize_layout_document
 )
 
 
@@ -543,3 +551,72 @@ class TestScienceBeamParserSessionDocumentAttribution:
         tei_xml_text = tei_xml_data.decode('utf-8')
         assert ATTRIBUTION_1.profile_digest in tei_xml_text
         assert str(ATTRIBUTION_1.profile_name) in tei_xml_text
+
+
+def _get_layout_document_for_token_texts(token_texts: Sequence[str]) -> LayoutDocument:
+    return LayoutDocument.for_blocks([
+        LayoutBlock.for_tokens([LayoutToken(text=token_text) for token_text in token_texts])
+    ])
+
+
+class TestNormalizeLayoutDocument:
+    def test_should_count_the_tokens_tokenizing_an_alto_string_splits_it_into(self):
+        layout_document = _get_layout_document_for_token_texts(['one,two,three'])
+        with pytest.raises(LayoutDocumentTooLargeError):
+            normalize_layout_document(layout_document, max_token_count=2)
+
+    def test_should_accept_a_document_with_tokens_up_to_the_limit(self):
+        layout_document = normalize_layout_document(
+            _get_layout_document_for_token_texts(['one', 'two']),
+            max_token_count=2
+        )
+        assert [token.text for token in layout_document.iter_all_tokens()] == ['one', 'two']
+
+    def test_should_count_tokens_across_blocks(self):
+        layout_document = LayoutDocument.for_blocks([
+            LayoutBlock.for_tokens([LayoutToken(text='one')]),
+            LayoutBlock.for_tokens([LayoutToken(text='two')])
+        ])
+        with pytest.raises(LayoutDocumentTooLargeError):
+            normalize_layout_document(layout_document, max_token_count=1)
+
+    def test_should_not_limit_tokens_without_a_max_token_count(self):
+        layout_document = normalize_layout_document(
+            _get_layout_document_for_token_texts(['one,two,three'])
+        )
+        assert [
+            token.text for token in layout_document.iter_all_tokens()
+        ] == ['one', ',', 'two', ',', 'three']
+
+
+class TestLayoutDocumentLimits:
+    def test_should_have_no_limits_where_the_configuration_gives_none(self):
+        limits = LayoutDocumentLimits.from_app_config(AppConfig(props={}))
+        assert limits.max_block_count is None
+        assert limits.max_token_count is None
+
+    def test_should_use_the_configured_limits(self):
+        limits = LayoutDocumentLimits.from_app_config(AppConfig(props={
+            'layout_document': {
+                'max_block_count': 12,
+                'max_token_count': 34
+            }
+        }))
+        assert limits.max_block_count == 12
+        assert limits.max_token_count == 34
+
+    @pytest.mark.parametrize('configured_value', [0, None])
+    def test_should_treat_zero_or_empty_as_no_limit(self, configured_value):
+        limits = LayoutDocumentLimits.from_app_config(AppConfig(props={
+            'layout_document': {
+                'max_block_count': configured_value,
+                'max_token_count': configured_value
+            }
+        }))
+        assert limits.max_block_count is None
+        assert limits.max_token_count is None
+
+    def test_should_take_the_limits_from_the_shipped_configuration(self, app_config: AppConfig):
+        limits = LayoutDocumentLimits.from_app_config(app_config)
+        assert limits.max_block_count == 200000
+        assert limits.max_token_count == 1000000

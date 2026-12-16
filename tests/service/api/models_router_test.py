@@ -14,6 +14,7 @@ from sciencebeam_trainer_delft.sequence_labelling.tag_formatter import (
     iter_format_tag_result
 )
 
+from sciencebeam_parser.app.parser import LayoutDocumentLimits
 from sciencebeam_parser.app.profiles import ProfileBundle
 from sciencebeam_parser.document.layout_document import LayoutBlock, LayoutDocument, LayoutPage
 from sciencebeam_parser.models.data import (
@@ -87,6 +88,7 @@ class TestHandlePostSpan:
             name='citation',
             sequence_model_name='citation',
             pdfalto_wrapper=MagicMock(name='pdfalto_wrapper'),
+            layout_document_limits=LayoutDocumentLimits(),
             app_features_context=DEFAULT_APP_FEATURES_CONTEXT,
             model_name='citation'
         )
@@ -246,6 +248,7 @@ class TestNameCitationModelRouterFactory:
             'Name Citation',
             sequence_model_name='name_citation',
             pdfalto_wrapper=MagicMock(name='pdfalto_wrapper'),
+            layout_document_limits=LayoutDocumentLimits(),
             app_features_context=DEFAULT_APP_FEATURES_CONTEXT,
             segmentation_labels=['<references>']
         )
