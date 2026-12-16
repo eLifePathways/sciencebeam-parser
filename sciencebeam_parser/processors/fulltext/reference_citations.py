@@ -22,11 +22,15 @@ from sciencebeam_parser.processors.ref_matching import (
     get_capitalised_words,
     get_years
 )
+from sciencebeam_parser.utils.tokenizer import get_tokenized_tokens
 
 
 OPENING_BRACKETS = {'(', '['}
 CLOSING_BRACKETS = {')', ']'}
-NUMBER_SEPARATORS = {',', ';', '-', '–', '—', '−', '‐', '‑'}
+DASHES = {'-', '\u2010', '\u2011', '\u2012', '\u2013', '\u2014', '\u2212'}
+CONJUNCTIONS = {'and', '&', 'e', 'y'}
+NUMBER_SEPARATORS = {',', ';', *DASHES, *CONJUNCTIONS}
+NAME_JOINERS = {',', '.', 'et', 'al', *CONJUNCTIONS}
 NUMBER_REGEX = re.compile(r'\d{1,4}[a-z]?$')
 YEAR_REGEX = re.compile(r'(?:1[5-9]\d\d|20\d\d)[a-z]?$')
 
@@ -66,7 +70,8 @@ def _iter_number_parts(tokens: Sequence[LayoutToken]) -> Iterable[CitationPart]:
 
 def _is_author_year_separator(tokens: Sequence[LayoutToken], index: int) -> bool:
     text = tokens[index].text
-    return text == ';' or (text == ',' and index > 0 and _is_year(tokens[index - 1]))
+    after_year = index > 0 and _is_year(tokens[index - 1])
+    return text == ';' or (after_year and (text == ',' or text in CONJUNCTIONS))
 
 
 def _names_a_work(tokens: Sequence[LayoutToken]) -> bool:
@@ -113,12 +118,23 @@ def _merged_text_parts(parts: Iterable[CitationPart]) -> List[CitationPart]:
     return merged
 
 
+def _get_tokenized_tokens_at_every_dash(text: str) -> List[str]:
+    return [
+        piece
+        for token in get_tokenized_tokens(text, keep_whitespace=True)
+        for piece in re.split('([' + ''.join(DASHES) + '])', token)
+        if piece
+    ]
+
+
 def split_citation_tokens(tokens: Sequence[LayoutToken]) -> List[CitationPart]:
     """The callout's citations, with enclosing brackets and separators as text."""
     tokens = [
         retokenized
         for token in tokens
-        for retokenized in retokenize_layout_token(token)
+        for retokenized in retokenize_layout_token(
+            token, tokenize_fn=_get_tokenized_tokens_at_every_dash
+        )
     ]
     start = 0
     end = len(tokens)
@@ -140,6 +156,18 @@ def split_citation_tokens(tokens: Sequence[LayoutToken]) -> List[CitationPart]:
         *inner_parts,
         CitationPart(tokens[end:], is_citation=False)
     ])
+
+
+def get_names_before(text: str) -> List[str]:
+    """The capitalised words of the names set right before a callout, such as `Quill`
+    and `Oduya` in `as Quill and Oduya (`, and none where the text before it is no name."""
+    tokens = get_tokenized_tokens(text.rstrip(' ([\u00a0'))
+    start = len(tokens)
+    while start > 0 and (
+        tokens[start - 1] in NAME_JOINERS or get_capitalised_words(tokens[start - 1])
+    ):
+        start -= 1
+    return [token for token in tokens[start:] if get_capitalised_words(token)]
 
 
 class ReferenceCitationLinker:
@@ -164,7 +192,7 @@ class ReferenceCitationLinker:
         """The callout as its citations, each linked where its evidence names one
         reference, and the text between them."""
         parts = split_citation_tokens(list(citation.merged_block.iter_all_tokens()))
-        names = get_capitalised_words(preceding_text)[-1:]
+        names = get_names_before(preceding_text)
         result: List[SemanticContentWrapper] = []
         for part in parts:
             block = LayoutBlock.for_tokens(part.tokens)

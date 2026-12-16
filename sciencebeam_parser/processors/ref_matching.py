@@ -84,12 +84,12 @@ def _first_key_word(text: str) -> str:
 
 
 class PartialContentIdMatcher(ContentIdMatcher):
-    """The reference holding most of the text's words, linking nothing on a tie.
+    """The reference sharing most of the text's capitalised words, linking nothing on a
+    tie or without one.
 
-    A text giving a year links only to a reference holding that year. It is ranked by
-    the capitalised words they share, then by holding the year with its letter
-    (`2010a`), then by sharing the first capitalised word, which is usually the first
-    author."""
+    A text giving a year links only to a reference holding that year. A tie goes to the
+    reference holding the year with its letter (`2010a`), then to the one sharing the
+    first capitalised word, which is usually the first author."""
 
     def __init__(self, text_by_content_id: Mapping[str, str]):
         self.key_tokens_by_content_id = {
@@ -107,12 +107,6 @@ class PartialContentIdMatcher(ContentIdMatcher):
 
     def _get_rank_by_content_id(self, text: str) -> Dict[str, Tuple[int, ...]]:
         years = set(get_years(text))
-        if not years:
-            words = set(get_normalized_key_tokens(text)) - {''}
-            return {
-                content_id: (len(words & key_tokens),)
-                for content_id, key_tokens in self.key_tokens_by_content_id.items()
-            }
         names = {get_normalized_key_text(word) for word in get_capitalised_words(text)} - {''}
         year_tokens = {
             get_normalized_key_text(token)

@@ -94,19 +94,26 @@ class TestSimpleContentIdMatcher:
 
 
 class TestPartialContentIdMatcher:
-    def test_should_match_on_exact_match(self):
+    def test_should_not_link_a_text_without_a_capitalised_word(self):
         matcher = PartialContentIdMatcher({
-            CONTENT_ID_1: '1',
-            CONTENT_ID_2: '2'
+            CONTENT_ID_1: 'Quill A. Lantern beetles. J Ent. 2010;1(2):3-9.',
+            CONTENT_ID_2: 'Oduya C. Salt marsh. Fen Rev. 2015;12:201-212.'
         })
-        assert matcher.get_id_by_text('1') == CONTENT_ID_1
+        assert matcher.get_id_by_text('1, 2 and 3') is None
 
     def test_should_match_case_insensitive(self):
         matcher = PartialContentIdMatcher({
-            CONTENT_ID_1: 'TeXt 1',
+            CONTENT_ID_1: 'Text 1',
             CONTENT_ID_2: OTHER_TEXT_1
         })
-        assert matcher.get_id_by_text('tExt 1') == CONTENT_ID_1
+        assert matcher.get_id_by_text('TEXT 1') == CONTENT_ID_1
+
+    def test_should_not_count_et_al_as_a_shared_name(self):
+        matcher = PartialContentIdMatcher({
+            CONTENT_ID_1: 'Smith J, Jones K. A title. 2010.',
+            CONTENT_ID_2: 'Brown A, et al. Other title. 2012.'
+        })
+        assert matcher.get_id_by_text('Smith et al.') == CONTENT_ID_1
 
     def test_should_ignore_punctuation(self):
         matcher = PartialContentIdMatcher({
@@ -155,7 +162,7 @@ class TestPartialContentIdMatcher:
             CONTENT_ID_1: 'Marsh reeds',
             CONTENT_ID_2: 'Marsh reeds sedges'
         })
-        assert matcher.get_id_by_text('marsh reeds sedges') == CONTENT_ID_2
+        assert matcher.get_id_by_text('Marsh Reeds Sedges') == CONTENT_ID_2
 
     def test_should_reject_a_tie_between_the_top_two(self):
         matcher = PartialContentIdMatcher({
@@ -163,7 +170,7 @@ class TestPartialContentIdMatcher:
             CONTENT_ID_2: 'Reeds sedges',
             'id3': 'Reeds sedges'
         })
-        assert matcher.get_id_by_text('reeds sedges marsh') is None
+        assert matcher.get_id_by_text('Reeds Sedges Marsh') is None
 
     def test_should_require_the_year_of_an_author_year_citation(self):
         matcher = PartialContentIdMatcher({

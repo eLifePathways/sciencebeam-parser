@@ -76,6 +76,20 @@ class TestSplitCitationTokens:
     def test_should_split_a_range_set_with_three_hyphens(self):
         assert _split('1---4') == [('1', True), ('---', False), ('4', True)]
 
+    def test_should_split_a_range_set_with_an_em_dash(self):
+        assert _split('1\u20144') == [('1', True), ('\u2014', False), ('4', True)]
+
+    def test_should_split_numbers_joined_by_and(self):
+        assert [text for text, is_citation in _split('[1, 2 and 3]') if is_citation] == [
+            '1', '2', '3'
+        ]
+
+    def test_should_split_author_year_citations_at_and_after_a_year(self):
+        assert _split('(Quill 2011 and Oduya 2015)') == [
+            ('(', False), ('Quill 2011', True), ('and', False), ('Oduya 2015', True),
+            (')', False)
+        ]
+
     def test_should_split_numbers_set_together_in_one_token(self):
         assert [text for text, is_citation in _split('1,2') if is_citation] == ['1', '2']
 
@@ -147,6 +161,20 @@ class TestLinkReferenceCitations:
 
     def test_should_leave_a_year_alone_unlinked_without_a_name_naming_one_reference(self):
         assert _link_author_year('(2015)', preceding_text='as the Treaty ') == [('2015', None)]
+
+    def test_should_give_a_year_alone_every_name_before_the_callout(self):
+        text_by_id = {
+            'b0': 'Quill, A. & Marsh, B. (2011). Lantern beetles. J Imag Ent, 3.',
+            'b1': 'Marsh, B. (2011). Beetle lanterns. J Imag Ent, 4.'
+        }
+        assert _link(
+            '(2011)', 'as Quill and Marsh ', label_by_id={}, text_by_id=text_by_id
+        ) == [('2011', 'b0')]
+
+    def test_should_not_take_a_lower_case_word_before_the_callout_as_a_name(self):
+        assert _link_author_year('(2018)', preceding_text='Oduya found the results ') == [
+            ('2018', None)
+        ]
 
     def test_should_leave_a_year_alone_unlinked_where_its_year_alone_is_unique(self):
         assert _link_author_year('(2011)', preceding_text='the Accord ') == [('2011', None)]
