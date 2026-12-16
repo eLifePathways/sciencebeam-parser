@@ -80,9 +80,13 @@ class WapitiServiceModelAdapter(WapitiModelAdapter):
     ) -> List[List[Tuple[str, str]]]:
         prev_wapiti_timeout_counter = self._wapiti_timeout_counter
         timer = threading.Timer(self._wapiti_timeout, self.on_wapiti_timeout)
+        # or the interpreter joins it on the way out, for the whole timeout
+        timer.daemon = True
         timer.start()
-        result = list(self.iter_tag_using_model(x, features, output_format))
-        timer.cancel()
+        try:
+            result = list(self.iter_tag_using_model(x, features, output_format))
+        finally:
+            timer.cancel()
         if self._wapiti_timeout_counter != prev_wapiti_timeout_counter:
             raise TimeoutError('wapiti timeout received during processing')
         return result
