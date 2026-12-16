@@ -90,6 +90,7 @@ class JatsSubFieldNames:
     REFERENCE_ISSUE = 'reference-issue'
     REFERENCE_FPAGE = 'reference-fpage'
     REFERENCE_LPAGE = 'reference-lpage'
+    REFERENCE_ELOCATION_ID = 'reference-elocation-id'
     REFERENCE_DOI = 'reference-doi'
     REFERENCE_PMID = 'reference-pmid'
     REFERENCE_PMCID = 'reference-pmcid'
@@ -277,6 +278,7 @@ CITATION_LABEL_BY_SUB_FIELD: Dict[str, str] = {
     JatsSubFieldNames.REFERENCE_ISSUE:           '<issue>',
     JatsSubFieldNames.REFERENCE_FPAGE:           '<pages>',
     JatsSubFieldNames.REFERENCE_LPAGE:           '<pages>',
+    JatsSubFieldNames.REFERENCE_ELOCATION_ID:    '<pages>',
     JatsSubFieldNames.REFERENCE_DOI:             IDENTIFIER_LABEL,
     JatsSubFieldNames.REFERENCE_PMID:            IDENTIFIER_LABEL,
     JatsSubFieldNames.REFERENCE_PMCID:           IDENTIFIER_LABEL,
