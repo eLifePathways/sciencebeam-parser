@@ -1,8 +1,7 @@
 import logging
 import re
 from abc import ABC, abstractmethod
-from collections import Counter
-from typing import List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 from sciencebeam_parser.utils.tokenizer import iter_tokenized_tokens
 
@@ -79,9 +78,18 @@ class SimpleContentIdMatcher(ContentIdMatcher):
         return content_id
 
 
+def _first_key_word(text: str) -> str:
+    words = get_capitalised_words(text)
+    return get_normalized_key_text(words[0]) if words else ''
+
+
 class PartialContentIdMatcher(ContentIdMatcher):
-    """The reference holding most of the text's words. A text giving a year links only
-    to a reference holding that year, ranked by the capitalised words they share."""
+    """The reference holding most of the text's words, linking nothing on a tie.
+
+    A text giving a year links only to a reference holding that year. It is ranked by
+    the capitalised words they share, then by holding the year with its letter
+    (`2010a`), then by sharing the first capitalised word, which is usually the first
+    author."""
 
     def __init__(self, text_by_content_id: Mapping[str, str]):
         self.key_tokens_by_content_id = {
@@ -92,34 +100,45 @@ class PartialContentIdMatcher(ContentIdMatcher):
             content_id: set(get_years(text))
             for content_id, text in text_by_content_id.items()
         }
+        self.first_word_by_content_id = {
+            content_id: _first_key_word(text)
+            for content_id, text in text_by_content_id.items()
+        }
 
-    def _candidates_and_words(self, text: str) -> Tuple[List[str], Set[str]]:
+    def _get_rank_by_content_id(self, text: str) -> Dict[str, Tuple[int, ...]]:
         years = set(get_years(text))
         if not years:
-            return list(self.key_tokens_by_content_id), set(get_normalized_key_tokens(text))
-        return (
-            [
-                content_id
-                for content_id, reference_years in self.years_by_content_id.items()
-                if years <= reference_years
-            ],
-            {get_normalized_key_text(word) for word in get_capitalised_words(text)}
-        )
+            words = set(get_normalized_key_tokens(text)) - {''}
+            return {
+                content_id: (len(words & key_tokens),)
+                for content_id, key_tokens in self.key_tokens_by_content_id.items()
+            }
+        names = {get_normalized_key_text(word) for word in get_capitalised_words(text)} - {''}
+        year_tokens = {
+            get_normalized_key_text(token)
+            for token in iter_tokenized_tokens(text)
+            if re.match(YEAR_PATTERN + r'[a-z]$', token)
+        }
+        first_word = _first_key_word(text)
+        return {
+            content_id: (
+                len(names & self.key_tokens_by_content_id[content_id]),
+                len(year_tokens & self.key_tokens_by_content_id[content_id]),
+                int(bool(first_word) and first_word == self.first_word_by_content_id[content_id])
+            )
+            for content_id, reference_years in self.years_by_content_id.items()
+            if years <= reference_years
+        }
 
     def get_id_by_text(self, text: str) -> Optional[str]:
-        candidates, words = self._candidates_and_words(text)
-        words.discard('')
-        content_id_counts = Counter({
-            content_id: len(words & self.key_tokens_by_content_id[content_id])
-            for content_id in candidates
-        })
-        LOGGER.debug('content_id_counts: %s (text: %r)', content_id_counts, text)
-        ranked = [
-            (content_id, count)
-            for content_id, count in content_id_counts.most_common(2)
-            if count
-        ]
-        if not ranked or (len(ranked) == 2 and ranked[0][1] == ranked[1][1]):
+        rank_by_content_id = {
+            content_id: rank
+            for content_id, rank in self._get_rank_by_content_id(text).items()
+            if rank[0]
+        }
+        LOGGER.debug('rank_by_content_id: %s (text: %r)', rank_by_content_id, text)
+        ranked = sorted(rank_by_content_id.items(), key=lambda item: item[1], reverse=True)
+        if not ranked or (len(ranked) >= 2 and ranked[0][1] == ranked[1][1]):
             return None
         return ranked[0][0]
 

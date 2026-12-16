@@ -69,18 +69,36 @@ def _is_author_year_separator(tokens: Sequence[LayoutToken], index: int) -> bool
     return text == ';' or (text == ',' and index > 0 and _is_year(tokens[index - 1]))
 
 
+def _names_a_work(tokens: Sequence[LayoutToken]) -> bool:
+    return any(_is_year(token) or get_capitalised_words(token.text) for token in tokens)
+
+
 def _iter_author_year_parts(tokens: Sequence[LayoutToken]) -> Iterable[CitationPart]:
+    """Split at separators, keeping a part without a year or a name, such as the pages
+    in `Quill 2011, 12-14`, in the citation before it."""
+    parts: List[CitationPart] = []
     citation_tokens: List[LayoutToken] = []
     for index, token in enumerate(tokens):
-        if not _is_author_year_separator(tokens, index):
-            citation_tokens.append(token)
+        if _is_author_year_separator(tokens, index):
+            parts.append(CitationPart(citation_tokens, is_citation=True))
+            parts.append(CitationPart([token], is_citation=False))
+            citation_tokens = []
             continue
-        if citation_tokens:
-            yield CitationPart(citation_tokens, is_citation=True)
-        citation_tokens = []
-        yield CitationPart([token], is_citation=False)
-    if citation_tokens:
-        yield CitationPart(citation_tokens, is_citation=True)
+        citation_tokens.append(token)
+    parts.append(CitationPart(citation_tokens, is_citation=True))
+    merged: List[CitationPart] = []
+    for part in parts:
+        if (
+            part.is_citation and len(merged) >= 2 and merged[-2].is_citation
+            and not _names_a_work(part.tokens)
+        ):
+            separator = merged.pop()
+            merged[-1] = CitationPart(
+                merged[-1].tokens + separator.tokens + part.tokens, is_citation=True
+            )
+            continue
+        merged.append(part)
+    return merged
 
 
 def _merged_text_parts(parts: Iterable[CitationPart]) -> List[CitationPart]:

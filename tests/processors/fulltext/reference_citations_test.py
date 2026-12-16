@@ -90,6 +90,12 @@ class TestSplitCitationTokens:
             ('Quill 2011', True), (',', False), ('Oduya 2015a', True)
         ]
 
+    def test_should_keep_the_pages_after_a_year_in_the_citation(self):
+        assert _split('(Quill 2011, 12-14; Oduya 2015)') == [
+            ('(', False), ('Quill 2011, 12-14', True), (';', False), ('Oduya 2015', True),
+            (')', False)
+        ]
+
     def test_should_not_split_at_a_comma_inside_an_author_year_citation(self):
         assert _split('(Quill, Marsh & Tal, 2011)') == [
             ('(', False), ('Quill, Marsh & Tal, 2011', True), (')', False)

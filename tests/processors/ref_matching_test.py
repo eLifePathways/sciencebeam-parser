@@ -179,6 +179,20 @@ class TestPartialContentIdMatcher:
         })
         assert matcher.get_id_by_text('Treaty 2004') is None
 
+    def test_should_prefer_the_reference_with_the_year_letter(self):
+        matcher = PartialContentIdMatcher({
+            CONTENT_ID_1: 'Smith J. 2004a. A title.',
+            CONTENT_ID_2: 'Smith J. 2004b. Other title.'
+        })
+        assert matcher.get_id_by_text('Smith 2004b') == CONTENT_ID_2
+
+    def test_should_prefer_the_reference_the_first_name_leads(self):
+        matcher = PartialContentIdMatcher({
+            CONTENT_ID_1: 'Jones K, Smith J. 2004. A title.',
+            CONTENT_ID_2: 'Smith J, Jones K. 2004. Other title.'
+        })
+        assert matcher.get_id_by_text('Smith et al., 2004') == CONTENT_ID_2
+
 
 class TestChainedContentIdMatcher:
     def test_should_prefer_first_content_id_matcher(self):
