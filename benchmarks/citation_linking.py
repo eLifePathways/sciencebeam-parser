@@ -45,7 +45,9 @@ def _jats_links(root: etree.ElementBase) -> T_DocumentLinks:
     index_by_id = {ref.get("id"): index for index, ref in enumerate(refs) if ref.get("id")}
     return (
         [jats_ref_raw_text(ref) for ref in refs],
-        _linked_indices(root.xpath('body//xref[@ref-type="bibr"]'), "rid", index_by_id),
+        _linked_indices(
+            root.xpath('(body | floats-group)//xref[@ref-type="bibr"]'), "rid", index_by_id
+        ),
     )
 
 

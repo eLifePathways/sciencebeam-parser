@@ -75,6 +75,14 @@ class TestExtractCitationLinks:
     def test_should_leave_out_a_target_naming_no_reference(self):
         assert extract_citation_links(_tei(["b9"]))[1] == []
 
+    def test_should_take_jats_citations_in_floats_group(self):
+        gold = _jats(["r1"]).replace(
+            b"</body>",
+            b'</body><floats-group><fig><caption><p>'
+            b'<xref ref-type="bibr" rid="r2">2</xref></p></caption></fig></floats-group>'
+        )
+        assert extract_citation_links(gold)[1] == [0, 1]
+
     def test_should_take_each_identifier_of_a_citation_naming_several(self):
         gold = _jats([]).replace(b"out .", b'out <xref ref-type="bibr" rid="r1 r2">1,2</xref>.')
         assert extract_citation_links(gold)[1] == [0, 1]

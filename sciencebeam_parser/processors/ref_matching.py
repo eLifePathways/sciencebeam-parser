@@ -88,8 +88,9 @@ class PartialContentIdMatcher(ContentIdMatcher):
     tie or without one.
 
     A text giving a year links only to a reference holding that year. A tie goes to the
-    reference holding the year with its letter (`2010a`), then to the one sharing the
-    first capitalised word, which is usually the first author."""
+    reference holding the year with its letter (`2010a`), then to the one holding the
+    names before its first year, where its authors are, then to the one sharing the first
+    capitalised word, which is usually the first author."""
 
     def __init__(self, text_by_content_id: Mapping[str, str]):
         self.key_tokens_by_content_id = {
@@ -98,6 +99,10 @@ class PartialContentIdMatcher(ContentIdMatcher):
         }
         self.years_by_content_id = {
             content_id: set(get_years(text))
+            for content_id, text in text_by_content_id.items()
+        }
+        self.author_tokens_by_content_id = {
+            content_id: set(get_normalized_key_tokens(re.split(YEAR_PATTERN, text)[0]))
             for content_id, text in text_by_content_id.items()
         }
         self.first_word_by_content_id = {
@@ -118,6 +123,7 @@ class PartialContentIdMatcher(ContentIdMatcher):
             content_id: (
                 len(names & self.key_tokens_by_content_id[content_id]),
                 len(year_tokens & self.key_tokens_by_content_id[content_id]),
+                len(names & self.author_tokens_by_content_id[content_id]),
                 int(bool(first_word) and first_word == self.first_word_by_content_id[content_id])
             )
             for content_id, reference_years in self.years_by_content_id.items()

@@ -7,6 +7,7 @@ from sciencebeam_parser.document.semantic_document import (
 )
 from sciencebeam_parser.processors.fulltext.reference_citations import (
     ReferenceCitationLinker,
+    get_names_before,
     link_reference_citations,
     split_citation_tokens
 )
@@ -90,6 +91,17 @@ class TestSplitCitationTokens:
             (')', False)
         ]
 
+    def test_should_keep_pages_that_look_like_years_in_their_citation(self):
+        assert _split('(Quill 2011, 1712-1720)') == [
+            ('(', False), ('Quill 2011, 1712-1720', True), (')', False)
+        ]
+
+    def test_should_keep_a_table_after_a_year_in_its_citation(self):
+        assert _split('(Quill 2011, Table 2; Oduya 2015)') == [
+            ('(', False), ('Quill 2011, Table 2', True), (';', False), ('Oduya 2015', True),
+            (')', False)
+        ]
+
     def test_should_split_numbers_set_together_in_one_token(self):
         assert [text for text, is_citation in _split('1,2') if is_citation] == ['1', '2']
 
@@ -170,6 +182,19 @@ class TestLinkReferenceCitations:
         assert _link(
             '(2011)', 'as Quill and Marsh ', label_by_id={}, text_by_id=text_by_id
         ) == [('2011', 'b0')]
+
+    def test_should_link_a_citation_giving_a_page_that_looks_like_a_year(self):
+        assert _link_author_year('(Brennick, 2015: 1715)') == [
+            ('Brennick, 2015: 1715', 'b3')
+        ]
+
+    def test_should_not_take_the_sentence_before_as_names(self):
+        assert get_names_before('the lowlands of the Amazon. Quill and Marsh (') == [
+            'Quill', 'Marsh'
+        ]
+
+    def test_should_take_the_names_of_et_al_and_initials(self):
+        assert get_names_before('as shown by Quill A. et al. (') == ['Quill']
 
     def test_should_not_take_a_lower_case_word_before_the_callout_as_a_name(self):
         assert _link_author_year('(2018)', preceding_text='Oduya found the results ') == [

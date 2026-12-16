@@ -200,6 +200,13 @@ class TestPartialContentIdMatcher:
         })
         assert matcher.get_id_by_text('Smith et al., 2004') == CONTENT_ID_2
 
+    def test_should_prefer_the_reference_whose_authors_hold_the_name(self):
+        matcher = PartialContentIdMatcher({
+            CONTENT_ID_1: 'Quill, A. & Marsh, B. (2011). Lantern beetles.',
+            CONTENT_ID_2: 'Tal, E. (2011). Salt marsh drainage.'
+        })
+        assert matcher.get_id_by_text('Marsh 2011') == CONTENT_ID_1
+
 
 class TestChainedContentIdMatcher:
     def test_should_prefer_first_content_id_matcher(self):

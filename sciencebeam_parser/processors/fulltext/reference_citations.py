@@ -30,7 +30,9 @@ CLOSING_BRACKETS = {')', ']'}
 DASHES = {'-', '\u2010', '\u2011', '\u2012', '\u2013', '\u2014', '\u2212'}
 CONJUNCTIONS = {'and', '&', 'e', 'y'}
 NUMBER_SEPARATORS = {',', ';', *DASHES, *CONJUNCTIONS}
-NAME_JOINERS = {',', '.', 'et', 'al', *CONJUNCTIONS}
+NAME_JOINERS = {',', 'et', 'al', *CONJUNCTIONS}
+PAGE_MARKERS = {'p', 'pp', ':'}
+DASH_REGEX = re.compile('(' + '|'.join(map(re.escape, sorted(DASHES))) + ')')
 NUMBER_REGEX = re.compile(r'\d{1,4}[a-z]?$')
 YEAR_REGEX = re.compile(r'(?:1[5-9]\d\d|20\d\d)[a-z]?$')
 
@@ -54,6 +56,21 @@ def _is_year(token: LayoutToken) -> bool:
     return bool(YEAR_REGEX.match(token.text))
 
 
+def _is_year_at(tokens: Sequence[LayoutToken], index: int) -> bool:
+    """Whether the token is a year, rather than a page in a range or after `p.`."""
+    if not _is_year(tokens[index]):
+        return False
+    neighbours = [*tokens[max(0, index - 1):index], *tokens[index + 1:index + 2]]
+    if any(token.text in DASHES for token in neighbours):
+        return False
+    previous = [token.text for token in tokens[max(0, index - 2):index] if token.text != '.']
+    return not previous or previous[-1] not in PAGE_MARKERS
+
+
+def _count_years(tokens: Sequence[LayoutToken]) -> int:
+    return sum(1 for index in range(len(tokens)) if _is_year_at(tokens, index))
+
+
 def _is_numbers_only(tokens: Sequence[LayoutToken]) -> bool:
     return any(_is_number(token) for token in tokens) and all(
         _is_number(token) or token.text in NUMBER_SEPARATORS for token in tokens
@@ -70,17 +87,13 @@ def _iter_number_parts(tokens: Sequence[LayoutToken]) -> Iterable[CitationPart]:
 
 def _is_author_year_separator(tokens: Sequence[LayoutToken], index: int) -> bool:
     text = tokens[index].text
-    after_year = index > 0 and _is_year(tokens[index - 1])
+    after_year = index > 0 and _is_year_at(tokens, index - 1)
     return text == ';' or (after_year and (text == ',' or text in CONJUNCTIONS))
 
 
-def _names_a_work(tokens: Sequence[LayoutToken]) -> bool:
-    return any(_is_year(token) or get_capitalised_words(token.text) for token in tokens)
-
-
 def _iter_author_year_parts(tokens: Sequence[LayoutToken]) -> Iterable[CitationPart]:
-    """Split at separators, keeping a part without a year or a name, such as the pages
-    in `Quill 2011, 12-14`, in the citation before it."""
+    """Split at separators, keeping a part without a year, such as the pages in
+    `Quill 2011, 12-14` or `Quill 2011, Table 2`, in the citation before it."""
     parts: List[CitationPart] = []
     citation_tokens: List[LayoutToken] = []
     for index, token in enumerate(tokens):
@@ -95,7 +108,7 @@ def _iter_author_year_parts(tokens: Sequence[LayoutToken]) -> Iterable[CitationP
     for part in parts:
         if (
             part.is_citation and len(merged) >= 2 and merged[-2].is_citation
-            and not _names_a_work(part.tokens)
+            and not _count_years(part.tokens)
         ):
             separator = merged.pop()
             merged[-1] = CitationPart(
@@ -122,7 +135,7 @@ def _get_tokenized_tokens_at_every_dash(text: str) -> List[str]:
     return [
         piece
         for token in get_tokenized_tokens(text, keep_whitespace=True)
-        for piece in re.split('([' + ''.join(DASHES) + '])', token)
+        for piece in DASH_REGEX.split(token)
         if piece
     ]
 
@@ -147,7 +160,7 @@ def split_citation_tokens(tokens: Sequence[LayoutToken]) -> List[CitationPart]:
         return [CitationPart(list(tokens), is_citation=True)]
     if _is_numbers_only(inner):
         inner_parts: Iterable[CitationPart] = _iter_number_parts(inner)
-    elif sum(1 for token in inner if _is_year(token)) >= 2:
+    elif _count_years(inner) >= 2:
         inner_parts = _iter_author_year_parts(inner)
     else:
         inner_parts = [CitationPart(inner, is_citation=True)]
@@ -158,16 +171,31 @@ def split_citation_tokens(tokens: Sequence[LayoutToken]) -> List[CitationPart]:
     ])
 
 
+def _is_name_token(tokens: Sequence[str], index: int) -> bool:
+    token = tokens[index]
+    if token == '.':
+        # The full stop of `et al.` or of an initial, not one ending a sentence.
+        return index > 0 and (tokens[index - 1] == 'al' or len(tokens[index - 1]) == 1)
+    is_initial = len(token) == 1 and token.isupper()
+    return token in NAME_JOINERS or is_initial or bool(get_capitalised_words(token))
+
+
 def get_names_before(text: str) -> List[str]:
     """The capitalised words of the names set right before a callout, such as `Quill`
     and `Oduya` in `as Quill and Oduya (`, and none where the text before it is no name."""
     tokens = get_tokenized_tokens(text.rstrip(' ([\u00a0'))
     start = len(tokens)
-    while start > 0 and (
-        tokens[start - 1] in NAME_JOINERS or get_capitalised_words(tokens[start - 1])
-    ):
+    while start > 0 and _is_name_token(tokens, start - 1):
         start -= 1
     return [token for token in tokens[start:] if get_capitalised_words(token)]
+
+
+def _get_text_without_pages(tokens: Sequence[LayoutToken]) -> str:
+    return join_layout_tokens([
+        token
+        for index, token in enumerate(tokens)
+        if not _is_number(token) or _is_year_at(tokens, index)
+    ])
 
 
 class ReferenceCitationLinker:
@@ -205,6 +233,7 @@ class ReferenceCitationLinker:
                 if not content_id and YEAR_REGEX.match(text):
                     content_id = self._get_id_for_year_with_name(text, names)
             elif not content_id:
+                text = _get_text_without_pages(part.tokens)
                 own_names = get_capitalised_words(text)
                 if get_years(text) and not own_names:
                     content_id = self._get_id_for_year_with_name(text, names)
