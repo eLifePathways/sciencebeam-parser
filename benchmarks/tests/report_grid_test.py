@@ -202,8 +202,15 @@ class TestResolveMeasures:
     def test_should_reject_a_selected_field_left_without_any_method(self):
         with pytest.raises(SelectionError, match="abstract"):
             resolve_measures(
-                _labeled(_summary()), ["title", "abstract"], Selection(methods=("exact",))
+                _labeled(_summary()), ["title", "abstract"],
+                Selection(fields=("title", "abstract"), methods=("exact",)),
             )
+
+    def test_should_leave_out_an_unselected_field_without_the_method(self):
+        measures = resolve_measures(
+            _labeled(_summary()), ["title", "abstract"], Selection(methods=("exact",))
+        )
+        assert measures == {"title": ["exact"], "abstract": []}
 
 
 class TestResolveCorpora:

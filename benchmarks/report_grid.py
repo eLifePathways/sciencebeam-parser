@@ -219,7 +219,7 @@ def resolve_measures(
             f"No selected field is measured by {_quoted(unknown)}."
             f" Measured: {_quoted(sorted(measured))}"
         )
-    empty = [field for field in field_names if not narrowed[field]]
+    empty = [field for field in selection.fields or () if not narrowed.get(field)]
     if empty:
         raise SelectionError(
             f"{_quoted(empty)} is not measured by {_quoted(selection.methods)}"
