@@ -28,6 +28,7 @@ from sciencebeam_parser.utils.tokenizer import get_tokenized_tokens
 
 OPENING_BRACKETS = {'(', '['}
 CLOSING_BRACKETS = {')', ']'}
+TRAILING_PUNCTUATION = {'.', ',', ';', ':'}
 DASHES = {'-', '\u2010', '\u2011', '\u2012', '\u2013', '\u2014', '\u2212'}
 CONJUNCTIONS = {'and', '&', 'e', 'y', 'et', 'und'}
 NUMBER_SEPARATORS = {
@@ -199,6 +200,11 @@ def split_citation_tokens(tokens: Sequence[LayoutToken]) -> List[CitationPart]:
     end = len(tokens)
     while start < end and tokens[start].text in OPENING_BRACKETS:
         start += 1
+    bracket_end = end
+    while bracket_end > start and tokens[bracket_end - 1].text in TRAILING_PUNCTUATION:
+        bracket_end -= 1
+    if bracket_end > start and tokens[bracket_end - 1].text in CLOSING_BRACKETS:
+        end = bracket_end
     while end > start and tokens[end - 1].text in CLOSING_BRACKETS:
         end -= 1
     inner = tokens[start:end]

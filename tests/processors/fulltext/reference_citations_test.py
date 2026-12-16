@@ -128,6 +128,11 @@ class TestSplitAuthorYearCitationTokens:
             ('(', False), ('Quill 2010a', True), (',', False), ('b', True), (')', False)
         ]
 
+    def test_should_put_punctuation_after_the_closing_bracket_outside(self):
+        assert _split('(Quill 2010a, b).') == [
+            ('(', False), ('Quill 2010a', True), (',', False), ('b', True), (').', False)
+        ]
+
     def test_should_keep_pages_that_look_like_years_in_their_citation(self):
         assert _split('(Quill 2011, 1712-1720)') == [
             ('(', False), ('Quill 2011, 1712-1720', True), (')', False)
