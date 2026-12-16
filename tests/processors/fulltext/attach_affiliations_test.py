@@ -24,12 +24,9 @@ from sciencebeam_parser.processors.fulltext.attach_affiliations import (
     find_author_index_nearest_to_marker,
     get_affiliation_marker_text,
     get_surname_positions,
-    is_content_duplicate,
     is_marker_within_longer_run,
     match_persons_by_cluster,
-    normalize_for_match,
     pre_link_by_preceding_author_cluster,
-    rescue_orphan_affiliations,
     split_by_name_separators
 )
 
@@ -161,8 +158,13 @@ class TestAssign:
 
     def test_should_give_a_lone_author_every_affiliation(self):
         authors = [_author('Smith')]
-        assign(authors, [_affiliation('Inst1', '1'), _affiliation('Inst2', '2')], 'Smith 1,2')
+        assign(authors, [_affiliation('Inst1'), _affiliation('Inst2')], 'Smith')
         assert _attached(authors) == [['Inst1', 'Inst2']]
+
+    def test_should_keep_a_lone_author_linked_by_markers_to_those(self):
+        authors = [_author('Smith', markers='1')]
+        assign(authors, [_affiliation('Inst1', '1'), _affiliation('Inst2')], 'Smith 1')
+        assert _attached(authors) == [['Inst1']]
 
     def test_should_attach_by_the_markers_recorded_on_the_authors_first(self):
         # the leading markers are recorded on the author before them, which the
@@ -226,8 +228,7 @@ class TestAssign:
             ],
             'John Smith 1 , Maria Madison'
         )
-        # the affiliation left over is then rescued onto the author nearest to it
-        assert _attached(authors) == [['Inst1'], ['Inst2', 'Inst3']]
+        assert _attached(authors) == [['Inst1'], ['Inst2']]
 
     def test_should_prefer_an_affiliation_on_the_same_page(self):
         authors = [
@@ -269,50 +270,6 @@ class TestAssignBySequence:
             authors, [_affiliation('Inst1'), _affiliation('Inst2'), _affiliation('Inst3')]
         )
         assert _attached(authors) == [['Inst1'], ['Inst2']]
-
-
-class TestRescueOrphanAffiliations:
-    def test_should_give_an_orphan_to_the_nearest_author(self):
-        authors = [_author('Smith', x=10, y=10), _author('Madison', x=300, y=10)]
-        orphan = _affiliation('Inst2', x=290, y=40)
-        add_affiliation(authors[0], _affiliation('Inst1'), AffiliationLinkRule.MARKER)
-        add_affiliation(authors[1], _affiliation('Inst1'), AffiliationLinkRule.MARKER)
-        rescue_orphan_affiliations(authors, [authors[0].affiliations[0], orphan])
-        assert _attached(authors) == [['Inst1'], ['Inst1', 'Inst2']]
-
-    def test_should_give_an_orphan_to_the_author_with_the_fewest_affiliations(self):
-        authors = [_author('Smith'), _author('Madison')]
-        add_affiliation(authors[0], _affiliation('Inst1'), AffiliationLinkRule.MARKER)
-        orphan = _affiliation('Inst2')
-        rescue_orphan_affiliations(authors, [authors[0].affiliations[0], orphan])
-        assert _attached(authors) == [['Inst1'], ['Inst2']]
-
-    def test_should_skip_an_orphan_saying_the_same_as_one_the_author_has(self):
-        authors = [_author('Smith')]
-        add_affiliation(
-            authors[0], _affiliation('Dept of Physics, MIT', '1'), AffiliationLinkRule.MARKER
-        )
-        orphan = _affiliation('Dept of Physics, MIT')
-        rescue_orphan_affiliations(authors, [authors[0].affiliations[0], orphan])
-        assert _attached(authors) == [['Dept of Physics, MIT']]
-
-
-class TestNormalizeForMatch:
-    def test_should_lower_case_and_drop_parentheticals_markers_and_punctuation(self):
-        assert normalize_for_match('1 Dept. of Physics (C2SM), MIT') == 'dept of physics mit'
-        assert normalize_for_match('† Dept of Physics') == 'dept of physics'
-
-
-class TestIsContentDuplicate:
-    def test_should_take_a_contained_text_of_close_length_as_the_same(self):
-        assert is_content_duplicate(
-            _affiliation('Dept of Physics MIT'), [_affiliation('1 Dept of Physics, MIT.')]
-        )
-
-    def test_should_not_take_a_much_shorter_text_as_the_same(self):
-        assert not is_content_duplicate(
-            _affiliation('Dept of Physics'), [_affiliation('Dept of Physics and Astronomy, MIT')]
-        )
 
 
 class TestComputeCentroid:
@@ -440,7 +397,7 @@ class TestAddAffiliation:
         author = _author('Smith')
         affiliation = _affiliation('Inst1')
         add_affiliation(author, affiliation, AffiliationLinkRule.MARKER)
-        add_affiliation(author, affiliation, AffiliationLinkRule.RESCUE)
+        add_affiliation(author, affiliation, AffiliationLinkRule.SEQUENCE)
         assert _rules([author]) == [[AffiliationLinkRule.MARKER]]
 
 
@@ -475,7 +432,7 @@ class TestAffiliationLinkRules:
         assert _rules(authors) == [[AffiliationLinkRule.SEQUENCE]] * 2
         assert _guesses(authors) == [[True], [True]]
 
-    def test_should_record_proximity_and_rescue_as_guesses(self):
+    def test_should_record_proximity_as_a_guess_and_leave_the_rest_unlinked(self):
         authors = [
             _author('Smith', 'John', markers='1', x=10, y=10),
             _author('Madison', 'Maria', x=200, y=10)
@@ -489,11 +446,8 @@ class TestAffiliationLinkRules:
             ],
             'John Smith 1 , Maria Madison'
         )
-        assert _rules(authors) == [
-            [AffiliationLinkRule.MARKER],
-            [AffiliationLinkRule.PROXIMITY, AffiliationLinkRule.RESCUE]
-        ]
-        assert _guesses(authors) == [[False], [True, True]]
+        assert _rules(authors) == [[AffiliationLinkRule.MARKER], [AffiliationLinkRule.PROXIMITY]]
+        assert _guesses(authors) == [[False], [True]]
 
     def test_should_not_use_proximity_where_all_authors_come_from_one_block(self):
         authors = [

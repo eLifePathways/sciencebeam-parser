@@ -1793,13 +1793,10 @@ class TestFullTextProcessorAffiliationAttachment:
             for author in authors
         ] == [['Institution1'], ['Institution2']]
 
-    def test_should_pre_link_the_authors_before_an_affiliation_and_rescue_the_rest(
+    def test_should_pre_link_the_authors_before_an_affiliation_and_leave_the_rest_unlinked(
         self, fulltext_models_mock: MockFullTextModels
     ):
-        # GROBID 0.9.1 with no marker: the affiliation block right after the author
-        # block goes to the authors named in it; the second affiliation block, which
-        # follows an affiliation, is left for the orphan rescue, which without
-        # positions gives it to the author with the fewest affiliations
+        # the second affiliation block follows an affiliation, not an author block
         author_block = LayoutBlock.merge_blocks([
             self._setup_author(
                 fulltext_models_mock, LayoutBlock.for_text('John'), LayoutBlock.for_text('Smith')
@@ -1821,11 +1818,11 @@ class TestFullTextProcessorAffiliationAttachment:
         assert [
             [aff.get_text_by_type(SemanticInstitution) for aff in author.affiliations]
             for author in authors
-        ] == [['Institution1', 'Institution2'], ['Institution1']]
+        ] == [['Institution1'], ['Institution1']]
         tei_document = get_tei_for_semantic_document(semantic_document)
-        assert not tei_document.get_xpath_text_content_list(
-            '//tei:author/tei:note[@type="dummy_author"]'
-        )
+        assert tei_document.get_xpath_text_content_list(
+            '//tei:author[tei:note[@type="dummy_author"]]/tei:affiliation/tei:orgName'
+        ) == ['Institution2']
 
     def test_should_deal_affiliations_out_in_sequence_without_markers_or_positions(
         self, fulltext_models_mock: MockFullTextModels

@@ -33,10 +33,6 @@ MAX_AFFILIATIONS_SCANNED_FOR_MARKERS = 60
 # GROBID's penalty on the distance between two centroids on different pages
 OTHER_PAGE_DISTANCE_PENALTY = 10000.0
 
-# GROBID's minimum shorter/longer length ratio for one affiliation text contained in
-# another to count as the same affiliation, rather than a narrower one
-CONTENT_DUPLICATE_MIN_RATIO = 0.8
-
 # a centroid: x, y and the page number
 Centroid = Tuple[float, float, int]
 
@@ -49,13 +45,11 @@ class AffiliationLinkRule:
     LONE_AUTHOR = 'lone_author'
     PROXIMITY = 'proximity'
     SEQUENCE = 'sequence'
-    RESCUE = 'rescue'
 
 
 GUESSING_RULES = {
     AffiliationLinkRule.PROXIMITY,
-    AffiliationLinkRule.SEQUENCE,
-    AffiliationLinkRule.RESCUE
+    AffiliationLinkRule.SEQUENCE
 }
 
 
@@ -140,17 +134,6 @@ def get_author_markers(semantic_author: SemanticAuthor) -> List[str]:
     ]
 
 
-def get_raw_affiliation_text(
-    semantic_affiliation_address: SemanticAffiliationAddress
-) -> str:
-    """GROBID's raw affiliation string: everything but the marker."""
-    return ' '.join(' '.join(
-        semantic_content.get_text()
-        for semantic_content in semantic_affiliation_address
-        if not isinstance(semantic_content, SemanticMarker)
-    ).split())
-
-
 def iter_author_tokens(semantic_author: SemanticAuthor) -> Iterable[LayoutToken]:
     # GROBID's Person keeps the tokens of its name parts, not of its markers
     for semantic_content in semantic_author:
@@ -195,42 +178,6 @@ def get_distance(centroid_1: Centroid, centroid_2: Centroid) -> float:
     if centroid_1[2] != centroid_2[2]:
         distance += OTHER_PAGE_DISTANCE_PENALTY
     return distance
-
-
-def normalize_for_match(text: str) -> str:
-    """GROBID's normalisation of a raw affiliation text before comparing two: lower
-    case, parentheticals and a leading marker label dropped, punctuation and
-    whitespace runs collapsed to one space."""
-    normalized = text.lower()
-    normalized = re.sub(r'\([^)]*\)', ' ', normalized)
-    normalized = re.sub(r'^\s*[\d*†‡§¶a-z]{1,3}\s+', '', normalized)
-    normalized = re.sub(r'[!-/:-@\[-`{-~\s]+', ' ', normalized).strip()
-    return normalized
-
-
-def is_content_duplicate(
-    candidate: SemanticAffiliationAddress,
-    existing_affiliations: Sequence[SemanticAffiliationAddress]
-) -> bool:
-    """Whether the candidate says the same as one of the affiliations: the same
-    normalised text, or one contained in the other at close to the same length."""
-    candidate_text = normalize_for_match(get_raw_affiliation_text(candidate))
-    if not candidate_text:
-        return False
-    for existing in existing_affiliations:
-        if existing is candidate:
-            continue
-        existing_text = normalize_for_match(get_raw_affiliation_text(existing))
-        if not existing_text:
-            continue
-        if existing_text == candidate_text:
-            return True
-        if existing_text in candidate_text or candidate_text in existing_text:
-            shorter = min(len(candidate_text), len(existing_text))
-            longer = max(len(candidate_text), len(existing_text))
-            if shorter / longer >= CONTENT_DUPLICATE_MIN_RATIO:
-                return True
-    return False
 
 
 def is_marker_within_longer_run(text: str, marker: str, index: int) -> bool:
@@ -416,44 +363,6 @@ def assign_by_sequence(
         add_affiliation(author, affiliation, AffiliationLinkRule.SEQUENCE)
 
 
-def rescue_orphan_affiliations(
-    authors: Sequence[SemanticAuthor],
-    affiliations: Sequence[SemanticAffiliationAddress]
-) -> None:
-    """An affiliation still attached to nothing goes to the nearest author on the
-    page, or without positions to the author with the fewest affiliations, unless
-    that author already has an affiliation saying the same."""
-    orphans = get_floating_affiliations(authors, affiliations)
-    if not orphans or not authors:
-        return
-    author_centroids = {
-        id(author): centroid
-        for author in authors
-        for centroid in [compute_centroid(iter_author_tokens(author))]
-        if centroid is not None
-    }
-    for orphan in orphans:
-        best_author: Optional[SemanticAuthor] = None
-        orphan_centroid = compute_centroid(iter_affiliation_tokens(orphan))
-        if orphan_centroid is not None:
-            best_distance: Optional[float] = None
-            for author in authors:
-                author_centroid = author_centroids.get(id(author))
-                if author_centroid is None:
-                    continue
-                distance = get_distance(author_centroid, orphan_centroid)
-                if best_distance is None or distance < best_distance:
-                    best_distance = distance
-                    best_author = author
-        if best_author is None:
-            best_author = min(authors, key=lambda author: len(author.affiliations))
-        if is_content_duplicate(orphan, best_author.affiliations):
-            LOGGER.debug('orphan says the same as an affiliation of %r', best_author.surname_text)
-            continue
-        LOGGER.debug('orphan rescued onto %r', best_author.surname_text)
-        add_affiliation(best_author, orphan, AffiliationLinkRule.RESCUE)
-
-
 def assign(
     authors: Sequence[SemanticAuthor],
     affiliations: Sequence[SemanticAffiliationAddress],
@@ -461,7 +370,8 @@ def assign(
     header_clusters: Sequence[HeaderCluster] = ()
 ) -> None:
     """GROBID's AuthorAffiliationAssigner.assign, with the markers first and the
-    pre-link by the header's clusters right after them."""
+    pre-link by the header's clusters right after them. An affiliation no rule
+    links stays unlinked, where GROBID rescues it onto the nearest author."""
     if not authors or not affiliations:
         return
     assign_by_direct_markers(authors, affiliations)
@@ -472,15 +382,17 @@ def assign(
             add_affiliation(author, affiliations[0], AffiliationLinkRule.LONE_AFFILIATION)
         return
     if len(authors) == 1:
-        for affiliation in affiliations:
-            add_affiliation(authors[0], affiliation, AffiliationLinkRule.LONE_AUTHOR)
+        # departs from GROBID: an author already linked keeps to those links, leaving
+        # the rest of the header's affiliations, such as the reviewers', unlinked
+        if not authors[0].affiliations:
+            for affiliation in affiliations:
+                add_affiliation(authors[0], affiliation, AffiliationLinkRule.LONE_AUTHOR)
         return
     if not is_single_author_cluster(header_clusters):
         # departs from GROBID: a row of names over a list of affiliations has every
         # author nearest the same affiliation
         assign_by_proximity(authors, affiliations)
     assign_by_sequence(authors, affiliations)
-    rescue_orphan_affiliations(authors, affiliations)
 
 
 def get_words(text: str) -> List[str]:
