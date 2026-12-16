@@ -1,0 +1,194 @@
+import re
+from dataclasses import dataclass
+from typing import Iterable, List, Mapping, Optional, Sequence
+
+from sciencebeam_parser.document.layout_document import (
+    LayoutBlock,
+    LayoutToken,
+    join_layout_tokens,
+    retokenize_layout_token
+)
+from sciencebeam_parser.document.semantic_document import (
+    SemanticCitation,
+    SemanticContentWrapper,
+    SemanticMixedContentWrapper,
+    SemanticReferenceCitation,
+    SemanticTextContentWrapper
+)
+from sciencebeam_parser.processors.ref_matching import (
+    ContentIdMatcher,
+    PartialContentIdMatcher,
+    SimpleContentIdMatcher,
+    get_capitalised_words,
+    get_years
+)
+
+
+OPENING_BRACKETS = {'(', '['}
+CLOSING_BRACKETS = {')', ']'}
+NUMBER_SEPARATORS = {',', ';', '-', '–', '—', '−', '‐', '‑'}
+NUMBER_REGEX = re.compile(r'\d{1,4}[a-z]?$')
+YEAR_REGEX = re.compile(r'(?:1[5-9]\d\d|20\d\d)[a-z]?$')
+
+
+@dataclass
+class CitationPart:
+    tokens: List[LayoutToken]
+    is_citation: bool
+    is_number: bool = False
+
+    @property
+    def text(self) -> str:
+        return join_layout_tokens(self.tokens)
+
+
+def _is_number(token: LayoutToken) -> bool:
+    return bool(NUMBER_REGEX.match(token.text))
+
+
+def _is_year(token: LayoutToken) -> bool:
+    return bool(YEAR_REGEX.match(token.text))
+
+
+def _is_numbers_only(tokens: Sequence[LayoutToken]) -> bool:
+    return any(_is_number(token) for token in tokens) and all(
+        _is_number(token) or token.text in NUMBER_SEPARATORS for token in tokens
+    )
+
+
+def _iter_number_parts(tokens: Sequence[LayoutToken]) -> Iterable[CitationPart]:
+    for token in tokens:
+        if _is_number(token):
+            yield CitationPart([token], is_citation=True, is_number=True)
+        else:
+            yield CitationPart([token], is_citation=False)
+
+
+def _is_author_year_separator(tokens: Sequence[LayoutToken], index: int) -> bool:
+    text = tokens[index].text
+    return text == ';' or (text == ',' and index > 0 and _is_year(tokens[index - 1]))
+
+
+def _iter_author_year_parts(tokens: Sequence[LayoutToken]) -> Iterable[CitationPart]:
+    citation_tokens: List[LayoutToken] = []
+    for index, token in enumerate(tokens):
+        if not _is_author_year_separator(tokens, index):
+            citation_tokens.append(token)
+            continue
+        if citation_tokens:
+            yield CitationPart(citation_tokens, is_citation=True)
+        citation_tokens = []
+        yield CitationPart([token], is_citation=False)
+    if citation_tokens:
+        yield CitationPart(citation_tokens, is_citation=True)
+
+
+def _merged_text_parts(parts: Iterable[CitationPart]) -> List[CitationPart]:
+    merged: List[CitationPart] = []
+    for part in parts:
+        if not part.tokens:
+            continue
+        if merged and not part.is_citation and not merged[-1].is_citation:
+            merged[-1] = CitationPart(merged[-1].tokens + part.tokens, is_citation=False)
+            continue
+        merged.append(part)
+    return merged
+
+
+def split_citation_tokens(tokens: Sequence[LayoutToken]) -> List[CitationPart]:
+    """The callout's citations, with enclosing brackets and separators as text."""
+    tokens = [
+        retokenized
+        for token in tokens
+        for retokenized in retokenize_layout_token(token)
+    ]
+    start = 0
+    end = len(tokens)
+    while start < end and tokens[start].text in OPENING_BRACKETS:
+        start += 1
+    while end > start and tokens[end - 1].text in CLOSING_BRACKETS:
+        end -= 1
+    inner = tokens[start:end]
+    if not inner:
+        return [CitationPart(list(tokens), is_citation=True)]
+    if _is_numbers_only(inner):
+        inner_parts: Iterable[CitationPart] = _iter_number_parts(inner)
+    elif sum(1 for token in inner if _is_year(token)) >= 2:
+        inner_parts = _iter_author_year_parts(inner)
+    else:
+        inner_parts = [CitationPart(inner, is_citation=True)]
+    return _merged_text_parts([
+        CitationPart(tokens[:start], is_citation=False),
+        *inner_parts,
+        CitationPart(tokens[end:], is_citation=False)
+    ])
+
+
+class ReferenceCitationLinker:
+    def __init__(
+        self,
+        label_by_content_id: Mapping[str, str],
+        raw_text_by_content_id: Mapping[str, str]
+    ):
+        self.label_matcher: ContentIdMatcher = SimpleContentIdMatcher(label_by_content_id)
+        self.text_matcher: ContentIdMatcher = PartialContentIdMatcher(raw_text_by_content_id)
+
+    def _get_id_for_year_with_name(self, year_text: str, names: Sequence[str]) -> Optional[str]:
+        if not names:
+            return None
+        return self.text_matcher.get_id_by_text(' '.join([*names, year_text]))
+
+    def get_citations(
+        self,
+        citation: SemanticReferenceCitation,
+        preceding_text: str
+    ) -> List[SemanticContentWrapper]:
+        """The callout as its citations, each linked where its evidence names one
+        reference, and the text between them."""
+        parts = split_citation_tokens(list(citation.merged_block.iter_all_tokens()))
+        names = get_capitalised_words(preceding_text)[-1:]
+        result: List[SemanticContentWrapper] = []
+        for part in parts:
+            block = LayoutBlock.for_tokens(part.tokens)
+            if not part.is_citation:
+                result.append(SemanticTextContentWrapper(content=block))
+                continue
+            text = part.text
+            content_id = self.label_matcher.get_id_by_text(text)
+            if part.is_number:
+                if not content_id and YEAR_REGEX.match(text):
+                    content_id = self._get_id_for_year_with_name(text, names)
+            elif not content_id:
+                own_names = get_capitalised_words(text)
+                if get_years(text) and not own_names:
+                    content_id = self._get_id_for_year_with_name(text, names)
+                else:
+                    content_id = self.text_matcher.get_id_by_text(text)
+                names = own_names or names
+            result.append(SemanticReferenceCitation(
+                layout_block=block,
+                target_content_id=content_id
+            ))
+        return result
+
+
+def _preceding_text(content_list: Sequence[SemanticContentWrapper]) -> str:
+    if not content_list or isinstance(content_list[-1], SemanticCitation):
+        return ''
+    return content_list[-1].get_text()
+
+
+def link_reference_citations(
+    parent: SemanticMixedContentWrapper,
+    linker: ReferenceCitationLinker
+):
+    """Replaces each reference callout below the parent by its linked citations."""
+    content_list: List[SemanticContentWrapper] = []
+    for content in parent.mixed_content:
+        if isinstance(content, SemanticReferenceCitation):
+            content_list.extend(linker.get_citations(content, _preceding_text(content_list)))
+            continue
+        if isinstance(content, SemanticMixedContentWrapper):
+            link_reference_citations(content, linker)
+        content_list.append(content)
+    parent.mixed_content = content_list

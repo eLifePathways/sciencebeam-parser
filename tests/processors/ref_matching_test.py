@@ -143,6 +143,42 @@ class TestPartialContentIdMatcher:
         })
         assert matcher.get_id_by_text('Smith') is None
 
+    def test_should_not_count_punctuation_as_a_shared_word(self):
+        matcher = PartialContentIdMatcher({
+            CONTENT_ID_1: 'Long, A., Short, B. A title, with commas. J Ex. 2001;3:4-5.',
+            CONTENT_ID_2: 'Other title'
+        })
+        assert matcher.get_id_by_text('87,88') is None
+
+    def test_should_pick_the_reference_sharing_most_words_not_the_first(self):
+        matcher = PartialContentIdMatcher({
+            CONTENT_ID_1: 'Marsh reeds',
+            CONTENT_ID_2: 'Marsh reeds sedges'
+        })
+        assert matcher.get_id_by_text('marsh reeds sedges') == CONTENT_ID_2
+
+    def test_should_reject_a_tie_between_the_top_two(self):
+        matcher = PartialContentIdMatcher({
+            CONTENT_ID_1: 'Marsh',
+            CONTENT_ID_2: 'Reeds sedges',
+            'id3': 'Reeds sedges'
+        })
+        assert matcher.get_id_by_text('reeds sedges marsh') is None
+
+    def test_should_require_the_year_of_an_author_year_citation(self):
+        matcher = PartialContentIdMatcher({
+            CONTENT_ID_1: 'Smith J. A title. 1999.',
+            CONTENT_ID_2: 'Jones K. Other title. 2004.'
+        })
+        assert matcher.get_id_by_text('Smith 2004') is None
+
+    def test_should_require_a_name_besides_the_year(self):
+        matcher = PartialContentIdMatcher({
+            CONTENT_ID_1: 'Smith J. A title. 1999.',
+            CONTENT_ID_2: 'Jones K. Other title. 2004.'
+        })
+        assert matcher.get_id_by_text('Treaty 2004') is None
+
 
 class TestChainedContentIdMatcher:
     def test_should_prefer_first_content_id_matcher(self):
