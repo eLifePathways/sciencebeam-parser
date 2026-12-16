@@ -12,9 +12,11 @@ from benchmarks.report_charts import (
     _figure_width,
     _legend_layout,
     chart_markdown,
+    fields_chart_specs,
     render_compute_chart,
     render_chart,
 )
+from benchmarks.report_grid import SCOPE_HEADLINE, FieldsChartConfig, GridRow
 
 
 def _spec(
@@ -64,6 +66,27 @@ class TestChartSpec:
 
     def test_should_name_the_field_the_way_a_reader_would(self):
         assert _spec(field="author_full_names").title == "Authors — f1 by corpus"
+
+
+class TestFieldsChartSpecs:
+    _ROWS = [
+        GridRow("abstract", "exact", "gold", True, 12, (0.9,)),
+        GridRow("abstract", "exact", "all", True, 40, (0.5,)),
+        GridRow("title", "exact", "all", False, 40, (0.8,)),
+    ]
+
+    def _spec(self) -> ChartSpec:
+        chart = FieldsChartConfig(rows=(
+            ("abstract", "exact", SCOPE_HEADLINE), ("title", "exact", SCOPE_HEADLINE),
+        ))
+        (spec,) = fields_chart_specs(chart, ["head"], self._ROWS)
+        return spec
+
+    def test_should_not_caption_headline_rows_of_mixed_scopes_as_the_gold_documents(self):
+        assert "whose gold records it" not in self._spec().caption
+
+    def test_should_name_the_scope_of_each_headline_row_where_they_differ(self):
+        assert self._spec().group_labels == ("Abstract [gold]", "Title [all]")
 
 
 class TestChartMarkdown:
