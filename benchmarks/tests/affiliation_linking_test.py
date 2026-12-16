@@ -263,6 +263,13 @@ class TestCountRightLinks:
         other = "14 Invented Road, Invented Institute, City One"
         assert count_right_links([own], [other], [other, own]) == 0
 
+    def test_should_not_take_a_co_authors_numbered_affiliation_cut_down(self):
+        own = "Invented Laboratory 1, Invented Institute, City One"
+        other = "Invented Laboratory 2, Invented Institute, City One"
+        assert count_right_links(
+            [own], ["Invented Laboratory 2, Invented Institute"], [other, own]
+        ) == 0
+
     def test_should_take_the_same_affiliation_under_another_label(self):
         own = "4 Invented Institute, Department of Studies, City One"
         other = "5 Invented Institute, Department of Studies, City One"

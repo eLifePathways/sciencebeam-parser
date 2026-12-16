@@ -161,6 +161,10 @@ def _words(text: str) -> Set[str]:
     return set(re.findall(r"[^\W\d_]+", text.lower()))
 
 
+def _numbers(text: str) -> Set[str]:
+    return set(re.findall(r"\d+", text))
+
+
 def _is_like(gold: str, predicted: str) -> bool:
     return _affiliation_similarity(gold, predicted) >= LINK_SIMILARITY_THRESHOLD
 
@@ -172,7 +176,7 @@ def attempted_affiliation(
 ) -> Optional[str]:
     """The gold affiliation a predicted one is an attempt at, if any: one with the same
     words and numbers, the author's own first; else the author's own most like it of those
-    holding all its words; else the one of the document it is most like."""
+    holding all its words and numbers; else the one of the document it is most like."""
     tokens = _words_and_numbers(predicted)
     same = [
         gold for gold in [*own_gold_affiliations, *gold_affiliations]
@@ -182,7 +186,9 @@ def attempted_affiliation(
         return same[0]
     within_own = [
         gold for gold in sorted(own_gold_affiliations)
-        if _words(predicted) <= _words(gold) and _is_like(gold, predicted)
+        if _words(predicted) <= _words(gold)
+        and _numbers(predicted) <= _numbers(gold)
+        and _is_like(gold, predicted)
     ]
     if within_own:
         return max(within_own, key=lambda gold: _affiliation_similarity(gold, predicted))
