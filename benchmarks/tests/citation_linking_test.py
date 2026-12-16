@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Sequence, Tuple
+from typing import Optional, Sequence, Tuple
 
 from benchmarks.affiliation_linking import LINKED_SCORING_TYPE
 from benchmarks.citation_linking import (
@@ -33,7 +33,10 @@ def _jats(citation_rids: Sequence[str], references: Sequence[str] = tuple(REFERE
     ).encode("utf-8")
 
 
-def _tei(citation_targets: Sequence[str], references: Sequence[str] = tuple(REFERENCES)) -> bytes:
+def _tei(
+    citation_targets: Sequence[Optional[str]],
+    references: Sequence[str] = tuple(REFERENCES)
+) -> bytes:
     refs_xml = " ".join(
         f'<ref type="bibr" target="#{target}">x</ref>' if target else '<ref type="bibr">x</ref>'
         for target in citation_targets
