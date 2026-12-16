@@ -367,16 +367,20 @@ def assign(
     authors: Sequence[SemanticAuthor],
     affiliations: Sequence[SemanticAffiliationAddress],
     original_authors_text: str,
-    header_clusters: Sequence[HeaderCluster] = ()
+    header_clusters: Sequence[HeaderCluster] = (),
+    link_guesses: bool = True
 ) -> None:
     """GROBID's AuthorAffiliationAssigner.assign, with the markers first and the
     pre-link by the header's clusters right after them. An affiliation no rule
-    links stays unlinked, where GROBID rescues it onto the nearest author."""
+    links stays unlinked, where GROBID rescues it onto the nearest author.
+    Without `link_guesses`, the links made on position alone are left out too."""
     if not authors or not affiliations:
         return
     assign_by_direct_markers(authors, affiliations)
     assign_by_markers(authors, affiliations, original_authors_text)
-    pre_link_by_preceding_author_cluster(authors, affiliations, header_clusters)
+    pre_link_by_preceding_author_cluster(
+        authors, affiliations, header_clusters, link_guesses=link_guesses
+    )
     if len(affiliations) == 1:
         for author in authors:
             add_affiliation(author, affiliations[0], AffiliationLinkRule.LONE_AFFILIATION)
@@ -387,6 +391,8 @@ def assign(
         if not authors[0].affiliations:
             for affiliation in affiliations:
                 add_affiliation(authors[0], affiliation, AffiliationLinkRule.LONE_AUTHOR)
+        return
+    if not link_guesses:
         return
     if not is_single_author_cluster(header_clusters):
         # departs from GROBID: a row of names over a list of affiliations has every
@@ -519,7 +525,8 @@ def iter_authors_of_preceding_author_clusters(
 def pre_link_by_preceding_author_cluster(
     authors: Sequence[SemanticAuthor],
     affiliations: Sequence[SemanticAffiliationAddress],
-    header_clusters: Sequence[HeaderCluster]
+    header_clusters: Sequence[HeaderCluster],
+    link_guesses: bool = True
 ) -> None:
     """With no marker on any author or affiliation, an affiliation goes to the
     authors named in the author clusters right before its cluster in the header."""
@@ -543,6 +550,8 @@ def pre_link_by_preceding_author_cluster(
             header_clusters, cluster_index, authors
         ))
         is_guess = len(targets) > 1 and len({id(author) for author in preceding_authors}) > 1
+        if is_guess and not link_guesses:
+            continue
         for author in preceding_authors:
             for affiliation in targets:
                 LOGGER.debug('pre-link by preceding author cluster: %r', author.surname_text)
@@ -553,8 +562,12 @@ def attach_affiliations_for_front(
     authors: Sequence[SemanticAuthor],
     affiliations: Sequence[SemanticAffiliationAddress],
     original_authors_text: str,
-    header_clusters: Sequence[HeaderCluster] = ()
+    header_clusters: Sequence[HeaderCluster] = (),
+    link_guesses: bool = True
 ) -> None:
     """The assignment, markers first, with the pre-link by the header's clusters. The
     authors are expected deduplicated, as GROBID deduplicates them before this."""
-    assign(authors, affiliations, original_authors_text, header_clusters)
+    assign(
+        authors, affiliations, original_authors_text, header_clusters,
+        link_guesses=link_guesses
+    )

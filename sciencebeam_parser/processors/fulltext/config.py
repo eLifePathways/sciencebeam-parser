@@ -82,6 +82,7 @@ class FrontConfig:
     merge_author_blocks: bool = False
     deduplicate_authors: bool = True
     deduplicate_authors_by_initials: bool = True
+    link_guessed_affiliations: bool = False
 
 
 @dataclasses.dataclass(frozen=True)

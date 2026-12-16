@@ -504,3 +504,50 @@ class TestPreLinkGuesses:
         ])
         assert _attached(authors) == [['Inst1', 'Inst2'], ['Inst1', 'Inst2']]
         assert _guesses(authors) == [[True, True], [True, True]]
+
+
+class TestWithoutGuesses:
+    def test_should_leave_affiliations_unlinked_that_only_a_sequence_would_link(self):
+        authors = [_author('Smith'), _author('Madison')]
+        assign(
+            authors, [_affiliation('Inst1'), _affiliation('Inst2')], 'Smith Madison',
+            link_guesses=False
+        )
+        assert _attached(authors) == [[], []]
+
+    def test_should_leave_an_affiliation_unlinked_that_only_proximity_would_link(self):
+        authors = [
+            _author('Smith', 'John', markers='1', x=10, y=10),
+            _author('Madison', 'Maria', x=200, y=10)
+        ]
+        assign(
+            authors,
+            [_affiliation('Inst1', '1', x=10, y=50), _affiliation('Inst2', x=200, y=50)],
+            'John Smith 1 , Maria Madison',
+            link_guesses=False
+        )
+        assert _attached(authors) == [['Inst1'], []]
+
+    def test_should_keep_the_confident_links(self):
+        authors = [_author('Smith'), _author('Madison')]
+        assign(authors, [_affiliation('Inst1')], 'Smith Madison', link_guesses=False)
+        assert _attached(authors) == [['Inst1'], ['Inst1']]
+
+    def test_should_not_pre_link_several_affiliations_to_several_authors(self):
+        authors = [_author('Smith', 'John'), _author('Madison', 'Maria')]
+        aff_1 = _affiliation('Inst1')
+        aff_2 = _affiliation('Inst2')
+        pre_link_by_preceding_author_cluster(authors, [aff_1, aff_2], [
+            ('<author>', LayoutBlock.for_text('John Smith, Maria Madison')),
+            ('<affiliation>', LayoutBlock.merge_blocks([aff_1.merged_block, aff_2.merged_block]))
+        ], link_guesses=False)
+        assert _attached(authors) == [[], []]
+
+    def test_should_still_pre_link_one_affiliation_to_several_authors(self):
+        authors = [_author('Smith', 'John'), _author('Madison', 'Maria')]
+        aff_1 = _affiliation('Inst1')
+        pre_link_by_preceding_author_cluster(authors, [aff_1], [
+            ('<author>', LayoutBlock.for_text('John Smith, Maria Madison')),
+            ('<affiliation>', aff_1.merged_block)
+        ], link_guesses=False)
+        assert _attached(authors) == [['Inst1'], ['Inst1']]

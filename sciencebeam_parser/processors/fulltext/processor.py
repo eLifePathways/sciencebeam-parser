@@ -623,7 +623,8 @@ class FullTextProcessor:
             authors,
             affiliations,
             original_authors_text=original_authors_text,
-            header_clusters=header_clusters
+            header_clusters=header_clusters,
+            link_guesses=self.config.front.link_guessed_affiliations
         )
         LOGGER.debug(
             'attached affiliations: %r',

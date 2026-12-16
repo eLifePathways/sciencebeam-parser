@@ -1674,7 +1674,8 @@ class TestFullTextProcessorAffiliationAttachment:
         self,
         fulltext_models_mock: MockFullTextModels,
         author_blocks: List[LayoutBlock],
-        affiliation_blocks: List[LayoutBlock]
+        affiliation_blocks: List[LayoutBlock],
+        config: FullTextProcessorConfig = FullTextProcessorConfig()
     ) -> SemanticDocument:
         header_block = LayoutBlock.merge_blocks(author_blocks + affiliation_blocks)
         fulltext_models_mock.segmentation_model_mock.update_label_by_layout_block(
@@ -1692,7 +1693,7 @@ class TestFullTextProcessorAffiliationAttachment:
             )
         layout_document = LayoutDocument(pages=[LayoutPage(blocks=[header_block])])
         return FullTextProcessor(
-            fulltext_models_mock
+            fulltext_models_mock, config=config
         ).get_semantic_document_for_layout_document(layout_document=layout_document)
 
     def test_should_give_a_lone_affiliation_to_every_author(
@@ -1824,12 +1825,46 @@ class TestFullTextProcessorAffiliationAttachment:
             '//tei:author[tei:note[@type="dummy_author"]]/tei:affiliation/tei:orgName'
         ) == ['Institution2']
 
-    def test_should_deal_affiliations_out_in_sequence_without_markers_or_positions(
+    def test_should_deal_affiliations_out_in_sequence_where_guesses_are_linked(
         self, fulltext_models_mock: MockFullTextModels
     ):
         # with another block between the authors and the affiliations, nothing is
         # pre-linked, and without markers or positions the affiliations are dealt
         # out one per author
+        author_block = LayoutBlock.merge_blocks([
+            self._setup_author(
+                fulltext_models_mock, LayoutBlock.for_text('John'), LayoutBlock.for_text('Smith')
+            ),
+            self._setup_author(
+                fulltext_models_mock, LayoutBlock.for_text('Maria'), LayoutBlock.for_text('Madison')
+            )
+        ])
+        title_block = LayoutBlock.for_text('Title')
+        fulltext_models_mock.header_model_mock.update_label_by_layout_block(
+            title_block, '<title>'
+        )
+        affiliation_block_1 = self._setup_affiliation(
+            fulltext_models_mock, LayoutBlock.for_text('Institution1')
+        )
+        affiliation_block_2 = self._setup_affiliation(
+            fulltext_models_mock, LayoutBlock.for_text('Institution2')
+        )
+        semantic_document = self._get_semantic_document(
+            fulltext_models_mock,
+            [author_block, title_block],
+            [affiliation_block_1, affiliation_block_2],
+            config=FullTextProcessorConfig(front=FrontConfig(link_guessed_affiliations=True))
+        )
+        authors = semantic_document.front.authors
+        assert [
+            [aff.get_text_by_type(SemanticInstitution) for aff in author.affiliations]
+            for author in authors
+        ] == [['Institution1'], ['Institution2']]
+
+    def test_should_leave_affiliations_unlinked_without_markers_or_positions_by_default(
+        self, fulltext_models_mock: MockFullTextModels
+    ):
+        # nothing but their order relates these authors and affiliations
         author_block = LayoutBlock.merge_blocks([
             self._setup_author(
                 fulltext_models_mock, LayoutBlock.for_text('John'), LayoutBlock.for_text('Smith')
@@ -1857,4 +1892,4 @@ class TestFullTextProcessorAffiliationAttachment:
         assert [
             [aff.get_text_by_type(SemanticInstitution) for aff in author.affiliations]
             for author in authors
-        ] == [['Institution1'], ['Institution2']]
+        ] == [[], []]
