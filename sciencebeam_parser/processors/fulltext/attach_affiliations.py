@@ -1,22 +1,5 @@
-"""Attaching the affiliations of a document's front to its authors, as GROBID does.
-
-A port of GROBID 0.9.1's AuthorAffiliationAssigner, with the markers first. In
-priority order: an affiliation goes to the authors carrying its marker; an
-affiliation's marker is looked for in the text of the author blocks and the
-affiliation goes to the author whose surname ends nearest each occurrence; with no
-marker anywhere, an affiliation goes to the authors of the author blocks right before
-its block in the header (pre-link); a lone affiliation goes to every author and a lone
-author takes every affiliation; an author still without one takes the nearest
-unattached affiliation on the page; failing coordinates, the remaining affiliations
-are dealt out in sequence; and an affiliation still attached to nothing is rescued
-onto the nearest author, unless that author already has one saying the same.
-
-GROBID's HeaderParser runs the pre-link before the rest. Running it after the markers
-links the same: the pre-link does nothing where there is any marker, and the marker
-steps do nothing where there is none.
-
-An affiliation is attached to an author once at most (GROBID's Person.addAffiliation).
-"""
+"""Links a front's affiliations to its authors, ported from GROBID 0.9.1's
+AuthorAffiliationAssigner and HeaderParser pre-link, with the markers first."""
 import logging
 import re
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -24,6 +7,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from sciencebeam_parser.document.layout_document import LayoutBlock, LayoutToken
 from sciencebeam_parser.document.semantic_document import (
     SemanticAffiliationAddress,
+    SemanticAffiliationLink,
     SemanticAuthor,
     SemanticMarker,
     SemanticNamePart,
@@ -57,6 +41,24 @@ CONTENT_DUPLICATE_MIN_RATIO = 0.8
 Centroid = Tuple[float, float, int]
 
 
+class AffiliationLinkRule:
+    MARKER = 'marker'
+    MARKER_IN_AUTHOR_TEXT = 'marker_in_author_text'
+    PRE_LINK = 'pre_link'
+    LONE_AFFILIATION = 'lone_affiliation'
+    LONE_AUTHOR = 'lone_author'
+    PROXIMITY = 'proximity'
+    SEQUENCE = 'sequence'
+    RESCUE = 'rescue'
+
+
+GUESSING_RULES = {
+    AffiliationLinkRule.PROXIMITY,
+    AffiliationLinkRule.SEQUENCE,
+    AffiliationLinkRule.RESCUE
+}
+
+
 def get_header_clusters(
     entity_blocks: Iterable[Tuple[str, LayoutBlock]]
 ) -> List[HeaderCluster]:
@@ -73,13 +75,26 @@ def get_header_clusters(
     return header_clusters
 
 
+def is_single_author_cluster(header_clusters: Sequence[HeaderCluster]) -> bool:
+    return sum(1 for label, _ in header_clusters if label == HEADER_AUTHOR_LABEL) == 1
+
+
 def add_affiliation(
     author: SemanticAuthor,
-    affiliation: SemanticAffiliationAddress
+    affiliation: SemanticAffiliationAddress,
+    rule: str,
+    is_guess: Optional[bool] = None
 ) -> None:
-    if any(existing is affiliation for existing in author.affiliations):
-        return
-    author.affiliations.append(affiliation)
+    """Links the affiliation once; a confident link replaces a guessed one."""
+    if is_guess is None:
+        is_guess = rule in GUESSING_RULES
+    link = SemanticAffiliationLink(affiliation=affiliation, rule=rule, is_guess=is_guess)
+    for index, existing in enumerate(author.affiliation_links):
+        if existing.affiliation is affiliation:
+            if existing.is_guess and not is_guess:
+                author.affiliation_links[index] = link
+            return
+    author.affiliation_links.append(link)
 
 
 def is_attached(
@@ -298,7 +313,7 @@ def assign_by_direct_markers(
         for marker in get_author_markers(author):
             for affiliation in affiliations_by_marker.get(marker, []):
                 LOGGER.debug('direct marker %r: %r', marker, author.surname_text)
-                add_affiliation(author, affiliation)
+                add_affiliation(author, affiliation, AffiliationLinkRule.MARKER)
 
 
 def assign_by_markers(
@@ -336,7 +351,10 @@ def assign_by_markers(
                     LOGGER.debug(
                         'marker %r in text: %r', marker, authors[author_index].surname_text
                     )
-                    add_affiliation(authors[author_index], affiliation)
+                    add_affiliation(
+                        authors[author_index], affiliation,
+                        AffiliationLinkRule.MARKER_IN_AUTHOR_TEXT
+                    )
                     taken_author_indices.add(author_index)
             from_index = marker_index + 1
 
@@ -375,7 +393,7 @@ def assign_by_proximity(
     for author, author_centroid in author_centroids:
         nearest_affiliation = find_nearest_affiliation(author_centroid, affiliation_centroids)
         LOGGER.debug('proximity: %r', author.surname_text)
-        add_affiliation(author, nearest_affiliation)
+        add_affiliation(author, nearest_affiliation, AffiliationLinkRule.PROXIMITY)
 
 
 def assign_by_sequence(
@@ -392,10 +410,10 @@ def assign_by_sequence(
     if len(floating_affiliations) < len(floating_authors):
         for author in floating_authors:
             for affiliation in floating_affiliations:
-                add_affiliation(author, affiliation)
+                add_affiliation(author, affiliation, AffiliationLinkRule.SEQUENCE)
         return
     for author, affiliation in zip(floating_authors, floating_affiliations):
-        add_affiliation(author, affiliation)
+        add_affiliation(author, affiliation, AffiliationLinkRule.SEQUENCE)
 
 
 def rescue_orphan_affiliations(
@@ -433,7 +451,7 @@ def rescue_orphan_affiliations(
             LOGGER.debug('orphan says the same as an affiliation of %r', best_author.surname_text)
             continue
         LOGGER.debug('orphan rescued onto %r', best_author.surname_text)
-        add_affiliation(best_author, orphan)
+        add_affiliation(best_author, orphan, AffiliationLinkRule.RESCUE)
 
 
 def assign(
@@ -451,13 +469,16 @@ def assign(
     pre_link_by_preceding_author_cluster(authors, affiliations, header_clusters)
     if len(affiliations) == 1:
         for author in authors:
-            add_affiliation(author, affiliations[0])
+            add_affiliation(author, affiliations[0], AffiliationLinkRule.LONE_AFFILIATION)
         return
     if len(authors) == 1:
         for affiliation in affiliations:
-            add_affiliation(authors[0], affiliation)
+            add_affiliation(authors[0], affiliation, AffiliationLinkRule.LONE_AUTHOR)
         return
-    assign_by_proximity(authors, affiliations)
+    if not is_single_author_cluster(header_clusters):
+        # departs from GROBID: a row of names over a list of affiliations has every
+        # author nearest the same affiliation
+        assign_by_proximity(authors, affiliations)
     assign_by_sequence(authors, affiliations)
     rescue_orphan_affiliations(authors, affiliations)
 
@@ -606,12 +627,14 @@ def pre_link_by_preceding_author_cluster(
         targets = get_affiliations_of_cluster(layout_block, affiliation_by_token_id)
         if not targets:
             continue
-        for author in iter_authors_of_preceding_author_clusters(
+        preceding_authors = list(iter_authors_of_preceding_author_clusters(
             header_clusters, cluster_index, authors
-        ):
+        ))
+        is_guess = len(targets) > 1 and len({id(author) for author in preceding_authors}) > 1
+        for author in preceding_authors:
             for affiliation in targets:
                 LOGGER.debug('pre-link by preceding author cluster: %r', author.surname_text)
-                add_affiliation(author, affiliation)
+                add_affiliation(author, affiliation, AffiliationLinkRule.PRE_LINK, is_guess)
 
 
 def attach_affiliations_for_front(

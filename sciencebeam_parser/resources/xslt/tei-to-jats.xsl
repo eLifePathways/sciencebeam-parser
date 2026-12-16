@@ -105,6 +105,9 @@
                   <xsl:attribute name='rid'>
                     <xsl:value-of select="@key"/>
                   </xsl:attribute>
+                  <xsl:if test="@cert = 'low'">
+                    <xsl:attribute name="specific-use">uncertain</xsl:attribute>
+                  </xsl:if>
                   <xsl:value-of select="tei:note[@type='raw_affiliation']/tei:label"/>
                 </xref>
               </xsl:for-each>

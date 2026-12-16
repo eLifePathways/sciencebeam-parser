@@ -179,7 +179,10 @@ function getAuthors(articleMeta) {
     affiliationRefs: getChildElements(contrib, 'xref')
       .filter((xref) => getAttribute(xref, 'ref-type') === 'aff')
       .map((xref) => ({
-        label: xref.name, path: xref.path, rid: getAttribute(xref, 'rid')
+        label: xref.name,
+        path: xref.path,
+        rid: getAttribute(xref, 'rid'),
+        isGuess: getAttribute(xref, 'specific-use') === 'uncertain'
       }))
       .filter((ref) => ref.rid)
   }));

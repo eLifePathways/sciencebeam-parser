@@ -94,9 +94,7 @@ def get_tei_author_for_semantic_author_element(
     semantic_author: SemanticAuthor,
     context: TeiElementFactoryContext
 ) -> etree.ElementBase:
-    """The author with the affiliations attached to it (see
-    sciencebeam_parser.processors.fulltext.attach_affiliations), each written out
-    in full under the author as GROBID does, under its key."""
+    """The author with each linked affiliation in full, a guessed link marked cert="low"."""
     LOGGER.debug('semantic_author: %s', semantic_author)
     pers_name_children = []
     for semantic_content in semantic_author:
@@ -110,13 +108,14 @@ def get_tei_author_for_semantic_author_element(
             *pers_name_children
         )
     ]
-    children.extend([
-        get_tei_affiliation_for_semantic_affiliation_address_element(
-            semantic_affiliation,
+    for link in semantic_author.affiliation_links:
+        affiliation_element = get_tei_affiliation_for_semantic_affiliation_address_element(
+            link.affiliation,
             context=context
         )
-        for semantic_affiliation in semantic_author.affiliations
-    ])
+        if link.is_guess:
+            affiliation_element.attrib['cert'] = 'low'
+        children.append(affiliation_element)
     return TEI_E('author', *children)
 
 

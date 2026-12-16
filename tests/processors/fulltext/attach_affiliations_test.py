@@ -15,6 +15,8 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticSurname
 )
 from sciencebeam_parser.processors.fulltext.attach_affiliations import (
+    AffiliationLinkRule,
+    add_affiliation,
     assign,
     assign_by_sequence,
     attach_affiliations_for_front,
@@ -80,6 +82,14 @@ def _affiliation(  # pylint: disable=too-many-arguments
 
 def _attached(authors: List[SemanticAuthor]) -> List[List[str]]:
     return [[aff.content_id or '' for aff in author.affiliations] for author in authors]
+
+
+def _rules(authors: List[SemanticAuthor]) -> List[List[str]]:
+    return [[link.rule for link in author.affiliation_links] for author in authors]
+
+
+def _guesses(authors: List[SemanticAuthor]) -> List[List[bool]]:
+    return [[link.is_guess for link in author.affiliation_links] for author in authors]
 
 
 class TestGetAffiliationMarkerText:
@@ -265,21 +275,23 @@ class TestRescueOrphanAffiliations:
     def test_should_give_an_orphan_to_the_nearest_author(self):
         authors = [_author('Smith', x=10, y=10), _author('Madison', x=300, y=10)]
         orphan = _affiliation('Inst2', x=290, y=40)
-        authors[0].affiliations.append(_affiliation('Inst1'))
-        authors[1].affiliations.append(_affiliation('Inst1'))
+        add_affiliation(authors[0], _affiliation('Inst1'), AffiliationLinkRule.MARKER)
+        add_affiliation(authors[1], _affiliation('Inst1'), AffiliationLinkRule.MARKER)
         rescue_orphan_affiliations(authors, [authors[0].affiliations[0], orphan])
         assert _attached(authors) == [['Inst1'], ['Inst1', 'Inst2']]
 
     def test_should_give_an_orphan_to_the_author_with_the_fewest_affiliations(self):
         authors = [_author('Smith'), _author('Madison')]
-        authors[0].affiliations.append(_affiliation('Inst1'))
+        add_affiliation(authors[0], _affiliation('Inst1'), AffiliationLinkRule.MARKER)
         orphan = _affiliation('Inst2')
         rescue_orphan_affiliations(authors, [authors[0].affiliations[0], orphan])
         assert _attached(authors) == [['Inst1'], ['Inst2']]
 
     def test_should_skip_an_orphan_saying_the_same_as_one_the_author_has(self):
         authors = [_author('Smith')]
-        authors[0].affiliations.append(_affiliation('Dept of Physics, MIT', '1'))
+        add_affiliation(
+            authors[0], _affiliation('Dept of Physics, MIT', '1'), AffiliationLinkRule.MARKER
+        )
         orphan = _affiliation('Dept of Physics, MIT')
         rescue_orphan_affiliations(authors, [authors[0].affiliations[0], orphan])
         assert _attached(authors) == [['Dept of Physics, MIT']]
@@ -407,3 +419,134 @@ class TestAttachAffiliationsForFront:
             ('<affiliation>', aff_2.merged_block)
         ])
         assert _attached(authors) == [['Inst1'], ['Inst2']]
+
+
+class TestAddAffiliation:
+    def test_should_take_the_guess_from_the_rule(self):
+        author = _author('Smith')
+        add_affiliation(author, _affiliation('Inst1'), AffiliationLinkRule.MARKER)
+        add_affiliation(author, _affiliation('Inst2'), AffiliationLinkRule.PROXIMITY)
+        assert _guesses([author]) == [[False, True]]
+
+    def test_should_replace_a_guessed_link_by_a_confident_one(self):
+        author = _author('Smith')
+        affiliation = _affiliation('Inst1')
+        add_affiliation(author, affiliation, AffiliationLinkRule.SEQUENCE)
+        add_affiliation(author, affiliation, AffiliationLinkRule.LONE_AFFILIATION)
+        assert _rules([author]) == [[AffiliationLinkRule.LONE_AFFILIATION]]
+        assert _guesses([author]) == [[False]]
+
+    def test_should_keep_a_confident_link_over_a_later_guess(self):
+        author = _author('Smith')
+        affiliation = _affiliation('Inst1')
+        add_affiliation(author, affiliation, AffiliationLinkRule.MARKER)
+        add_affiliation(author, affiliation, AffiliationLinkRule.RESCUE)
+        assert _rules([author]) == [[AffiliationLinkRule.MARKER]]
+
+
+class TestAffiliationLinkRules:
+    def test_should_record_markers_as_confident(self):
+        authors = [_author('Smith', 'John', markers='1'), _author('Madison', 'Maria')]
+        assign(
+            authors,
+            [_affiliation('Inst1', '1'), _affiliation('Inst2', '2')],
+            'John Smith 1 , Maria Madison 2'
+        )
+        assert _rules(authors) == [
+            [AffiliationLinkRule.MARKER], [AffiliationLinkRule.MARKER_IN_AUTHOR_TEXT]
+        ]
+        assert _guesses(authors) == [[False], [False]]
+
+    def test_should_record_a_lone_affiliation_as_confident(self):
+        authors = [_author('Smith'), _author('Madison')]
+        assign(authors, [_affiliation('Inst1')], 'Smith Madison')
+        assert _rules(authors) == [[AffiliationLinkRule.LONE_AFFILIATION]] * 2
+        assert _guesses(authors) == [[False], [False]]
+
+    def test_should_record_a_lone_author_as_confident(self):
+        authors = [_author('Smith')]
+        assign(authors, [_affiliation('Inst1'), _affiliation('Inst2')], 'Smith')
+        assert _rules(authors) == [[AffiliationLinkRule.LONE_AUTHOR] * 2]
+        assert _guesses(authors) == [[False, False]]
+
+    def test_should_record_a_sequence_as_a_guess(self):
+        authors = [_author('Smith'), _author('Madison')]
+        assign(authors, [_affiliation('Inst1'), _affiliation('Inst2')], 'Smith Madison')
+        assert _rules(authors) == [[AffiliationLinkRule.SEQUENCE]] * 2
+        assert _guesses(authors) == [[True], [True]]
+
+    def test_should_record_proximity_and_rescue_as_guesses(self):
+        authors = [
+            _author('Smith', 'John', markers='1', x=10, y=10),
+            _author('Madison', 'Maria', x=200, y=10)
+        ]
+        assign(
+            authors,
+            [
+                _affiliation('Inst1', '1', x=10, y=50),
+                _affiliation('Inst2', x=200, y=50),
+                _affiliation('Inst3', x=200, y=400)
+            ],
+            'John Smith 1 , Maria Madison'
+        )
+        assert _rules(authors) == [
+            [AffiliationLinkRule.MARKER],
+            [AffiliationLinkRule.PROXIMITY, AffiliationLinkRule.RESCUE]
+        ]
+        assert _guesses(authors) == [[False], [True, True]]
+
+    def test_should_not_use_proximity_where_all_authors_come_from_one_block(self):
+        authors = [
+            _author('Smith', 'John', markers='1', x=10, y=10),
+            _author('Madison', 'Maria', x=200, y=10),
+            _author('Lee', 'Kim', x=400, y=10)
+        ]
+        aff_1 = _affiliation('Inst1', '1', x=10, y=50)
+        aff_2 = _affiliation('Inst2', x=200, y=60)
+        aff_3 = _affiliation('Inst3', x=200, y=70)
+        assign(
+            authors,
+            [aff_1, aff_2, aff_3],
+            'John Smith 1 , Maria Madison , Kim Lee',
+            [
+                ('<author>', LayoutBlock.for_text('John Smith 1 , Maria Madison , Kim Lee')),
+                ('<affiliation>', LayoutBlock.merge_blocks([
+                    aff_1.merged_block, aff_2.merged_block, aff_3.merged_block
+                ]))
+            ]
+        )
+        assert _rules(authors)[1:] == [[AffiliationLinkRule.SEQUENCE]] * 2
+        assert _attached(authors) == [['Inst1'], ['Inst2'], ['Inst3']]
+
+
+class TestPreLinkGuesses:
+    def test_should_record_one_affiliation_for_several_authors_as_confident(self):
+        authors = [_author('Smith', 'John'), _author('Madison', 'Maria')]
+        aff_1 = _affiliation('Inst1')
+        pre_link_by_preceding_author_cluster(authors, [aff_1], [
+            ('<author>', LayoutBlock.for_text('John Smith, Maria Madison')),
+            ('<affiliation>', aff_1.merged_block)
+        ])
+        assert _rules(authors) == [[AffiliationLinkRule.PRE_LINK]] * 2
+        assert _guesses(authors) == [[False], [False]]
+
+    def test_should_record_several_affiliations_for_one_author_as_confident(self):
+        authors = [_author('Smith', 'John')]
+        aff_1 = _affiliation('Inst1')
+        aff_2 = _affiliation('Inst2')
+        pre_link_by_preceding_author_cluster(authors, [aff_1, aff_2], [
+            ('<author>', LayoutBlock.for_text('John Smith')),
+            ('<affiliation>', LayoutBlock.merge_blocks([aff_1.merged_block, aff_2.merged_block]))
+        ])
+        assert _guesses(authors) == [[False, False]]
+
+    def test_should_record_several_affiliations_for_several_authors_as_guesses(self):
+        authors = [_author('Smith', 'John'), _author('Madison', 'Maria')]
+        aff_1 = _affiliation('Inst1')
+        aff_2 = _affiliation('Inst2')
+        pre_link_by_preceding_author_cluster(authors, [aff_1, aff_2], [
+            ('<author>', LayoutBlock.for_text('John Smith, Maria Madison')),
+            ('<affiliation>', LayoutBlock.merge_blocks([aff_1.merged_block, aff_2.merged_block]))
+        ])
+        assert _attached(authors) == [['Inst1', 'Inst2'], ['Inst1', 'Inst2']]
+        assert _guesses(authors) == [[True, True], [True, True]]

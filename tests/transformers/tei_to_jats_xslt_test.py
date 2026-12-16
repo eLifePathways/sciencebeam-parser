@@ -985,6 +985,24 @@ class TestTeiToJatsXslt:
             affs = jats.xpath('front/article-meta/contrib-group/aff')
             assert [aff.attrib.get('id') for aff in affs] == [AFFILIATION_1['key']]
 
+        def test_should_mark_the_xref_of_a_guessed_link_as_uncertain(
+            self, tei_to_jats_xslt_fn
+        ):
+            guessed_affiliation = _author_affiliation(**AFFILIATION_1)
+            guessed_affiliation.attrib['cert'] = 'low'
+            jats = etree.fromstring(tei_to_jats_xslt_fn(
+                _tei(authors=[
+                    _author(affiliation=_author_affiliation(**AFFILIATION_1)),
+                    _author(affiliation=guessed_affiliation)
+                ])
+            ))
+
+            persons = jats.xpath('front/article-meta/contrib-group/contrib')
+            assert [
+                _get_item(person, './xref[@ref-type="aff"]').attrib.get('specific-use')
+                for person in persons
+            ] == [None, 'uncertain']
+
         def test_should_add_an_xref_for_each_affiliation_of_an_author(
             self, tei_to_jats_xslt_fn
         ):

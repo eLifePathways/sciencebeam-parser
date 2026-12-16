@@ -260,12 +260,11 @@ function getAffiliationByRid(affiliations) {
 function appendAffiliationRef(parent, ref, affiliationByRid) {
   const affiliation = affiliationByRid[ref.rid];
   const anchor = appendElement(
-    parent, 'a', 'jats-xref', { ...ref, id: ref.rid }
+    parent, 'a', ref.isGuess ? 'jats-xref jats-guess' : 'jats-xref', { ...ref, id: ref.rid }
   );
   anchor.setAttribute('href', '#' + ref.rid);
-  anchor.setAttribute(
-    'title', affiliation ? affiliation.text : 'no affiliation with id ' + ref.rid
-  );
+  const title = affiliation ? affiliation.text : 'no affiliation with id ' + ref.rid;
+  anchor.setAttribute('title', ref.isGuess ? 'guessed link: ' + title : title);
   appendText(anchor, affiliation ? affiliation.number : ref.rid);
 }
 

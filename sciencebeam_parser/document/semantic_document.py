@@ -443,11 +443,19 @@ T_SemanticName = TypeVar('T_SemanticName', bound=SemanticName)
 
 
 @dataclass
+class SemanticAffiliationLink:
+    affiliation: 'SemanticAffiliationAddress'
+    rule: str
+    is_guess: bool = False
+
+
+@dataclass
 class SemanticAuthor(SemanticName):
-    # The affiliations attached to the author, the way GROBID attaches them
-    # (see sciencebeam_parser.processors.fulltext.attach_affiliations): the
-    # same affiliation may be attached to several authors.
-    affiliations: List['SemanticAffiliationAddress'] = field(default_factory=list)
+    affiliation_links: List[SemanticAffiliationLink] = field(default_factory=list)
+
+    @property
+    def affiliations(self) -> List['SemanticAffiliationAddress']:
+        return [link.affiliation for link in self.affiliation_links]
 
 
 class SemanticEditor(SemanticName):

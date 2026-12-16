@@ -10,6 +10,7 @@ from sciencebeam_parser.document.layout_document import (
 from sciencebeam_parser.document.semantic_document import (
     SemanticAbstract,
     SemanticAffiliationAddress,
+    SemanticAffiliationLink,
     SemanticCaption,
     SemanticDocument,
     SemanticAuthor,
@@ -203,7 +204,7 @@ class TestGetTeiForSemanticDocument:  # pylint: disable=too-many-public-methods
         aff_marker = SemanticMarker(layout_block=LayoutBlock.for_text('1'))
         institution = SemanticInstitution(layout_block=LayoutBlock.for_text('Institution1'))
         aff = SemanticAffiliationAddress([aff_marker, institution], content_id='aff0')
-        author.affiliations.append(aff)
+        author.affiliation_links.append(SemanticAffiliationLink(aff, 'marker'))
         semantic_document.front.add_content(author)
         semantic_document.front.add_content(aff)
         tei_document = get_tei_for_semantic_document(semantic_document)
@@ -247,8 +248,8 @@ class TestGetTeiForSemanticDocument:  # pylint: disable=too-many-public-methods
         aff = SemanticAffiliationAddress([
             SemanticInstitution(layout_block=LayoutBlock.for_text('Institution1'))
         ], content_id='aff0')
-        author_1.affiliations.append(aff)
-        author_2.affiliations.append(aff)
+        author_1.affiliation_links.append(SemanticAffiliationLink(aff, 'marker'))
+        author_2.affiliation_links.append(SemanticAffiliationLink(aff, 'marker'))
         semantic_document.front.add_content(author_1)
         semantic_document.front.add_content(author_2)
         semantic_document.front.add_content(aff)
@@ -260,6 +261,30 @@ class TestGetTeiForSemanticDocument:  # pylint: disable=too-many-public-methods
         assert not tei_document.get_xpath_text_content_list(
             '//tei:author/tei:note[@type="dummy_author"]'
         )
+
+    def test_should_mark_a_guessed_link_as_uncertain(self):
+        semantic_document = SemanticDocument()
+        author_1 = SemanticAuthor([
+            SemanticSurname(layout_block=LayoutBlock.for_text('Surname1'))
+        ])
+        author_2 = SemanticAuthor([
+            SemanticSurname(layout_block=LayoutBlock.for_text('Surname2'))
+        ])
+        aff = SemanticAffiliationAddress([
+            SemanticInstitution(layout_block=LayoutBlock.for_text('Institution1'))
+        ], content_id='aff0')
+        author_1.affiliation_links.append(SemanticAffiliationLink(aff, 'marker'))
+        author_2.affiliation_links.append(SemanticAffiliationLink(aff, 'proximity', is_guess=True))
+        semantic_document.front.add_content(author_1)
+        semantic_document.front.add_content(author_2)
+        semantic_document.front.add_content(aff)
+        tei_document = get_tei_for_semantic_document(semantic_document)
+        assert tei_document.get_xpath_text_content_list(
+            '//tei:author[tei:persName/tei:surname="Surname1"]/tei:affiliation/@cert'
+        ) == []
+        assert tei_document.get_xpath_text_content_list(
+            '//tei:author[tei:persName/tei:surname="Surname2"]/tei:affiliation/@cert'
+        ) == ['low']
 
     def test_should_add_orphan_affiliation(self):
         semantic_document = SemanticDocument()

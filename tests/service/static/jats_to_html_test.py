@@ -235,8 +235,21 @@ class TestAuthors:
             'label': 'email', 'text': 'jane@example.org'
         }
         assert without_paths(author['affiliationRefs']) == [
-            {'label': 'xref', 'rid': 'aff1'}
+            {'label': 'xref', 'rid': 'aff1', 'isGuess': False}
         ]
+
+    def test_should_mark_an_uncertain_affiliation_reference_as_a_guess(self):
+        view_model = get_article_view_model(get_article_xml(
+            front=(
+                '<contrib-group><contrib>'
+                '<name><surname>Smith</surname></name>'
+                '<xref ref-type="aff" rid="aff1" specific-use="uncertain"/>'
+                '</contrib></contrib-group>'
+            )
+        ))
+        assert [
+            ref['isGuess'] for ref in view_model['authors'][0]['affiliationRefs']
+        ] == [True]
 
 
 class TestAffiliations:
