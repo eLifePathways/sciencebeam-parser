@@ -13,6 +13,10 @@ from sciencebeam_parser.utils.tokenizer import iter_tokenized_tokens, get_tokeni
 LOGGER = logging.getLogger(__name__)
 
 
+class LayoutDocumentTooLargeError(ValueError):
+    pass
+
+
 class LayoutFont(NamedTuple):
     font_id: str
     font_family: Optional[str] = None

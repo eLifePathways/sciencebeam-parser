@@ -13,6 +13,7 @@ from sciencebeam_parser.app.parser import (
     ScienceBeamParser,
     UnsupportedRequestMediaTypeScienceBeamParserError
 )
+from sciencebeam_parser.document.layout_document import LayoutDocumentTooLargeError
 from sciencebeam_parser.app.profiles import (
     get_request_profile_headers,
     start_request_profile
@@ -126,6 +127,17 @@ def create_api_app(
         LOGGER.info("Unsupported request media type: %s", exc)
         return JSONResponse(
             status_code=406,
+            content={"detail": str(exc)},
+        )
+
+    @app.exception_handler(LayoutDocumentTooLargeError)
+    async def handle_layout_document_too_large(
+        request: Request,  # pylint: disable=unused-argument
+        exc: LayoutDocumentTooLargeError
+    ):
+        LOGGER.info("Document too large: %s", exc)
+        return JSONResponse(
+            status_code=413,
             content={"detail": str(exc)},
         )
 

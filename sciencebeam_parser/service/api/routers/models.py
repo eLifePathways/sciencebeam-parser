@@ -9,9 +9,10 @@ from fastapi import APIRouter, Depends, Query, Response
 from fastapi.responses import FileResponse
 
 from sciencebeam_parser.app.parser import (
+    LayoutDocumentLimits,
     ScienceBeamParser,
     ScienceBeamParserSessionSource,
-    normalize_layout_document
+    get_normalized_layout_document_for_alto_root
 )
 from sciencebeam_parser.app.profiles import ProfileBundle
 from sciencebeam_parser.document.layout_document import LayoutBlock, LayoutDocument
@@ -31,7 +32,6 @@ from sciencebeam_parser.document.semantic_document import (
     T_SemanticContentWrapper,
     iter_by_semantic_type_recursively
 )
-from sciencebeam_parser.external.pdfalto.parser import parse_alto_root
 from sciencebeam_parser.external.pdfalto.wrapper import PdfAltoWrapper
 from sciencebeam_parser.models.data import AppFeaturesContext, DocumentFeaturesContext
 from sciencebeam_parser.models.model import Model
@@ -82,12 +82,14 @@ class ModelResponseRouterFactory:
         name: str,
         sequence_model_name: str,
         pdfalto_wrapper: PdfAltoWrapper,
+        layout_document_limits: LayoutDocumentLimits,
         app_features_context: AppFeaturesContext,
         model_name: str = 'dummy'
     ):
         self.name = name
         self.sequence_model_name = sequence_model_name
         self.pdfalto_wrapper = pdfalto_wrapper
+        self.layout_document_limits = layout_document_limits
         self.app_features_context = app_features_context
         self.model_name = model_name
 
@@ -200,7 +202,9 @@ class ModelResponseRouterFactory:
             root = etree.fromstring(xml_content)
             layout_document_iterable = self.iter_filter_layout_document(
                 self._apply_noise_filter(
-                    normalize_layout_document(parse_alto_root(root)),
+                    get_normalized_layout_document_for_alto_root(
+                        root, limits=self.layout_document_limits
+                    ),
                     profile_bundle
                 ),
                 filter_params=(filter_params or {}),
@@ -576,6 +580,7 @@ def create_models_router(
     router = APIRouter(tags=['models'])
 
     pdfalto_wrapper = sciencebeam_parser.pdfalto_wrapper
+    layout_document_limits = sciencebeam_parser.layout_document_limits
     app_features_context = sciencebeam_parser.app_features_context
 
     router.include_router(
@@ -583,6 +588,7 @@ def create_models_router(
             'Segmentation',
             sequence_model_name='segmentation',
             pdfalto_wrapper=pdfalto_wrapper,
+            layout_document_limits=layout_document_limits,
             app_features_context=app_features_context
         ).create_router(),
         prefix='/models/segmentation'
@@ -593,6 +599,7 @@ def create_models_router(
             'Header',
             sequence_model_name='header',
             pdfalto_wrapper=pdfalto_wrapper,
+            layout_document_limits=layout_document_limits,
             app_features_context=app_features_context,
             segmentation_labels=['<header>']
         ).create_router(),
@@ -604,6 +611,7 @@ def create_models_router(
             'Name Header',
             sequence_model_name='name_header',
             pdfalto_wrapper=pdfalto_wrapper,
+            layout_document_limits=layout_document_limits,
             app_features_context=app_features_context,
             segmentation_labels=['<header>']
         ).create_router(),
@@ -615,6 +623,7 @@ def create_models_router(
             'Affiliation Address',
             sequence_model_name='affiliation_address',
             pdfalto_wrapper=pdfalto_wrapper,
+            layout_document_limits=layout_document_limits,
             app_features_context=app_features_context,
             segmentation_labels=['<header>']
         ).create_router(),
@@ -628,6 +637,7 @@ def create_models_router(
             'FullText',
             sequence_model_name='fulltext',
             pdfalto_wrapper=pdfalto_wrapper,
+            layout_document_limits=layout_document_limits,
             app_features_context=app_features_context,
             segmentation_labels=fulltext_segmentation_labels
         ).create_router(),
@@ -639,6 +649,7 @@ def create_models_router(
             'Figure',
             sequence_model_name='figure',
             pdfalto_wrapper=pdfalto_wrapper,
+            layout_document_limits=layout_document_limits,
             app_features_context=app_features_context,
             segmentation_labels=fulltext_segmentation_labels
         ).create_router(),
@@ -650,6 +661,7 @@ def create_models_router(
             'Table',
             sequence_model_name='table',
             pdfalto_wrapper=pdfalto_wrapper,
+            layout_document_limits=layout_document_limits,
             app_features_context=app_features_context,
             segmentation_labels=fulltext_segmentation_labels
         ).create_router(),
@@ -661,6 +673,7 @@ def create_models_router(
             'Reference Segmenter',
             sequence_model_name='reference_segmenter',
             pdfalto_wrapper=pdfalto_wrapper,
+            layout_document_limits=layout_document_limits,
             app_features_context=app_features_context,
             segmentation_labels=['<references>']
         ).create_router(),
@@ -672,6 +685,7 @@ def create_models_router(
             'Citation (Reference)',
             sequence_model_name='citation',
             pdfalto_wrapper=pdfalto_wrapper,
+            layout_document_limits=layout_document_limits,
             app_features_context=app_features_context,
             segmentation_labels=['<references>']
         ).create_router(),
@@ -683,6 +697,7 @@ def create_models_router(
             'Name Citaton',
             sequence_model_name='name_citation',
             pdfalto_wrapper=pdfalto_wrapper,
+            layout_document_limits=layout_document_limits,
             app_features_context=app_features_context,
             segmentation_labels=['<references>']
         ).create_router(),

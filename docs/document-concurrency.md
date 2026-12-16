@@ -48,3 +48,10 @@ tagging attempt, of which there are `wapiti.trial_count` (10). There is no limit
 on a document as a whole.
 
 The limit is per process. The service runs one process, so it is per instance.
+
+Size is bounded as well as time. `layout_document.max_block_count` (200,000 as
+shipped) is the blocks a document may have, and `layout_document.max_token_count`
+(1,000,000) the layout tokens, counted after tokenizing, which splits a string
+pdfalto gives wherever punctuation does. A document beyond either is answered
+with a 413, the same code as an upload over `max_upload_bytes`, and is refused
+as it is parsed, before the models see it.
