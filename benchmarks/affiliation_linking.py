@@ -176,7 +176,8 @@ def attempted_affiliation(
 ) -> Optional[str]:
     """The gold affiliation a predicted one is an attempt at, if any: one with the same
     words and numbers, the author's own first; else the author's own most like it of those
-    holding all its words and numbers; else the one of the document it is most like."""
+    holding all its words and numbers; else the one of the document it is most like, the
+    author's own where it ties."""
     tokens = _words_and_numbers(predicted)
     same = [
         gold for gold in [*own_gold_affiliations, *gold_affiliations]
@@ -194,7 +195,9 @@ def attempted_affiliation(
         return max(within_own, key=lambda gold: _affiliation_similarity(gold, predicted))
     return max(
         (gold for gold in gold_affiliations if _is_like(gold, predicted)),
-        key=lambda gold: _affiliation_similarity(gold, predicted),
+        key=lambda gold: (
+            _affiliation_similarity(gold, predicted), gold in own_gold_affiliations
+        ),
         default=None,
     )
 
@@ -208,6 +211,10 @@ def count_right_links(
     attempt at, each counted once."""
     attempted = {attempted_affiliation(text, gold_affiliations, gold) for text in predicted}
     return len(set(gold) & attempted)
+
+
+def _distinct(texts: Sequence[str]) -> List[str]:
+    return list(dict.fromkeys(texts))
 
 
 def count_links(
@@ -234,9 +241,9 @@ def count_links(
             continue
         partner = pairing.get(gold_index)
         predicted_affiliations = (
-            predicted[partner].affiliations if partner is not None else []
+            _distinct(predicted[partner].affiliations) if partner is not None else []
         )
-        gold_links = list(dict.fromkeys(gold_author.affiliations))
+        gold_links = _distinct(gold_author.affiliations)
         counts["expected_count"] += len(gold_links)
         counts["predicted_count"] += len(predicted_affiliations)
         counts["true_positive"] += count_right_links(
@@ -244,7 +251,7 @@ def count_links(
         )
     paired = set(pairing.values())
     counts["predicted_count"] += sum(
-        len(author.affiliations)
+        len(_distinct(author.affiliations))
         for index, author in enumerate(predicted)
         if index not in paired
     )

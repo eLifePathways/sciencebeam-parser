@@ -277,6 +277,13 @@ class TestCountRightLinks:
             [own], ["Invented Institute, Department of Studies, City One"], [other, own]
         ) == 1
 
+    def test_should_take_the_authors_own_where_copies_in_the_gold_tie(self):
+        own = "Invented Faculty, University One, City One. Email: jo@one.example"
+        other = "Invented Faculty, University One, City One. Email: al@one.example"
+        predicted = ["Faculty of Invention at University One"]
+        assert count_right_links([own], predicted, [other, own]) == 1
+        assert count_right_links([own], predicted, [own, other]) == 1
+
     def test_should_not_take_a_sibling_department_of_the_same_institution(self):
         own = "Department of Plastic Surgery, Invented Hospital, City One"
         other = "Department of Endocrinology, Invented Hospital, City One"
@@ -336,6 +343,13 @@ class TestCountLinks:
         counts = count_links(
             [_author("Jo Smith"), _author("Al Jones", [INSTITUTE_2])],
             [_author("Jo Smith", [INSTITUTE_1]), _author("Al Jones", [INSTITUTE_2])],
+        )
+        assert counts == {"expected_count": 1, "predicted_count": 1, "true_positive": 1}
+
+    def test_should_count_a_predicted_affiliation_linked_twice_to_one_author_once(self):
+        counts = count_links(
+            [_author("Jo Smith", [INSTITUTE_1])],
+            [_author("Jo Smith", [INSTITUTE_1, INSTITUTE_1])],
         )
         assert counts == {"expected_count": 1, "predicted_count": 1, "true_positive": 1}
 
