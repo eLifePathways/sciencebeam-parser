@@ -17,8 +17,6 @@ from benchmarks.report_grid import (
     ChartConfig,
     ComputeChartConfig,
     FieldsChartConfig,
-    SCOPE_ALL,
-    SCOPE_GOLD,
     GridRow,
     Selection,
     SelectionError,
@@ -420,10 +418,7 @@ def chart_spec(
     if not corpora:
         return None
     per_corpus = [
-        find_row(
-            corpus_grids.get(corpus, []), chart.field, chart.method,
-            SCOPE_ALL if chart.scope == SCOPE_ALL else SCOPE_GOLD,
-        )
+        find_row(corpus_grids.get(corpus, []), chart.field, chart.method, chart.scope)
         for corpus in corpora
     ]
     return ChartSpec(

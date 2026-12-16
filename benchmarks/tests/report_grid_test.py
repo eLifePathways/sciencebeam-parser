@@ -11,6 +11,7 @@ from benchmarks.report_grid import (
     Selection,
     SelectionError,
     build_grid,
+    filter_grid_rows,
     find_row,
     resolve_corpora,
     resolve_fields,
@@ -102,6 +103,15 @@ class TestFindRow:
     def test_should_take_the_one_row_for_gold_where_the_field_does_not_split(self):
         row = find_row(self._rows(split=False), "abstract", MEASURES["abstract"][0], SCOPE_GOLD)
         assert row is not None and row.scope == SCOPE_ALL
+
+    def test_should_take_the_all_row_as_the_headline_where_only_it_is_shown(self):
+        rows = filter_grid_rows(self._rows(split=True), {"abstract": (("", SCOPE_ALL),)})
+        row = find_row(rows, "abstract", MEASURES["abstract"][0], SCOPE_HEADLINE)
+        assert row is not None and row.scope == SCOPE_ALL
+
+    def test_should_not_take_a_split_all_row_for_gold(self):
+        rows = filter_grid_rows(self._rows(split=True), {"abstract": (("", SCOPE_ALL),)})
+        assert find_row(rows, "abstract", MEASURES["abstract"][0], SCOPE_GOLD) is None
 
     def test_should_take_the_all_row_where_asked_for_it(self):
         row = find_row(self._rows(split=True), "abstract", MEASURES["abstract"][0], SCOPE_ALL)

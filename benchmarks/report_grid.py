@@ -73,12 +73,18 @@ def find_row(
 ) -> Optional[GridRow]:
     """The row a chart draws. Asked for the gold row or the headline, a table where the
     field did not split gives its one row: no column produced a value where the gold has
-    none, so the two figures agree."""
+    none, so the two figures agree. The headline of a table showing only the `all` row
+    is that row."""
     candidates = [row for row in rows if row.field == field and row.method == method]
+    all_row = next((row for row in candidates if row.scope == SCOPE_ALL), None)
     if scope == SCOPE_ALL:
-        return next((row for row in candidates if row.scope == SCOPE_ALL), None)
+        return all_row
     gold = next((row for row in candidates if row.scope == SCOPE_GOLD), None)
-    return gold or next((row for row in candidates if not row.split), None)
+    if gold:
+        return gold
+    if scope == SCOPE_HEADLINE or (all_row and not all_row.split):
+        return all_row
+    return None
 
 
 @dataclass(frozen=True)
