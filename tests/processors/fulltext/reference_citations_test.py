@@ -112,10 +112,15 @@ class TestSplitAuthorYearCitationTokens:
             (')', False)
         ]
 
-    def test_should_keep_a_citation_without_a_year_after_a_semicolon(self):
-        assert _split('(Quill 2011; Oduya in press; Tal 2019)') == [
-            ('(', False), ('Quill 2011', True), (';', False), ('Oduya in press', True),
-            (';', False), ('Tal 2019', True), (')', False)
+    def test_should_keep_authors_joined_by_a_semicolon_in_one_citation(self):
+        assert _split('(TAL, 2011; QUILL; ODUYA, 2015)') == [
+            ('(', False), ('TAL, 2011', True), (';', False), ('QUILL; ODUYA, 2015', True),
+            (')', False)
+        ]
+
+    def test_should_keep_an_original_year_in_brackets_in_its_citation(self):
+        assert _split('([1984] 1996, 63)') == [
+            ('([', False), ('1984] 1996, 63', True), (')', False)
         ]
 
     def test_should_keep_a_year_letter_after_a_year_as_a_citation(self):
@@ -157,7 +162,7 @@ class TestSplitAuthorYearCitationTokens:
         ]
 
 
-class TestLinkReferenceCitations:
+class TestLinkNumberCitations:
     def test_should_link_a_number_to_the_reference_it_labels(self):
         assert _link('2') == [('2', 'b1')]
 
@@ -179,6 +184,8 @@ class TestLinkReferenceCitations:
         link_reference_citations(paragraph, ReferenceCitationLinker(LABEL_BY_ID, {}))
         assert [content.get_text() for content in paragraph] == ['[', '2', ',', '3', ']']
 
+
+class TestLinkAuthorYearCitations:
     def test_should_link_each_author_year_citation_to_its_own_reference(self):
         assert _link_author_year('(Quill & Marsh, 2011; Oduya, 2018)') == [
             ('Quill & Marsh, 2011', 'b0'), ('Oduya, 2018', 'b2')
@@ -223,6 +230,24 @@ class TestLinkReferenceCitations:
 
     def test_should_take_a_possessive_name_before_the_callout(self):
         assert get_names_before("as in Quill\u2019s (") == ['Quill']
+
+    def test_should_give_a_year_callout_the_names_of_the_callout_before_it(self):
+        paragraph = SemanticParagraph()
+        paragraph.add_block_content(LayoutBlock.for_text('as Oduya ('))
+        paragraph.add_content(SemanticReferenceCitation(layout_block=LayoutBlock.for_text('2015')))
+        paragraph.add_block_content(LayoutBlock.for_text(', '))
+        paragraph.add_content(SemanticReferenceCitation(layout_block=LayoutBlock.for_text('2018')))
+        link_reference_citations(paragraph, ReferenceCitationLinker({}, AUTHOR_YEAR_TEXT_BY_ID))
+        assert [
+            content.target_content_id
+            for content in paragraph
+            if isinstance(content, SemanticReferenceCitation)
+        ] == ['b1', 'b2']
+
+    def test_should_take_a_year_with_a_table_as_naming_no_author(self):
+        assert _link_author_year('(2015, Table 2)', preceding_text='as Brennick ') == [
+            ('2015, Table 2', 'b3')
+        ]
 
     def test_should_not_take_the_sentence_before_as_names(self):
         assert get_names_before('the lowlands of the Amazon. Quill and Marsh (') == [

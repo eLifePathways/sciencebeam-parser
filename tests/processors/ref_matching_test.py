@@ -221,6 +221,20 @@ class TestPartialContentIdMatcher:
         })
         assert matcher.get_id_by_text('\u738b 2019') == CONTENT_ID_1
 
+    def test_should_not_match_a_name_found_only_in_a_title(self):
+        matcher = PartialContentIdMatcher({
+            CONTENT_ID_1: 'Quill A. (2010). Methods for counting beetles.',
+            CONTENT_ID_2: 'Oduya C. (2012). Salt marsh.'
+        })
+        assert matcher.get_id_by_text('Methods 2010') is None
+
+    def test_should_tell_a_name_from_the_same_name_without_accents(self):
+        matcher = PartialContentIdMatcher({
+            CONTENT_ID_1: 'G\u00e1sp\u00e1r I. (2017). A title.',
+            CONTENT_ID_2: 'Gaspar I. (2017). Other title.'
+        })
+        assert matcher.get_id_by_text('G\u00e1sp\u00e1r 2017') == CONTENT_ID_1
+
 
 class TestChainedContentIdMatcher:
     def test_should_prefer_first_content_id_matcher(self):

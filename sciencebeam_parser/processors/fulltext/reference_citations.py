@@ -1,6 +1,6 @@
 import re
 from dataclasses import dataclass
-from typing import Iterable, List, Mapping, Optional, Sequence
+from typing import Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from sciencebeam_parser.document.layout_document import (
     LayoutBlock,
@@ -19,6 +19,7 @@ from sciencebeam_parser.processors.ref_matching import (
     ContentIdMatcher,
     PartialContentIdMatcher,
     SimpleContentIdMatcher,
+    YEAR_PATTERN,
     get_capitalised_words,
     get_years
 )
@@ -33,11 +34,19 @@ NUMBER_SEPARATORS = {
     ',', ';', '.', *DASHES, *CONJUNCTIONS, *OPENING_BRACKETS, *CLOSING_BRACKETS
 }
 NAME_JOINERS = {',', 'et', 'al', *CONJUNCTIONS}
+AUTHOR_YEAR_JOINERS = {',', ';', *CONJUNCTIONS}
 PAGE_MARKERS = {'p', 'pp', ':'}
 DASH_REGEX = re.compile('(' + '|'.join(map(re.escape, sorted(DASHES))) + ')')
 NUMBER_REGEX = re.compile(r'\d{1,4}[a-z]?$')
 YEAR_REGEX = re.compile(r'(?:1[5-9]\d\d|20\d\d)[a-z]?$')
 YEAR_LETTER_REGEX = re.compile(r'[a-z]$')
+
+
+@dataclass
+class CitationContext:
+    """The names and year a citation gives to a year or year letter after it."""
+    names: List[str]
+    year: str = ''
 
 
 @dataclass
@@ -117,27 +126,32 @@ def _is_author_year_separator(tokens: Sequence[LayoutToken], index: int) -> bool
 def _is_locator_of_previous_citation(
     part: CitationPart, previous_parts: Sequence[CitationPart]
 ) -> bool:
-    """Whether the part gives the pages or table of the citation before its comma."""
+    """Whether the part gives the pages or table of the citation before it."""
     if not part.is_citation or len(previous_parts) < 2 or not previous_parts[-2].is_citation:
         return False
-    if previous_parts[-1].text == ';' or YEAR_LETTER_REGEX.match(part.text):
-        return False
-    return not _count_years(part.tokens)
+    return not _count_years(part.tokens) and not YEAR_LETTER_REGEX.match(part.text)
 
 
 def _iter_author_year_parts(tokens: Sequence[LayoutToken]) -> Iterable[CitationPart]:
-    """Split at separators, keeping a part after a comma without a year, such as the
-    pages in `Quill 2011, 12-14` or `Quill 2011, Table 2`, in the citation before it.
+    """Split at separators, keeping a part without a year, such as the pages in
+    `Quill 2011, 12-14` or `Quill 2011, Table 2`, in the citation before it. A `;`
+    before the citation's year joins its authors, as in ABNT's `QUILL; ODUYA, 2011`.
     A lone letter, as the `b` of `Quill 2010a, b`, stays a citation."""
     parts: List[CitationPart] = []
     citation_tokens: List[LayoutToken] = []
+    citation_has_year = False
     for index, token in enumerate(tokens):
-        if _is_author_year_separator(tokens, index):
+        joins_authors = token.text == ';' and not citation_has_year
+        if _is_author_year_separator(tokens, index) and not joins_authors:
             parts.append(CitationPart(citation_tokens, is_citation=True))
             parts.append(CitationPart([token], is_citation=False))
             citation_tokens = []
+            citation_has_year = citation_has_year and token.text != ';'
             continue
         citation_tokens.append(token)
+        citation_has_year = (
+            citation_has_year or _is_year_at(tokens, index) or _is_year_letter_at(tokens, index)
+        )
     parts.append(CitationPart(citation_tokens, is_citation=True))
     merged: List[CitationPart] = []
     for part in parts:
@@ -190,10 +204,10 @@ def split_citation_tokens(tokens: Sequence[LayoutToken]) -> List[CitationPart]:
     inner = tokens[start:end]
     if not inner:
         return [CitationPart(list(tokens), is_citation=True)]
-    if _is_numbers_only(inner):
-        inner_parts: Iterable[CitationPart] = _iter_number_parts(inner)
-    elif _count_works(inner) >= 2:
-        inner_parts = _iter_author_year_parts(inner)
+    if _count_works(inner) >= 2:
+        inner_parts: Iterable[CitationPart] = _iter_author_year_parts(inner)
+    elif _is_numbers_only(inner):
+        inner_parts = _iter_number_parts(inner)
     else:
         inner_parts = [CitationPart(inner, is_citation=True)]
     return _merged_text_parts([
@@ -247,13 +261,12 @@ class ReferenceCitationLinker:
     def get_citations(
         self,
         citation: SemanticReferenceCitation,
-        preceding_text: str
-    ) -> List[SemanticContentWrapper]:
+        context: CitationContext
+    ) -> Tuple[List[SemanticContentWrapper], CitationContext]:
         """The callout as its citations, each linked where its evidence names one
-        reference, and the text between them."""
+        reference, and the text between them, with the context for a callout after it."""
         parts = split_citation_tokens(list(citation.merged_block.iter_all_tokens()))
-        names = get_names_before(preceding_text)
-        year = ''
+        names, year = context.names, context.year
         result: List[SemanticContentWrapper] = []
         for part in parts:
             block = LayoutBlock.for_tokens(part.tokens)
@@ -269,7 +282,7 @@ class ReferenceCitationLinker:
                 content_id = self._get_id_for_year_with_name(year[:4] + text, names)
             elif not content_id:
                 text = _get_text_without_pages(part.tokens)
-                own_names = get_capitalised_words(text)
+                own_names = get_capitalised_words(re.split(YEAR_PATTERN, text)[0])
                 if get_years(text) and not own_names:
                     content_id = self._get_id_for_year_with_name(text, names)
                 else:
@@ -280,7 +293,21 @@ class ReferenceCitationLinker:
                 layout_block=block,
                 target_content_id=content_id
             ))
-        return result
+        return result, CitationContext(names, year)
+
+
+def _continues_a_callout(content_list: Sequence[SemanticContentWrapper]) -> bool:
+    """Whether only separators lie between the next callout and a citation before it."""
+    if content_list and isinstance(content_list[-1], SemanticReferenceCitation):
+        return True
+    return (
+        len(content_list) >= 2
+        and isinstance(content_list[-2], SemanticReferenceCitation)
+        and all(
+            token in AUTHOR_YEAR_JOINERS
+            for token in get_tokenized_tokens(content_list[-1].get_text())
+        )
+    )
 
 
 def _preceding_text(content_list: Sequence[SemanticContentWrapper]) -> str:
@@ -295,9 +322,13 @@ def link_reference_citations(
 ):
     """Replaces each reference callout below the parent by its linked citations."""
     content_list: List[SemanticContentWrapper] = []
+    context = CitationContext([])
     for content in parent.mixed_content:
         if isinstance(content, SemanticReferenceCitation):
-            content_list.extend(linker.get_citations(content, _preceding_text(content_list)))
+            if not _continues_a_callout(content_list):
+                context = CitationContext(get_names_before(_preceding_text(content_list)))
+            citations, context = linker.get_citations(content, context)
+            content_list.extend(citations)
             continue
         if isinstance(content, SemanticMixedContentWrapper):
             link_reference_citations(content, linker)

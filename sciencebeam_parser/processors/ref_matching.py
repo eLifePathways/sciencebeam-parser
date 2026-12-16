@@ -42,9 +42,8 @@ def get_normalized_key_tokens(text: str):
 
 
 def get_normalized_word(text: str) -> str:
-    """The word in lower case without accents or punctuation, in any script."""
-    decomposed = unicodedata.normalize('NFKD', text.lower())
-    return re.sub(r'[\W_]', '', ''.join(c for c in decomposed if not unicodedata.combining(c)))
+    """The word in lower case without punctuation, in any script."""
+    return re.sub(r'[\W_]', '', unicodedata.normalize('NFC', text.lower()))
 
 
 def get_normalized_words(text: str) -> List[str]:
@@ -99,12 +98,11 @@ def _first_key_word(text: str) -> str:
 
 
 class PartialContentIdMatcher(ContentIdMatcher):
-    """The reference sharing most of the text's capitalised words, linking nothing on a
-    tie or without one.
+    """The reference whose authors, its text before its first year, share most of the
+    text's capitalised words, linking nothing on a tie or without one.
 
     A text giving a year links only to a reference holding that year. A tie goes to the
-    reference holding the year with its letter (`2010a`), then to the one holding the
-    names before its first year, where its authors are, then to the one led by the first
+    reference holding the year with its letter (`2010a`), then to the one led by the first
     name that any candidate's authors hold."""
 
     def __init__(self, text_by_content_id: Mapping[str, str]):
@@ -145,9 +143,8 @@ class PartialContentIdMatcher(ContentIdMatcher):
         ), '')
         return {
             content_id: (
-                len(names & self.key_tokens_by_content_id[content_id]),
-                len(year_tokens & self.key_tokens_by_content_id[content_id]),
                 len(names & self.author_tokens_by_content_id[content_id]),
+                len(year_tokens & self.key_tokens_by_content_id[content_id]),
                 int(bool(first_word) and first_word == self.first_word_by_content_id[content_id])
             )
             for content_id in candidate_ids
