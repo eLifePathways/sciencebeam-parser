@@ -12,6 +12,7 @@ a parser could be held to.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Dict, List, Optional, Sequence
@@ -152,16 +153,45 @@ def extract_affiliations(xml: bytes) -> List[str]:
     return [text for text in dict.fromkeys(texts) if text]
 
 
-def attempted_affiliation(predicted: str, gold_affiliations: Sequence[str]) -> Optional[str]:
-    """The gold affiliation a predicted one is most like, if it is like any of them."""
-    best = max(
-        gold_affiliations,
+def _words(text: str) -> List[str]:
+    """Its words and numbers, without a leading label such as `1` or `a`."""
+    return re.findall(r"[^\W_]+", text.lower())[_label_length(text):]
+
+
+def _label_length(text: str) -> int:
+    return 1 if re.match(r"\W*(\d+|[a-z])\b", text) else 0
+
+
+def _is_like(gold: str, predicted: str) -> bool:
+    return _affiliation_similarity(gold, predicted) >= LINK_SIMILARITY_THRESHOLD
+
+
+def attempted_affiliation(
+    predicted: str,
+    gold_affiliations: Sequence[str],
+    own_gold_affiliations: Sequence[str] = (),
+) -> Optional[str]:
+    """The gold affiliation a predicted one is an attempt at, if any: one with the same
+    words, the author's own first; else one of the author's own holding all its words;
+    else the one of the document it is most like."""
+    words = _words(predicted)
+    same = [
+        gold for gold in [*own_gold_affiliations, *gold_affiliations]
+        if words and _words(gold) == words
+    ]
+    if same:
+        return same[0]
+    within_own = [
+        gold for gold in own_gold_affiliations
+        if set(words) <= set(_words(gold)) and _is_like(gold, predicted)
+    ]
+    if within_own:
+        return within_own[0]
+    return max(
+        (gold for gold in gold_affiliations if _is_like(gold, predicted)),
         key=lambda gold: _affiliation_similarity(gold, predicted),
         default=None,
     )
-    if best is None or _affiliation_similarity(best, predicted) < LINK_SIMILARITY_THRESHOLD:
-        return None
-    return best
 
 
 def count_right_links(
@@ -171,7 +201,7 @@ def count_right_links(
 ) -> int:
     """How many of one author's gold affiliations one of its predicted affiliations is an
     attempt at, each counted once."""
-    attempted = {attempted_affiliation(text, gold_affiliations) for text in predicted}
+    attempted = {attempted_affiliation(text, gold_affiliations, gold) for text in predicted}
     return len(set(gold) & attempted)
 
 

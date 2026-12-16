@@ -231,6 +231,49 @@ class TestCountRightLinks:
             [INSTITUTE_1], [INSTITUTE_1, INSTITUTE_1 + "."], [INSTITUTE_1]
         ) == 1
 
+    def test_should_take_the_authors_own_where_two_affiliations_tie(self):
+        own = "Department of Research, Invented Institute of Research and Cardiology"
+        other = "Department of Cardiology, Invented Institute of Research and Cardiology"
+        assert count_right_links([own], [own], [other, own]) == 1
+
+    def test_should_take_the_authors_own_where_the_gold_adds_a_name_to_each_copy(self):
+        own = "Jo Smith (Institute of Invented Studies, University One. Email: jo@one.example)"
+        other = "Al Li (Institute of Invented Studies, University One. Email: al@one.example)"
+        assert count_right_links(
+            [own], ["Institute of Invented Studies, University One."], [other, own]
+        ) == 1
+
+    def test_should_take_the_part_of_the_authors_own_that_tells_it_apart(self):
+        own = "Professor of Invented Studies at University One, senior fellow at Lab Two"
+        other = "Junior fellow at Lab Two"
+        assert count_right_links([own], ["senior fellow at Lab Two"], [other, own]) == 1
+
+    def test_should_not_take_a_co_authors_affiliation_given_word_for_word(self):
+        own = "Graduate Programme in Invented Studies, Faculty of Invention, University One"
+        other = "Faculty of Invention, University One"
+        assert count_right_links([own], [other], [other, own]) == 0
+
+    def test_should_not_take_a_co_authors_affiliation_differing_only_in_a_number(self):
+        own = "Invented Hospital No. 1, City One"
+        other = "Invented Hospital No. 2, City One"
+        assert count_right_links([own], [other], [other, own]) == 0
+
+    def test_should_take_the_same_affiliation_under_another_label(self):
+        own = "4 Invented Institute, Department of Studies, City One"
+        other = "5 Invented Institute, Department of Studies, City One"
+        assert count_right_links(
+            [own], ["Invented Institute, Department of Studies, City One"], [other, own]
+        ) == 1
+
+    def test_should_not_take_a_sibling_department_of_the_same_institution(self):
+        own = "Department of Plastic Surgery, Invented Hospital, City One"
+        other = "Department of Endocrinology, Invented Hospital, City One"
+        assert count_right_links([own], [other], [other, own]) == 0
+
+    def test_should_not_take_a_fragment_of_the_authors_own(self):
+        own = "Institute of Invented Studies, University One, Street One, City One, Country One"
+        assert count_right_links([own], ["Country One"], [own]) == 0
+
     def test_should_not_depend_on_the_order_of_an_authors_affiliations(self):
         both = [INSTITUTE_1, INSTITUTE_2]
         assert count_right_links(both, [INSTITUTE_2, INSTITUTE_1], both) == 2
