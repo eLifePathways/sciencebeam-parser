@@ -42,8 +42,9 @@ request. A request waits only once its upload has arrived, so a slow upload
 holds no slot, and `max_queued` also bounds how many uploads wait on the
 service.
 
-A document that gets stuck converting cannot hold its slot indefinitely:
-`pdfalto.timeout_seconds` (120 as shipped) stops the conversion and fails the
-request.
+No single phase holds a slot indefinitely: `pdfalto.timeout_seconds` (120 as
+shipped) bounds extracting the PDF, and `wapiti.timeout_seconds` (20) bounds one
+tagging attempt, of which there are `wapiti.trial_count` (10). There is no limit
+on a document as a whole.
 
 The limit is per process. The service runs one process, so it is per instance.
