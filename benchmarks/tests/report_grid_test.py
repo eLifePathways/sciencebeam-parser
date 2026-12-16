@@ -212,6 +212,13 @@ class TestResolveMeasures:
         )
         assert measures == {"title": ["exact"], "abstract": []}
 
+    def test_should_reject_a_charted_field_left_without_any_method(self):
+        with pytest.raises(SelectionError, match="abstract"):
+            resolve_measures(
+                _labeled(_summary()), ["title", "abstract"],
+                Selection(methods=("exact",), charts=("abstract",)),
+            )
+
 
 class TestResolveCorpora:
     def test_should_default_to_the_primary_summary(self):
