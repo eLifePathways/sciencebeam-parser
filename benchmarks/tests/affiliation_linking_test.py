@@ -296,6 +296,13 @@ class TestCountLinks:
         counts = count_links([_author("", [INSTITUTE_1])], [_author("", [INSTITUTE_1])])
         assert counts == {"expected_count": 0, "predicted_count": 0, "true_positive": 0}
 
+    def test_should_count_a_gold_affiliation_linked_twice_to_one_author_once(self):
+        counts = count_links(
+            [_author("Jo Smith", [INSTITUTE_1, INSTITUTE_1])],
+            [_author("Jo Smith", [INSTITUTE_1])],
+        )
+        assert counts == {"expected_count": 1, "predicted_count": 1, "true_positive": 1}
+
 
 class TestScoreLinkedAffiliations:
     def test_should_name_the_field_type_and_method(self):

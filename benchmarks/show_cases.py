@@ -16,6 +16,7 @@ from sciencebeam_judge.parsing.xml import parse_xml
 
 from benchmarks.affiliation_linking import (
     AFFILIATION_LINKED_FIELD,
+    LINKED_SCORING_METHOD,
     extract_author_affiliations,
 )
 from benchmarks.judge_setup import prepare_judge
@@ -320,6 +321,8 @@ def run_show_cases(  # pylint: disable=too-many-arguments,too-many-positional-ar
     parser_url: Optional[str] = None,
 ) -> None:
     xml_mapping = prepare_judge()
+    if field == AFFILIATION_LINKED_FIELD:
+        method = LINKED_SCORING_METHOD
 
     label_a = _run_label(run_a)
     label_b = _run_label(run_b)
