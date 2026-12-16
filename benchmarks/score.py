@@ -521,12 +521,12 @@ def _field_rows(
             presence and presence["n_gold"] and is_split_worth_reporting([presence])
         )
         n_docs = presence["n"] if presence else n
+        if split and presence:
+            rows.append((field, field_type, f"gold {presence['n_gold']}", conditional))
         rows.append((
             field, field_type, f"all {n_docs}" if split else str(n_docs),
             aggregated if has_gold(presence) else [],
         ))
-        if split and presence:
-            rows.append((field, field_type, f"gold {presence['n_gold']}", conditional))
     return rows
 
 

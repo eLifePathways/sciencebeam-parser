@@ -5,9 +5,13 @@ from typing import Optional
 import pytest
 
 from benchmarks.report_grid import (
+    SCOPE_ALL,
+    SCOPE_GOLD,
+    SCOPE_HEADLINE,
     Selection,
     SelectionError,
     build_grid,
+    find_row,
     resolve_corpora,
     resolve_fields,
     resolve_measures,
@@ -59,13 +63,13 @@ class TestBuildGrid:
         )
         assert [row.docs_label for row in rows] == ["40"]
 
-    def test_should_add_a_gold_row_where_the_field_splits(self):
+    def test_should_put_the_gold_row_first_where_the_field_splits(self):
         rows = build_grid(
             _labeled(_summary()), ["abstract"], MEASURES, _f1, _gold_f1,
             lambda field: (40, 12),
         )
         assert [(row.scope, row.docs_label) for row in rows] == [
-            ("all", "all 40"), ("gold", "gold 12"),
+            ("gold", "gold 12"), ("all", "all 40"),
         ]
 
     def test_should_score_the_gold_row_with_the_gold_getter(self):
@@ -73,11 +77,35 @@ class TestBuildGrid:
             _labeled(_summary()), ["abstract"], MEASURES, _f1, _gold_f1,
             lambda field: (40, 12),
         )
-        assert (rows[0].values, rows[1].values) == ((0.25,), (0.3,))
+        assert (rows[0].values, rows[1].values) == ((0.3,), (0.25,))
 
     def test_should_scope_an_unsplit_row_as_all_so_a_chart_can_find_it(self):
         rows = build_grid(_labeled(_summary()), ["abstract"], MEASURES, _f1)
         assert (rows[0].scope, rows[0].split) == ("all", False)
+
+
+class TestFindRow:
+    def _rows(self, split: bool):
+        return build_grid(
+            _labeled(_summary()), ["abstract"], MEASURES, _f1, _gold_f1,
+            lambda field: (40, 12 if split else None),
+        )
+
+    def test_should_take_the_gold_row_as_the_headline_where_the_field_splits(self):
+        row = find_row(self._rows(split=True), "abstract", MEASURES["abstract"][0], SCOPE_HEADLINE)
+        assert row is not None and row.scope == SCOPE_GOLD
+
+    def test_should_take_the_one_row_as_the_headline_where_the_field_does_not_split(self):
+        row = find_row(self._rows(split=False), "abstract", MEASURES["abstract"][0], SCOPE_HEADLINE)
+        assert row is not None and row.scope == SCOPE_ALL
+
+    def test_should_take_the_one_row_for_gold_where_the_field_does_not_split(self):
+        row = find_row(self._rows(split=False), "abstract", MEASURES["abstract"][0], SCOPE_GOLD)
+        assert row is not None and row.scope == SCOPE_ALL
+
+    def test_should_take_the_all_row_where_asked_for_it(self):
+        row = find_row(self._rows(split=True), "abstract", MEASURES["abstract"][0], SCOPE_ALL)
+        assert row is not None and row.scope == SCOPE_ALL
 
 
 class TestResolveFields:

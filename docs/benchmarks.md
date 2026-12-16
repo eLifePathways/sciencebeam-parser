@@ -336,7 +336,8 @@ be resolved is an error saying which one; nothing is generated to satisfy a comp
 
 A **row** is a field, a scoring method and a scope. Omit `method` for every method the
 field carries, and `scope` for whichever rows it earns — `gold` exists only where some
-variant produced a value the gold has none of. `type` is **asserted, not selected**: a
+variant produced a value the gold has none of. A chart that names no scope draws the
+quoted figure: the `gold` row where the field has one, its only row otherwise. `type` is **asserted, not selected**: a
 summary gives a field exactly one scoring type, so naming it catches a run that re-typed
 the field instead of comparing across the change.
 
@@ -439,12 +440,7 @@ property of the publisher rather than of the document, and nothing in the PDF
 says which it is. A score over every document therefore mixes how well a field
 is extracted with how often a model abstains.
 
-The report keeps that combined figure and pairs it with a second row, in the
-Overall table and in each per-corpus table, for every field where some column
-produced a value the gold has none of. A `Docs` column says which documents each
-row covers — `all 222` against `gold 79` — so neither is read as the other. The
-`Overall` gold row is weighted by the gold documents it covers, so a corpus
-recording nothing for the field drops out of it; the combined row is unchanged.
+So the figure quoted for a field is the one over the documents whose gold records it: a value produced where the gold records nothing is not held against the parser. Where some column produced such a value, the report gives the combined figure over every document as a second row under it, in the Overall table and in each per-corpus table, and the collapsed "Produced where the gold records nothing" section says how many documents and values each column produced there. A `Docs` column says which documents each row covers — `gold 79` against `all 222` — so neither is taken for the other. The `Overall` gold row is weighted by the gold documents it covers, so a corpus recording nothing for the field drops out of it; the combined row is weighted by every document.
 
 A field a corpus records nothing for shows `—` rather than `0.000`, since there
 is nothing there to extract, and gets no second row.

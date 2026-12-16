@@ -660,14 +660,10 @@ class TestGoldSplitSection:
             ("wapiti", _split_summary(0.545, 0.750, _presence(40, 5, 3, 3))),
             ("current", _split_summary(0.429, 0.590, _presence(40, 5, 3, 3))),
         ])
-        assert (
-            "| acknowledgement (edit_sim, string) | all 40 | 0.545 | 0.429 | -0.116 |"
-            in report
-        )
-        assert (
-            "| acknowledgement (edit_sim, string) | gold 5 | 0.750 | 0.590 | -0.160 |"
-            in report
-        )
+        gold_row = "| acknowledgement (edit_sim, string) | gold 5 | 0.750 | 0.590 | -0.160 |"
+        all_row = "| acknowledgement (edit_sim, string) | all 40 | 0.545 | 0.429 | -0.116 |"
+        assert gold_row in report and all_row in report
+        assert report.index(gold_row) < report.index(all_row)
 
     def test_states_the_denominator_of_a_field_with_no_second_row(self):
         report = _render_comparison_report([

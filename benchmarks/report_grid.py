@@ -5,6 +5,8 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 SCOPE_ALL = "all"
 SCOPE_GOLD = "gold"
+# The row a figure is quoted from: the gold row where the field earned one, else its only row.
+SCOPE_HEADLINE = ""
 
 GetF1 = Callable[[dict, str, str], Optional[float]]
 ScopeFn = Callable[[str], Tuple[int, Optional[int]]]
@@ -51,10 +53,6 @@ def build_grid(
         n_docs, n_gold = scope_fn(field) if scope_fn else (0, None)
         split = n_gold is not None and get_gold_f1_fn is not None
         for method in field_measures.get(field, []):
-            rows.append(GridRow(
-                field, method, SCOPE_ALL, split, n_docs,
-                tuple(get_f1_fn(summary, field, method) for _, summary in labeled_summaries),
-            ))
             if split and get_gold_f1_fn is not None and n_gold is not None:
                 rows.append(GridRow(
                     field, method, SCOPE_GOLD, split, n_gold,
@@ -63,7 +61,24 @@ def build_grid(
                         for _, summary in labeled_summaries
                     ),
                 ))
+            rows.append(GridRow(
+                field, method, SCOPE_ALL, split, n_docs,
+                tuple(get_f1_fn(summary, field, method) for _, summary in labeled_summaries),
+            ))
     return rows
+
+
+def find_row(
+    rows: Sequence[GridRow], field: str, method: str, scope: str
+) -> Optional[GridRow]:
+    """The row a chart draws. Asked for the gold row or the headline, a table where the
+    field did not split gives its one row: no column produced a value where the gold has
+    none, so the two figures agree."""
+    candidates = [row for row in rows if row.field == field and row.method == method]
+    if scope == SCOPE_ALL:
+        return next((row for row in candidates if row.scope == SCOPE_ALL), None)
+    gold = next((row for row in candidates if row.scope == SCOPE_GOLD), None)
+    return gold or next((row for row in candidates if not row.split), None)
 
 
 @dataclass(frozen=True)
@@ -71,7 +86,7 @@ class ChartConfig:
     """One declared chart: the row it draws, and how it is presented."""
     field: str
     method: str
-    scope: str = SCOPE_ALL
+    scope: str = SCOPE_HEADLINE
     title: Optional[str] = None
     corpora: Optional[Tuple[str, ...]] = None
 

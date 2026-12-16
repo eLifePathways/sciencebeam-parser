@@ -912,8 +912,10 @@ class TestRenderReportGoldSplit:
             }},
             ["acknowledgement"], {"acknowledgement": "string"}, None,
         )
-        assert "| acknowledgement | string | all 40 | 0.429 |" in result
-        assert "| acknowledgement | string | gold 5 | 0.590 |" in result
+        gold_row = "| acknowledgement | string | gold 5 | 0.590 |"
+        all_row = "| acknowledgement | string | all 40 | 0.429 |"
+        assert gold_row in result and all_row in result
+        assert result.index(gold_row) < result.index(all_row)
 
     def test_should_not_pair_a_row_over_no_documents(self):
         result = _render_report(

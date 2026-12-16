@@ -17,9 +17,12 @@ from benchmarks.report_grid import (
     ChartConfig,
     ComputeChartConfig,
     FieldsChartConfig,
+    SCOPE_ALL,
+    SCOPE_GOLD,
     GridRow,
     Selection,
     SelectionError,
+    find_row,
 )
 
 # Validated as a set for adjacent marks in both colour-vision and normal-vision terms;
@@ -404,13 +407,10 @@ def chart_spec(
         corpus for corpus in common
         if chart.corpora is None or corpus in chart.corpora
     ]
-    key = (chart.field, chart.method, chart.scope)
-    overall = next(
-        (row for row in overall_rows if (row.field, row.method, row.scope) == key), None
-    )
+    overall = find_row(overall_rows, chart.field, chart.method, chart.scope)
     if overall is None:
         raise SelectionError(
-            f"Nothing to chart for {chart.field} ({chart.method}, {chart.scope})."
+            f"Nothing to chart for {chart.field} ({chart.method}, {chart.scope or 'headline'})."
             " A chart draws a row the tables show."
         )
     # A corpus subset that overlaps nothing is a chart with no bars rather than a
@@ -418,17 +418,14 @@ def chart_spec(
     if not corpora:
         return None
     per_corpus = [
-        next(
-            (
-                found for found in corpus_grids.get(corpus, [])
-                if (found.field, found.method, found.scope) == key
-            ),
-            None,
+        find_row(
+            corpus_grids.get(corpus, []), chart.field, chart.method,
+            SCOPE_ALL if chart.scope == SCOPE_ALL else SCOPE_GOLD,
         )
         for corpus in corpora
     ]
     return ChartSpec(
-        field=chart.field, method=chart.method, scope=chart.scope,
+        field=chart.field, method=chart.method, scope=overall.scope,
         n_docs=overall.n_docs, corpora=tuple(corpora), series=tuple(labels),
         values=tuple(
             tuple(found.values[index] if found else None for found in per_corpus)
@@ -619,7 +616,7 @@ def fields_chart_specs(
     """
     found = [_overall_row(overall_rows, key) for key in chart.rows]
     missing = [
-        f"{field} ({method}, {scope})"
+        f"{field} ({method}, {scope or 'headline'})"
         for (field, method, scope), row in zip(chart.rows, found) if row is None
     ]
     if missing:
@@ -652,9 +649,8 @@ def _chart_name(chart: FieldsChartConfig) -> str:
 
 
 def _overall_row(rows: Sequence[GridRow], key) -> Optional[GridRow]:
-    return next(
-        (row for row in rows if (row.field, row.method, row.scope) == key), None
-    )
+    field, method, scope = key
+    return find_row(rows, field, method, scope)
 
 
 def _fields_chart_group(chart: FieldsChartConfig, row: GridRow) -> str:
