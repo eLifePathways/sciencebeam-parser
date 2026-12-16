@@ -2,12 +2,21 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from sciencebeam_parser.external.pdfalto.wrapper import (
     PDFALTO_VERSION,
     PdfAltoWrapper,
     get_annotation_xml_path,
     get_default_pdfalto_binary_path
 )
+from sciencebeam_parser.utils.background_process import ChildProcessTimeoutError
+
+
+def _write_fake_binary(path: Path, script: str) -> str:
+    path.write_text(f'#!/bin/sh\n{script}\n', encoding='utf-8')
+    path.chmod(0o755)
+    return str(path)
 
 
 class TestGetDefaultPdfaltoBinaryPath:
@@ -47,3 +56,31 @@ class TestGetAnnotationXmlPath:
 
     def test_should_append_to_another_extension(self):
         assert get_annotation_xml_path('/tmp/temp.lxml') == '/tmp/temp.lxml_annot.xml'
+
+
+class TestPdfAltoWrapperTimeout:
+    def test_should_stop_a_conversion_that_outlasts_the_timeout(self, tmp_path: Path):
+        binary_path = _write_fake_binary(tmp_path / 'pdfalto', 'exec sleep 30')
+        wrapper = PdfAltoWrapper(binary_path, timeout_seconds=0.1)
+        with pytest.raises(ChildProcessTimeoutError):
+            wrapper.convert_pdf_to_pdfalto_xml(
+                str(tmp_path / 'in.pdf'), str(tmp_path / 'out.lxml')
+            )
+
+    def test_should_leave_a_conversion_within_the_timeout_alone(self, tmp_path: Path):
+        output_path = tmp_path / 'out.lxml'
+        binary_path = _write_fake_binary(
+            tmp_path / 'pdfalto', f'echo done > "{output_path}"'
+        )
+        wrapper = PdfAltoWrapper(binary_path, timeout_seconds=30)
+        wrapper.convert_pdf_to_pdfalto_xml(str(tmp_path / 'in.pdf'), str(output_path))
+        assert output_path.exists()
+
+    def test_should_not_time_out_without_a_timeout(self, tmp_path: Path):
+        output_path = tmp_path / 'out.lxml'
+        binary_path = _write_fake_binary(
+            tmp_path / 'pdfalto', f'sleep 0.2 && echo done > "{output_path}"'
+        )
+        wrapper = PdfAltoWrapper(binary_path, timeout_seconds=None)
+        wrapper.convert_pdf_to_pdfalto_xml(str(tmp_path / 'in.pdf'), str(output_path))
+        assert output_path.exists()

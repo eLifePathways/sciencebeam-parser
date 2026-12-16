@@ -21,6 +21,7 @@ from sciencebeam_parser.app.profiles import (
 )
 from sciencebeam_parser.config.config import AppConfig, get_download_dir
 from sciencebeam_parser.external.pdfalto.wrapper import (
+    DEFAULT_PDFALTO_TIMEOUT_SECONDS,
     PdfAltoWrapper,
     get_annotation_xml_path,
     get_default_pdfalto_binary_path
@@ -243,7 +244,10 @@ class ScienceBeamBaseParser:
         self.pdfalto_wrapper = PdfAltoWrapper(
             download_with_zip_path_support(self.download_manager, configured_pdfalto_path)
             if configured_pdfalto_path
-            else get_default_pdfalto_binary_path()
+            else get_default_pdfalto_binary_path(),
+            timeout_seconds=config['pdfalto'].get(
+                'timeout_seconds', DEFAULT_PDFALTO_TIMEOUT_SECONDS
+            )
         )
         self.pdfalto_wrapper.ensure_executable()
         self.app_context = AppContext(
