@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from io import BytesIO
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Set
 
 from lxml import etree
 
@@ -153,13 +153,12 @@ def extract_affiliations(xml: bytes) -> List[str]:
     return [text for text in dict.fromkeys(texts) if text]
 
 
-def _words(text: str) -> List[str]:
-    """Its words and numbers, without a leading label such as `1` or `a`."""
-    return re.findall(r"[^\W_]+", text.lower())[_label_length(text):]
+def _words_and_numbers(text: str) -> List[str]:
+    return re.findall(r"[^\W_]+", text.lower())
 
 
-def _label_length(text: str) -> int:
-    return 1 if re.match(r"\W*(\d+|[a-z])\b", text) else 0
+def _words(text: str) -> Set[str]:
+    return set(re.findall(r"[^\W\d_]+", text.lower()))
 
 
 def _is_like(gold: str, predicted: str) -> bool:
@@ -172,21 +171,21 @@ def attempted_affiliation(
     own_gold_affiliations: Sequence[str] = (),
 ) -> Optional[str]:
     """The gold affiliation a predicted one is an attempt at, if any: one with the same
-    words, the author's own first; else one of the author's own holding all its words;
-    else the one of the document it is most like."""
-    words = _words(predicted)
+    words and numbers, the author's own first; else the author's own most like it of those
+    holding all its words; else the one of the document it is most like."""
+    tokens = _words_and_numbers(predicted)
     same = [
         gold for gold in [*own_gold_affiliations, *gold_affiliations]
-        if words and _words(gold) == words
+        if tokens and _words_and_numbers(gold) == tokens
     ]
     if same:
         return same[0]
     within_own = [
-        gold for gold in own_gold_affiliations
-        if set(words) <= set(_words(gold)) and _is_like(gold, predicted)
+        gold for gold in sorted(own_gold_affiliations)
+        if _words(predicted) <= _words(gold) and _is_like(gold, predicted)
     ]
     if within_own:
-        return within_own[0]
+        return max(within_own, key=lambda gold: _affiliation_similarity(gold, predicted))
     return max(
         (gold for gold in gold_affiliations if _is_like(gold, predicted)),
         key=lambda gold: _affiliation_similarity(gold, predicted),

@@ -258,6 +258,11 @@ class TestCountRightLinks:
         other = "Invented Hospital No. 2, City One"
         assert count_right_links([own], [other], [other, own]) == 0
 
+    def test_should_not_take_a_co_authors_affiliation_differing_only_in_a_leading_number(self):
+        own = "12 Invented Road, Invented Institute, City One"
+        other = "14 Invented Road, Invented Institute, City One"
+        assert count_right_links([own], [other], [other, own]) == 0
+
     def test_should_take_the_same_affiliation_under_another_label(self):
         own = "4 Invented Institute, Department of Studies, City One"
         other = "5 Invented Institute, Department of Studies, City One"
@@ -273,6 +278,14 @@ class TestCountRightLinks:
     def test_should_not_take_a_fragment_of_the_authors_own(self):
         own = "Institute of Invented Studies, University One, Street One, City One, Country One"
         assert count_right_links([own], ["Country One"], [own]) == 0
+
+    def test_should_not_depend_on_the_order_of_an_authors_affiliations_holding_its_words(self):
+        alpha = "Department of Alpha, University One, City One"
+        beta = "Department of Beta, University One, City One"
+        predicted = ["Department of Alpha University One", "University One, City One"]
+        assert count_right_links([alpha, beta], predicted, [alpha, beta]) == count_right_links(
+            [beta, alpha], predicted, [beta, alpha]
+        )
 
     def test_should_not_depend_on_the_order_of_an_authors_affiliations(self):
         both = [INSTITUTE_1, INSTITUTE_2]
