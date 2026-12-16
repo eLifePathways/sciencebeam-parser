@@ -93,12 +93,19 @@ def _iter_pair_scores(
     pairing: Mapping[int, int],
     score_fn: Callable[[List[str], List[str]], Dict[str, Dict[str, Any]]],
 ) -> Iterator[Dict[str, Dict[str, Any]]]:
+    if not any(_as_values(value) for value in expected):
+        return
     for index, expected_value in enumerate(expected):
         expected_values = _as_values(expected_value)
         if not expected_values:
             continue
         partner = pairing.get(index)
         yield score_fn(expected_values, _as_values(actual[partner]) if partner is not None else [])
+    paired = set(pairing.values())
+    for index, actual_value in enumerate(actual):
+        actual_values = _as_values(actual_value)
+        if index not in paired and actual_values:
+            yield score_fn([], actual_values)
 
 
 def score_paired_values(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -109,7 +116,9 @@ def score_paired_values(  # pylint: disable=too-many-arguments,too-many-position
     measures: Optional[List[str]] = None,
     include_values: bool = False,
 ) -> Dict[str, Dict[str, Any]]:
-    """The scores of each gold value against its partner's, added up per method."""
+    """The scores of each gold value against its partner's, and of each value of a predicted
+    item without a partner as wrong, added up per method. Nothing where no gold item has a
+    value: the gold then cannot say what is wrong."""
     def score_fn(expected_values: List[str], actual_values: List[str]):
         return scoring_type.score(
             expected_values, actual_values, include_values=include_values, measures=measures

@@ -59,7 +59,7 @@ class TestExtractFieldValues:
             encoding="utf-8",
         )
         assert _extract_field_values(xml_path, "affiliation_linked", {}) == [
-            "smith j: Institute 1 | jones: (none)"
+            "Jo Smith: Institute 1 | Jones: (none)"
         ]
 
     def test_should_return_no_value_for_a_document_without_authors(self, tmp_path: Path):

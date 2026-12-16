@@ -79,7 +79,7 @@ def _load_doc_score(score_path: Path, field: str, method: str) -> Optional[float
 def _linked_affiliations_text(xml: bytes) -> Optional[str]:
     """Each author with the affiliations linked to them, named as they are paired."""
     return " | ".join(
-        f"{author.surname or '(no name)'} {author.given_initial}".strip()
+        (author.name or "(no name)")
         + ": " + ("; ".join(author.affiliations) or "(none)")
         for author in extract_author_affiliations(xml)
     ) or None

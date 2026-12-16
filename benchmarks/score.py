@@ -21,6 +21,7 @@ from sciencebeam_judge.parsing.xml import parse_xml
 
 from benchmarks.affiliation_linking import (
     AFFILIATION_LINKED_FIELD,
+    LINKED_SCORING_METHOD,
     LINKED_SCORING_TYPE,
     score_linked_affiliations,
 )
@@ -110,7 +111,7 @@ def _score_pair(  # pylint: disable=too-many-arguments,too-many-positional-argum
             measures=measures,
         ))
     if AFFILIATION_LINKED_FIELD in field_names:
-        doc_scores += score_linked_affiliations(gold_xml, pred_xml, measures)
+        doc_scores += score_linked_affiliations(gold_xml, pred_xml)
     return doc_scores
 
 
@@ -130,7 +131,10 @@ def _build_field_measures(
     per_field: Dict[str, dict],
 ) -> Dict[str, List[str]]:
     return {
-        f: per_field.get(f, {}).get("methods", default_methods)
+        f: (
+            [LINKED_SCORING_METHOD] if f == AFFILIATION_LINKED_FIELD
+            else per_field.get(f, {}).get("methods", default_methods)
+        )
         for f in field_names
     }
 

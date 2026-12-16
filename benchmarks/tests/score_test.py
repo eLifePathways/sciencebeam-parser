@@ -813,8 +813,8 @@ class TestScoreLinkedAffiliationField:
         assert set(fields) == {"title", "affiliation_linked"}
         assert fields["title"]["levenshtein"]["true_positive"] == 1
         assert fields["affiliation_linked"]["scoring_type"] == "linked"
-        assert fields["affiliation_linked"]["levenshtein"]["true_positive"] == 1
-        assert fields["affiliation_linked"]["levenshtein"]["f1"] == 1.0
+        assert fields["affiliation_linked"]["exact"]["true_positive"] == 1
+        assert fields["affiliation_linked"]["exact"]["f1"] == 1.0
 
     def test_should_report_the_linked_field_over_the_documents_with_an_explicit_link(
         self, tmp_path: Path
@@ -843,12 +843,11 @@ class TestScoreLinkedAffiliationField:
         assert corpus["gold_presence"]["affiliation_linked"] == {
             "n": 2, "n_gold": 1, "no_gold_docs": 0, "no_gold_values": 0,
         }
-        for method in ("levenshtein", "edit_sim"):
-            assert _f1_from_aggregated(
-                corpus["aggregated"], "affiliation_linked", "linked", method
-            ) == 1.0
+        assert _f1_from_aggregated(
+            corpus["aggregated"], "affiliation_linked", "linked", "exact"
+        ) == 1.0
         report = (run_dir / "report.md").read_text()
-        assert "| affiliation_linked | linked | 2 | 1.000 | 1.000 |" in report
+        assert "| affiliation_linked | linked | 2 | 1.000 | — | — |" in report
 
 
 class TestCoverageNote:

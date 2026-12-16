@@ -1,108 +1,68 @@
-"""Whether an affiliation is attached to the author it belongs to.
+"""Whether each affiliation is linked to the author it belongs to.
 
-`affiliation_text` compares a document's affiliations as one flat list, so it says how
-well they were extracted and nothing about whose they are: every affiliation attached to
-the wrong author scores the same as every one attached to the right author. This pairs
-each gold author with a predicted author and compares the affiliations attached to each,
-one author-affiliation link at a time.
+Authors are paired one to one on their full name, as `pair_by` pairs references. A
+predicted affiliation is taken as an attempt at the gold affiliation of the document it is
+most like, and a link is right where that gold affiliation is linked to the gold author
+paired with the predicted one. How well the text was extracted is `affiliation_text`'s
+business, not this field's.
 
-It follows GROBID's `affiliation_linked` (`EndToEndEvaluation.evaluateLinkedAffiliations`):
-authors are paired by normalised surname, with the forename initial as the tie-break, and
-only an author whose gold link is explicit is scored. A gold that encodes the link by
-position alone (no `xref/@rid`, no nested `aff`) says nothing a parser could be held to,
-so such an author is left out rather than counted as missed.
-
-It differs from GROBID in three places:
-
-- A predicted author paired with a gold author who is out of scope is left out as well.
-  GROBID pairs only the gold authors it scores, so the counterpart of an unscored author
-  stays unpaired and its affiliations become false positives, which on a gold that has
-  not been completed by hand turns every document without explicit links into nothing
-  but false positives.
-- A predicted author without a name is not a claim about anyone, see
-  `_counts_as_wrong_links`.
-- An affiliation is compared by the benchmark's own scoring methods, on the raw
-  affiliation text where the prediction has it, rather than by GROBID's four variants
-  with their substring fallback. That fallback is there because GROBID compares a
-  structured `orgName` with a gold that also holds the address.
+Only an author whose gold link is explicit is scored: an `xref` to the affiliation, or an
+`aff` nested in the `contrib`. A gold that encodes the link by position alone says nothing
+a parser could be held to.
 """
 from __future__ import annotations
 
-import unicodedata
 from dataclasses import dataclass, field
 from io import BytesIO
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
+from typing import Dict, List, Optional, Sequence
 
 from lxml import etree
 
-from sciencebeam_judge.evaluation.normalization import (
-    normalize_whitespace,
-    strip_punctuation_and_whitespace,
-)
-from sciencebeam_judge.evaluation.scoring_methods.scoring_methods import (
-    ScoringMethod,
-    get_scoring_methods,
-)
 from sciencebeam_judge.parsing.xml import parse_ignore_namespace
-from sciencebeam_judge.parsing.xpath.jats_xpath_functions import fn_jats_authors
-from sciencebeam_judge.parsing.xpath.tei_xpath_functions import fn_tei_authors
-from sciencebeam_utils.utils.xml import get_text_content
+from sciencebeam_judge.parsing.xpath.jats_xpath_functions import (
+    fn_jats_authors,
+    fn_jats_full_name,
+)
+from sciencebeam_judge.parsing.xpath.tei_xpath_functions import (
+    fn_tei_authors,
+    fn_tei_full_name,
+)
+from sciencebeam_judge.utils.xml import get_normalized_text_content
+
+from benchmarks.affiliation_xpath import jats_aff_raw_text, tei_aff_raw_text
+from benchmarks.paired_scoring import pair_one_to_one
+from benchmarks.token_set_scoring import TOKEN_SET_EDIT_SIM_SCORING_METHOD
 
 AFFILIATION_LINKED_FIELD = "affiliation_linked"
 # Not one of the judge's scoring types: the field is not a value or a list of them.
 LINKED_SCORING_TYPE = "linked"
+LINKED_SCORING_METHOD = "exact"
+
+# Low enough to take an affiliation the gold rebuilt from a database, translated or cut
+# down to its institution; high enough to leave out text that is no affiliation at all.
+LINK_SIMILARITY_THRESHOLD = 0.3
 
 TEI_ROOT_TAG = "TEI"
 
-# The gold and the predicted affiliations of one scored author. Either may be empty.
-T_AffiliationPair = Tuple[List[str], List[str]]
+_token_set_similarity = TOKEN_SET_EDIT_SIM_SCORING_METHOD.wrap_with_preprocessing(
+    TOKEN_SET_EDIT_SIM_SCORING_METHOD.scoring_fn
+)
+
+
+def _affiliation_similarity(gold: str, predicted: str) -> float:
+    """Case ignored, as `affiliation_text` ignores it."""
+    return _token_set_similarity(gold.lower(), predicted.lower())
 
 
 @dataclass
 class AuthorAffiliations:
-    """An author reduced to what pairs them with another, and the affiliations linked
-    to them. `surname` is empty for a collaboration and for an entry that is not an
-    author at all."""
-    surname: str
-    given_initial: str
+    """`name` is empty for a collaboration and for an entry that is not an author."""
+    name: str
     affiliations: List[str] = field(default_factory=list)
 
 
-def _normalize_name(name: str) -> str:
-    """Accents folded too: a PDF often spells one as a letter and a combining mark,
-    where the publisher's XML has the single character."""
-    folded = "".join(
-        char for char in unicodedata.normalize("NFKD", name)
-        if not unicodedata.combining(char)
-    )
-    return strip_punctuation_and_whitespace(folded).lower()
-
-
-def _text(node: etree.ElementBase) -> str:
-    """A label is how the document points at the affiliation, not part of it, and a
-    gold that records one would otherwise differ from a prediction that does not."""
-    return normalize_whitespace(
-        get_text_content(node, exclude=node.xpath(".//label"))
-    ).strip()
-
-
-def _first_text(node: etree.ElementBase, xpaths: Sequence[str]) -> str:
-    for xpath in xpaths:
-        for child in node.xpath(xpath):
-            return _text(child)
-    return ""
-
-
-def _author(
-    surname: str,
-    given_name: str,
-    affiliations: List[str],
-) -> AuthorAffiliations:
-    return AuthorAffiliations(
-        surname=_normalize_name(surname),
-        given_initial=_normalize_name(given_name)[:1],
-        affiliations=[affiliation for affiliation in affiliations if affiliation],
-    )
+def _first(values: Sequence[str]) -> str:
+    return (values[0] if values else "") or ""
 
 
 def _jats_affiliation_nodes(
@@ -122,190 +82,159 @@ def _jats_affiliation_nodes(
 def _jats_authors(root: etree.ElementBase) -> List[AuthorAffiliations]:
     aff_by_id = {aff.get("id"): aff for aff in root.xpath("front//aff[@id]")}
     return [
-        _author(
-            surname=_first_text(contrib, ("name/surname", "string-name/surname")),
-            given_name=_first_text(
-                contrib, ("name/given-names", "string-name/given-names")
-            ),
+        AuthorAffiliations(
+            name=_first(fn_jats_full_name(None, [contrib])),
             affiliations=[
-                _text(aff) for aff in _jats_affiliation_nodes(contrib, aff_by_id)
+                text
+                for text in (
+                    jats_aff_raw_text(aff) for aff in _jats_affiliation_nodes(contrib, aff_by_id)
+                )
+                if text
             ],
         )
         for contrib in fn_jats_authors(None, [root])
     ]
 
 
+def _jats_front_affiliations(root: etree.ElementBase) -> List[str]:
+    return [jats_aff_raw_text(aff) for aff in root.xpath("front//aff")]
+
+
 def _tei_affiliation_text(affiliation: etree.ElementBase) -> str:
-    """The raw text where the parser was asked for it, which is what a gold affiliation
-    is. Otherwise the fields it was parsed into, which is less than the gold holds."""
-    raw_affiliations = affiliation.xpath('note[@type="raw_affiliation"]')
-    return " ".join(
-        _text(node)
-        for node in raw_affiliations or affiliation.xpath("orgName | address/*")
+    """The raw string where the parser was asked for it, otherwise its parsed fields."""
+    return tei_aff_raw_text(affiliation) or " ".join(
+        get_normalized_text_content(node) for node in affiliation.xpath("orgName | address/*")
     )
 
 
 def _tei_authors(root: etree.ElementBase) -> List[AuthorAffiliations]:
     return [
-        _author(
-            surname=_first_text(author, ("persName/surname",)),
-            given_name=_first_text(
-                author, ('persName/forename[@type="first"]', "persName/forename")
-            ),
+        AuthorAffiliations(
+            name=_first(fn_tei_full_name(None, [author])),
             affiliations=[
-                _tei_affiliation_text(affiliation)
-                for affiliation in author.xpath("affiliation")
-                # GROBID writes a collaboration as the affiliation of its members.
-                if not affiliation.xpath('orgName[@type="collaboration"]')
+                text
+                for text in (
+                    _tei_affiliation_text(affiliation)
+                    for affiliation in author.xpath("affiliation")
+                    # GROBID writes a collaboration as the affiliation of its members.
+                    if not affiliation.xpath('orgName[@type="collaboration"]')
+                )
+                if text
             ],
         )
         for author in fn_tei_authors(None, [root])
     ]
 
 
+def _parse(xml: bytes) -> etree.ElementBase:
+    return parse_ignore_namespace(BytesIO(xml))
+
+
+def _is_tei(root: etree.ElementBase) -> bool:
+    return root.tag == TEI_ROOT_TAG
+
+
 def extract_author_affiliations(xml: bytes) -> List[AuthorAffiliations]:
-    """The authors of a document, each with the affiliations linked to them. Reads the
-    authors the judge reads for `author_full_names`, from TEI or from JATS."""
-    root = parse_ignore_namespace(BytesIO(xml))
-    if root.tag == TEI_ROOT_TAG:  # pylint: disable=no-member
-        return _tei_authors(root)
-    return _jats_authors(root)
+    """The authors `author_full_names` takes, from TEI or JATS, each with its affiliations."""
+    root = _parse(xml)
+    return _tei_authors(root) if _is_tei(root) else _jats_authors(root)
 
 
-def _find_predicted_author(
-    gold: AuthorAffiliations,
-    predicted_authors: Sequence[AuthorAffiliations],
-    consumed: Set[int],
-) -> Optional[int]:
-    """The first predicted author nobody was paired with yet that has the surname,
-    preferring one whose forename initial matches where several share it."""
-    first_surname_match: Optional[int] = None
-    for index, candidate in enumerate(predicted_authors):
-        if index in consumed or candidate.surname != gold.surname:
-            continue
-        if gold.given_initial and candidate.given_initial == gold.given_initial:
-            return index
-        if first_surname_match is None:
-            first_surname_match = index
-    return first_surname_match
+def extract_affiliations(xml: bytes) -> List[str]:
+    """Every affiliation of the document, linked to an author or not."""
+    root = _parse(xml)
+    if _is_tei(root):
+        texts = [text for author in _tei_authors(root) for text in author.affiliations]
+    else:
+        texts = [
+            text for author in _jats_authors(root) for text in author.affiliations
+        ] + _jats_front_affiliations(root)
+    return [text for text in dict.fromkeys(texts) if text]
 
 
-def _counts_as_wrong_links(predicted: AuthorAffiliations) -> bool:
-    """Whether the affiliations of a predicted author that no gold author was paired
-    with are links the parser got wrong.
+def attempted_affiliation(predicted: str, gold_affiliations: Sequence[str]) -> Optional[str]:
+    """The gold affiliation a predicted one is most like, if it is like any of them."""
+    best = max(
+        gold_affiliations,
+        key=lambda gold: _affiliation_similarity(gold, predicted),
+        default=None,
+    )
+    if best is None or _affiliation_similarity(best, predicted) < LINK_SIMILARITY_THRESHOLD:
+        return None
+    return best
 
-    A named author the gold does not have is a claim about whose affiliations these
-    are, and a wrong one. An entry without a name claims nothing: it is where a parser
-    leaves the affiliations it could not attach (the dummy author here, an empty
-    `<author>` in GROBID), and the links it did not make are already counted as missed.
-    """
-    return bool(predicted.surname)
+
+def count_right_links(
+    gold: Sequence[str],
+    predicted: Sequence[str],
+    gold_affiliations: Sequence[str],
+) -> int:
+    """How many of one author's gold affiliations one of its predicted affiliations is an
+    attempt at, each counted once."""
+    attempted = {attempted_affiliation(text, gold_affiliations) for text in predicted}
+    return len(set(gold) & attempted)
 
 
-def iter_affiliation_pairs(
+def count_links(
     gold_authors: Sequence[AuthorAffiliations],
     predicted_authors: Sequence[AuthorAffiliations],
-) -> Iterator[T_AffiliationPair]:
-    """The gold and predicted affiliations of each author that is scored."""
-    consumed: Set[int] = set()
-    for gold in gold_authors:
-        if not gold.surname:
-            continue
-        index = _find_predicted_author(gold, predicted_authors, consumed)
-        if index is not None:
-            consumed.add(index)
-        if not gold.affiliations:
-            # Out of scope. Paired all the same, so that its counterpart is neither
-            # scored against nothing nor left for another gold author to take.
-            continue
-        yield (
-            gold.affiliations,
-            predicted_authors[index].affiliations if index is not None else [],
-        )
-    for index, predicted in enumerate(predicted_authors):
-        if index in consumed or not predicted.affiliations:
-            continue
-        if _counts_as_wrong_links(predicted):
-            yield [], predicted.affiliations
-
-
-def _matched_similarities(
-    gold_affiliations: Sequence[str],
-    predicted_affiliations: Sequence[str],
-    similarity: Callable[[str, str], float],
-) -> List[float]:
-    """The similarity of each affiliation matched one to one, most similar first, so
-    that the order an author's affiliations are listed in does not matter."""
-    candidates = sorted(
-        (
-            (similarity(gold, predicted), gold_index, predicted_index)
-            for gold_index, gold in enumerate(gold_affiliations)
-            for predicted_index, predicted in enumerate(predicted_affiliations)
-        ),
-        key=lambda candidate: -candidate[0],
+    gold_affiliations: Optional[Sequence[str]] = None,
+) -> Dict[str, int]:
+    """Right, wrong and missed links of one document. A document whose gold links no
+    author explicitly has nothing to score, in either direction."""
+    gold = [author for author in gold_authors if author.name]
+    predicted = [author for author in predicted_authors if author.name]
+    counts = {"expected_count": 0, "predicted_count": 0, "true_positive": 0}
+    if not any(author.affiliations for author in gold):
+        return counts
+    if gold_affiliations is None:
+        gold_affiliations = list(dict.fromkeys(
+            text for author in gold for text in author.affiliations
+        ))
+    pairing = pair_one_to_one(
+        [author.name for author in gold], [author.name for author in predicted]
     )
-    used_gold: Set[int] = set()
-    used_predicted: Set[int] = set()
-    similarities: List[float] = []
-    for score, gold_index, predicted_index in candidates:
-        if gold_index in used_gold or predicted_index in used_predicted:
+    for gold_index, gold_author in enumerate(gold):
+        if not gold_author.affiliations:
             continue
-        used_gold.add(gold_index)
-        used_predicted.add(predicted_index)
-        similarities.append(score)
-    return similarities
-
-
-def _match_score(
-    pairs: Sequence[T_AffiliationPair],
-    scoring_method: ScoringMethod,
-) -> Dict[str, Any]:
-    """One document's links, in the counts the judge sums a field's documents by."""
-    similarity = scoring_method.wrap_with_preprocessing(scoring_method.scoring_fn)
-    n_expected = 0
-    n_predicted = 0
-    n_matched = 0
-    similarity_sum = 0.0
-    for gold_affiliations, predicted_affiliations in pairs:
-        similarities = _matched_similarities(
-            gold_affiliations, predicted_affiliations, similarity
+        partner = pairing.get(gold_index)
+        predicted_affiliations = (
+            predicted[partner].affiliations if partner is not None else []
         )
-        n_expected += len(gold_affiliations)
-        n_predicted += len(predicted_affiliations)
-        n_matched += sum(1 for score in similarities if score >= scoring_method.threshold)
-        similarity_sum += sum(similarities)
-    if scoring_method.continuous:
-        return {
-            "sim_sum": similarity_sum,
-            "expected_count": n_expected,
-            "predicted_count": n_predicted,
-        }
-    return {
-        "expected_something": n_expected > 0,
-        "actual_something": n_predicted > 0,
-        "true_positive": n_matched,
-        "false_positive": n_predicted - n_matched,
-        "false_negative": n_expected - n_matched,
-        "true_negative": 0,
-    }
+        counts["expected_count"] += len(gold_author.affiliations)
+        counts["predicted_count"] += len(predicted_affiliations)
+        counts["true_positive"] += count_right_links(
+            gold_author.affiliations, predicted_affiliations, gold_affiliations
+        )
+    paired = set(pairing.values())
+    counts["predicted_count"] += sum(
+        len(author.affiliations)
+        for index, author in enumerate(predicted)
+        if index not in paired
+    )
+    return counts
 
 
-def score_linked_affiliations(
-    gold_xml: bytes,
-    predicted_xml: bytes,
-    measures: Sequence[str],
-) -> List[dict]:
-    """One document's score per method, shaped like the judge's own field scores."""
-    pairs = list(iter_affiliation_pairs(
+def score_linked_affiliations(gold_xml: bytes, predicted_xml: bytes) -> List[dict]:
+    """One document's score, shaped like the judge's own field scores."""
+    counts = count_links(
         extract_author_affiliations(gold_xml),
         extract_author_affiliations(predicted_xml),
-    ))
-    return [
-        {
-            "field_name": AFFILIATION_LINKED_FIELD,
-            "scoring_type": LINKED_SCORING_TYPE,
-            "scoring_method": scoring_method.name,
-            "match_score": _match_score(pairs, scoring_method),
-        }
-        for scoring_method in get_scoring_methods(list(measures))
-    ]
+        extract_affiliations(gold_xml),
+    )
+    true_positive = counts["true_positive"]
+    return [{
+        "field_name": AFFILIATION_LINKED_FIELD,
+        "scoring_type": LINKED_SCORING_TYPE,
+        "scoring_method": LINKED_SCORING_METHOD,
+        "match_score": {
+            "expected_count": counts["expected_count"],
+            "predicted_count": counts["predicted_count"],
+            "expected_something": counts["expected_count"] > 0,
+            "actual_something": counts["predicted_count"] > 0,
+            "true_positive": true_positive,
+            "false_positive": counts["predicted_count"] - true_positive,
+            "false_negative": counts["expected_count"] - true_positive,
+            "true_negative": 0,
+        },
+    }]

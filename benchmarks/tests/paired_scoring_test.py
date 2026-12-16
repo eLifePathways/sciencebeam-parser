@@ -89,6 +89,36 @@ class TestIterScorePairedFields:
         )
         assert counts["fpage"] == (0, 0, 1)
 
+    def test_should_count_the_value_of_a_predicted_reference_without_a_partner_as_wrong(self):
+        counts = _counts(
+            {"text": [TIDAL], "fpage": ["1"]},
+            {"text": [TIDAL, WADERS], "fpage": ["1", "5"]},
+        )
+        assert counts["fpage"] == (1, 1, 0)
+
+    def test_should_not_count_a_predicted_reference_without_a_partner_or_a_value(self):
+        counts = _counts(
+            {"text": [TIDAL], "fpage": ["1"]},
+            {"text": [TIDAL, WADERS], "fpage": ["1", ""]},
+        )
+        assert counts["fpage"] == (1, 0, 0)
+
+    def test_should_not_count_extra_references_where_no_gold_reference_gives_a_value(self):
+        counts = _counts(
+            {"text": [TIDAL], "fpage": [""]},
+            {"text": [TIDAL, WADERS], "fpage": ["1", "5"]},
+        )
+        assert counts["fpage"] == (0, 0, 0)
+
+    def test_should_count_every_item_of_an_extra_list_value_as_wrong(self):
+        counts = _counts(
+            {"text": [TIDAL], "surnames": [{"items": ["Quill"]}]},
+            {"text": [TIDAL, WADERS],
+             "surnames": [{"items": ["Quill"]}, {"items": ["Mossgrove", "Lantern"]}]},
+            field_types={"surnames": ["partial_ulist"]},
+        )
+        assert counts["surnames"] == (1, 2, 0)
+
     def test_should_score_a_document_with_nothing_to_score(self):
         counts = _counts({"text": [], "fpage": []}, {"text": [TIDAL], "fpage": ["1"]})
         assert counts["fpage"] == (0, 0, 0)

@@ -109,43 +109,28 @@ Three fields say whether the reference list was divided into the right reference
 
 `reference_title_any_order` is `reference_title` scored in any order. The ordered field scores one reference missed near the top of a list as every title below it misplaced; this one does not, so the two apart separate extracting titles from dividing the list.
 
-`reference_fpage`, `reference_lpage`, `reference_volume`, `reference_issue` and `reference_year` compare each reference's first page, last page, volume, issue and year with those of the predicted reference it is paired with, so a reference missed near the top of a list counts once rather than misplacing every reference below it. The references are paired one to one by their text, so that the pairs are as alike in total as they can be. That text is `reference_text`, except that a TEI reference without a `raw_reference` is paired by its own text rather than left out. No threshold decides whether a pair counts: a gold reference paired with an unrelated one is scored against that one's value. A gold reference left without a partner, because fewer references were found, counts as missing; a predicted reference left over is not scored. Only gold references that give a value are scored, so a value we produce for a reference where the deposit gives none counts neither way. Each value is compared exactly.
+`reference_fpage`, `reference_lpage`, `reference_volume`, `reference_issue` and `reference_year` compare each reference's first page, last page, volume, issue and year with those of the predicted reference it is paired with, so a reference missed near the top of a list counts once rather than misplacing every reference below it. The references are paired one to one by their text, so that the pairs are as alike in total as they can be. That text is `reference_text`, except that a TEI reference without a `raw_reference` is paired by its own text rather than left out. No threshold decides whether a pair counts: a gold reference paired with an unrelated one is scored against that one's value. A gold reference left without a partner, because fewer references were found, counts as missing, and a value of a predicted reference left over counts as wrong. Only gold references that give a value are scored, so a value we produce for a reference where the deposit gives none counts neither way, and in a document where no gold reference gives one nothing is scored at all. Each value is compared exactly.
 
 In TEI the pages are the page `biblScope`'s `from` and `to`, or its text where it has neither; in JATS the `fpage` and `lpage`, with a shortened `lpage` completed from the `fpage`. A reference giving no last page scores its first page in its place. The volume and issue are the `biblScope` of that unit in TEI and the `volume` and `issue` in JATS, and the year is the year of the published date's `when` in TEI and the `year` in JATS. Each is the first in the reference, looking in its `mixed-citation` first, so a year set twice or beside an access date is one value. The `scielo_mx` deposit gives a reference's pages as a `page-range`, which neither page field takes, so the two score nothing there.
 
 `reference_type` compares each reference's `publication-type` with that of the predicted reference paired with it, paired and compared the same way. In JATS it is the first `publication-type` in the `<ref>`, looking in its `mixed-citation` first, so a deposit that types only the `element-citation` beside a `mixed-citation` still gives one. TEI has no type, so a TEI reference is typed as the service's JATS types it: `book` where it has a book title (a level `m` title without `type="main"`, which a chapter has too) and no journal title, otherwise `journal`. A reference whose only title is a `type="main"` monograph title, a title with nothing labelled as the book or journal it is in, is `journal`. A TEI prediction and the JATS converted from it should therefore score alike, and where they differ the conversion lost something. Deposits use more types than those two, such as `web`, `confproc`, `thesis` and `report`, so the field cannot reach 1. The `scielo_mx` deposit types none of its references, so the field scores nothing there.
 
-In `eval.yml`, `pair_by` names the mapping entry a field's items are paired through, and the field's `type` then scores each pair, with the counts added up across the pairs.
+In `eval.yml`, `pair_by` names the mapping entry a field's items are paired through, and the field's `type` then scores each pair, and each value of an item left without a partner as wrong, with the counts added up.
 
 Precision and recall sit behind every F1 in the full report, as a second table
 under each corpus. A posted comment carries the F1 table alone.
 
 ### Author–affiliation linking
 
-`affiliation_text` compares a document's affiliations as one flat list: it says
-how well they were extracted, and scores the same whether or not each is attached
-to the right author. `affiliation_linked` scores the attachment. Each gold author
-is paired with a predicted author by normalised surname, the forename initial
-breaking a tie, and the affiliations attached to the two are compared one to one.
-Precision, recall and F1 are over author–affiliation links, so an affiliation
-shared by five authors is five links.
+`affiliation_text` compares a document's affiliations as one flat list: it says how well they were extracted, and scores the same whether or not each is attached to the right author. `affiliation_linked` scores the attachment, one author–affiliation link at a time, so an affiliation shared by five authors is five links.
 
-It follows GROBID's metric of the same name, and like it scores only an author
-whose gold link is explicit: an `xref` to the affiliation inside the `contrib`, or
-an `aff` nested in it. Publisher JATS often records the link by position alone,
-which says nothing a parser could be held to, so such an author is left out
-rather than counted as missed, and so is the predicted author paired with them.
-A document without an explicit link therefore adds nothing to the figure, in
-either direction, unless the prediction names an author the gold does not have.
-How many documents have one is `n_gold` under `gold_presence` in `summary.json`.
+Each gold author is paired with a predicted author by full name, one to one, as the references are paired by their text, so a name split into given names and surname differently on the two sides still pairs. A predicted affiliation is taken as an attempt at the gold affiliation of the document whose words it is most like (`token_set_edit_sim`, case ignored), provided the similarity is 0.3 or more: low enough to take an affiliation the deposit rebuilt from a database, translated or cut down to its institution, high enough to leave out text that is no affiliation at all. A link is right where that gold affiliation is linked to the gold author paired with the predicted author. How closely the text matches is `affiliation_text`'s business. The field is scored `exact` only.
 
-Affiliations a parser extracted but attached to nobody are links it missed, not
-links it got wrong. A named author the gold does not have, carrying affiliations,
-is links it got wrong.
+An author whose gold link is not explicit is not scored: the link must be an `xref` to the affiliation inside the `contrib`, or an `aff` nested in it. Publisher JATS often records the link by position alone, which says nothing a parser could be held to, so such an author is left out rather than counted as missed, and so is the predicted author paired with them. A document without an explicit link adds nothing to the figure in either direction. How many documents have one is `n_gold` under `gold_presence` in `summary.json`.
 
-The judge's mapping has no way to select a link, so the field is scored in
-[`benchmarks/affiliation_linking.py`](../benchmarks/affiliation_linking.py), by
-the same methods as the other fields.
+A gold author missed, or affiliations attached to nobody, are links missed. A named predicted author no gold author is paired with, carrying affiliations, is links wrong.
+
+The judge's mapping has no way to select a link, so the field is scored in [`benchmarks/affiliation_linking.py`](../benchmarks/affiliation_linking.py).
 
 ## The predictions store
 
