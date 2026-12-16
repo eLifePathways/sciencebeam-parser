@@ -57,6 +57,8 @@ pdfalto:
   path:
   # Seconds one document may take before pdfalto is stopped. `null` or `0` is no limit.
   timeout_seconds: 120
+  # Megabytes of address space pdfalto may map. `null` or `0` is no limit.
+  memory_limit_mb: 6096
 layout_document:
   # Blocks one document may have. `null` or `0` is no limit.
   max_block_count: 200000

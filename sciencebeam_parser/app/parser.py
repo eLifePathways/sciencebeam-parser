@@ -21,6 +21,7 @@ from sciencebeam_parser.app.profiles import (
 )
 from sciencebeam_parser.config.config import AppConfig, get_download_dir
 from sciencebeam_parser.external.pdfalto.wrapper import (
+    DEFAULT_PDFALTO_MEMORY_LIMIT_MB,
     DEFAULT_PDFALTO_TIMEOUT_SECONDS,
     PdfAltoWrapper,
     get_annotation_xml_path,
@@ -298,12 +299,18 @@ class ScienceBeamBaseParser:
         # A configured path (local, URL, or `archive.zip!/inner/path`) overrides the
         # executable bundled with the `pdfalto` wheel.
         configured_pdfalto_path = config['pdfalto'].get('path')
+        configured_memory_limit_mb = config['pdfalto'].get(
+            'memory_limit_mb', DEFAULT_PDFALTO_MEMORY_LIMIT_MB
+        )
         self.pdfalto_wrapper = PdfAltoWrapper(
             download_with_zip_path_support(self.download_manager, configured_pdfalto_path)
             if configured_pdfalto_path
             else get_default_pdfalto_binary_path(),
             timeout_seconds=config['pdfalto'].get(
                 'timeout_seconds', DEFAULT_PDFALTO_TIMEOUT_SECONDS
+            ),
+            memory_limit_mb=(
+                int(configured_memory_limit_mb) if configured_memory_limit_mb else None
             )
         )
         self.pdfalto_wrapper.ensure_executable()
