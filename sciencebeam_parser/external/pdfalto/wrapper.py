@@ -14,6 +14,9 @@ LOGGER = logging.getLogger(__name__)
 
 PDFALTO_VERSION = f'v{pdfalto.__version__}'
 
+# A document that takes longer than this is not one the service can serve.
+DEFAULT_PDFALTO_TIMEOUT_SECONDS = 120.0
+
 
 def get_default_pdfalto_binary_path() -> str:
     """Path of the pdfalto executable shipped by the ``pdfalto`` wheel.
@@ -31,8 +34,13 @@ def get_annotation_xml_path(alto_xml_path: str) -> str:
 
 
 class PdfAltoWrapper:
-    def __init__(self, binary_path: str):
+    def __init__(
+        self,
+        binary_path: str,
+        timeout_seconds: Optional[float] = DEFAULT_PDFALTO_TIMEOUT_SECONDS
+    ):
         self.binary_path = binary_path
+        self.timeout_seconds = timeout_seconds
 
     def ensure_executable(self):
         if os.access(self.binary_path, os.X_OK):
@@ -69,5 +77,7 @@ class PdfAltoWrapper:
         command = self.get_command(*args, **kwargs)
         LOGGER.info('command: %s', command)
         LOGGER.info('command str: %s', ' '.join(command))
-        with exec_with_logging(command, logging_prefix='pdfalto') as _:
+        with exec_with_logging(
+            command, logging_prefix='pdfalto', process_timeout=self.timeout_seconds
+        ) as _:
             pass

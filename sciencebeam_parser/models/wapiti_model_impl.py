@@ -21,19 +21,33 @@ from sciencebeam_parser.utils.lazy import LazyLoaded
 LOGGER = logging.getLogger(__name__)
 
 
+CONFIG_KEY = 'wapiti'
+
+DEFAULT_TIMEOUT_SECONDS = 20.0
+DEFAULT_TRIAL_COUNT = 10
+
+
 class WapitiServiceModelAdapter(WapitiModelAdapter):
-    def __init__(self, *args, **kwargs):
+    def __init__(
+        self,
+        *args,
+        timeout_seconds: Optional[float] = DEFAULT_TIMEOUT_SECONDS,
+        trial_count: int = DEFAULT_TRIAL_COUNT,
+        **kwargs
+    ):
         super().__init__(*args, **kwargs)
         self._lock = threading.Lock()
-        self._wapiti_timeout = 20.0
+        self._wapiti_timeout = timeout_seconds
         self._wapiti_timeout_counter = 0
-        self._wapiti_trial_count = 10
+        self._wapiti_trial_count = trial_count
 
     @staticmethod
     def load_from(
         model_path: str,
         download_manager: DownloadManager,
-        wapiti_binary_path: Optional[str] = None
+        wapiti_binary_path: Optional[str] = None,
+        timeout_seconds: Optional[float] = DEFAULT_TIMEOUT_SECONDS,
+        trial_count: int = DEFAULT_TRIAL_COUNT
     ) -> 'WapitiModelAdapter':
         # overriding method to return WapitiServiceModelAdapter
         model_file_path = os.path.join(model_path, 'model.wapiti.gz')
@@ -53,7 +67,9 @@ class WapitiServiceModelAdapter(WapitiModelAdapter):
                 wapiti_binary_path=wapiti_binary_path
             ),
             model_file_path=local_model_file_path,
-            model_path=model_path
+            model_path=model_path,
+            timeout_seconds=timeout_seconds,
+            trial_count=trial_count
         )
 
     def stop(self):
@@ -78,11 +94,17 @@ class WapitiServiceModelAdapter(WapitiModelAdapter):
         features: np.ndarray,
         output_format: Optional[str] = None
     ) -> List[List[Tuple[str, str]]]:
+        if not self._wapiti_timeout:
+            return list(self.iter_tag_using_model(x, features, output_format))
         prev_wapiti_timeout_counter = self._wapiti_timeout_counter
         timer = threading.Timer(self._wapiti_timeout, self.on_wapiti_timeout)
+        # or the interpreter joins it on the way out, for the whole timeout
+        timer.daemon = True
         timer.start()
-        result = list(self.iter_tag_using_model(x, features, output_format))
-        timer.cancel()
+        try:
+            result = list(self.iter_tag_using_model(x, features, output_format))
+        finally:
+            timer.cancel()
         if self._wapiti_timeout_counter != prev_wapiti_timeout_counter:
             raise TimeoutError('wapiti timeout received during processing')
         return result
@@ -132,10 +154,16 @@ class WapitiModelImpl(ModelImpl):
         )
 
     def _load_model(self) -> WapitiModelAdapter:
+        config = self.app_context.app_config.get(CONFIG_KEY) or {}
+        configured_timeout_seconds = config.get('timeout_seconds', DEFAULT_TIMEOUT_SECONDS)
         model = WapitiServiceModelAdapter.load_from(
             self.model_url,
             wapiti_binary_path=self.app_context.lazy_wapiti_binary_wrapper.get_binary_path(),
-            download_manager=cast(DownloadManager, self.app_context.download_manager)
+            download_manager=cast(DownloadManager, self.app_context.download_manager),
+            timeout_seconds=(
+                float(configured_timeout_seconds) if configured_timeout_seconds else None
+            ),
+            trial_count=int(config.get('trial_count', DEFAULT_TRIAL_COUNT))
         )
         LOGGER.info('loaded wapiti model: %r', self.model_url)
         return model
