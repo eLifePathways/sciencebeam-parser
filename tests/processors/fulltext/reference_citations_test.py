@@ -59,7 +59,7 @@ def _link_author_year(callout: str, preceding_text: str = 'As reported by ') -> 
     return _link(callout, preceding_text, label_by_id={}, text_by_id=AUTHOR_YEAR_TEXT_BY_ID)
 
 
-class TestSplitCitationTokens:
+class TestSplitNumberCitationTokens:
     def test_should_keep_a_single_number_as_one_citation(self):
         assert _split('1') == [('1', True)]
 
@@ -85,10 +85,42 @@ class TestSplitCitationTokens:
             '1', '2', '3'
         ]
 
+    def test_should_split_numbers_with_a_full_stop_after_the_bracket(self):
+        assert [text for text, is_citation in _split('[1, 2].') if is_citation] == ['1', '2']
+
+    def test_should_split_numbers_in_two_bracketed_groups(self):
+        assert [text for text, is_citation in _split('[1] [2]') if is_citation] == ['1', '2']
+
+    def test_should_split_numbers_joined_by_et(self):
+        assert [text for text, is_citation in _split('(1, 2 et 3)') if is_citation] == [
+            '1', '2', '3'
+        ]
+
+    def test_should_split_numbers_set_together_in_one_token(self):
+        assert [text for text, is_citation in _split('1,2') if is_citation] == ['1', '2']
+
+    def test_should_keep_a_callout_running_into_prose_as_one_citation(self):
+        assert _split('7,17 Additionally, Quill et al. 24') == [
+            ('7,17 Additionally, Quill et al. 24', True)
+        ]
+
+
+class TestSplitAuthorYearCitationTokens:
     def test_should_split_author_year_citations_at_and_after_a_year(self):
         assert _split('(Quill 2011 and Oduya 2015)') == [
             ('(', False), ('Quill 2011', True), ('and', False), ('Oduya 2015', True),
             (')', False)
+        ]
+
+    def test_should_keep_a_citation_without_a_year_after_a_semicolon(self):
+        assert _split('(Quill 2011; Oduya in press; Tal 2019)') == [
+            ('(', False), ('Quill 2011', True), (';', False), ('Oduya in press', True),
+            (';', False), ('Tal 2019', True), (')', False)
+        ]
+
+    def test_should_keep_a_year_letter_after_a_year_as_a_citation(self):
+        assert _split('(Quill 2010a, b)') == [
+            ('(', False), ('Quill 2010a', True), (',', False), ('b', True), (')', False)
         ]
 
     def test_should_keep_pages_that_look_like_years_in_their_citation(self):
@@ -101,9 +133,6 @@ class TestSplitCitationTokens:
             ('(', False), ('Quill 2011, Table 2', True), (';', False), ('Oduya 2015', True),
             (')', False)
         ]
-
-    def test_should_split_numbers_set_together_in_one_token(self):
-        assert [text for text, is_citation in _split('1,2') if is_citation] == ['1', '2']
 
     def test_should_split_author_year_citations_at_semicolons(self):
         assert _split('(Quill, 2011; Oduya, 2015)') == [
@@ -125,11 +154,6 @@ class TestSplitCitationTokens:
     def test_should_not_split_at_a_comma_inside_an_author_year_citation(self):
         assert _split('(Quill, Marsh & Tal, 2011)') == [
             ('(', False), ('Quill, Marsh & Tal, 2011', True), (')', False)
-        ]
-
-    def test_should_keep_a_callout_running_into_prose_as_one_citation(self):
-        assert _split('7,17 Additionally, Quill et al. 24') == [
-            ('7,17 Additionally, Quill et al. 24', True)
         ]
 
 
@@ -187,6 +211,18 @@ class TestLinkReferenceCitations:
         assert _link_author_year('(Brennick, 2015: 1715)') == [
             ('Brennick, 2015: 1715', 'b3')
         ]
+
+    def test_should_link_a_year_letter_to_the_year_before_it(self):
+        text_by_id = {
+            'b0': 'Quill, A. (2010a). Lantern beetles. J Imag Ent, 3.',
+            'b1': 'Quill, A. (2010b). Beetle lanterns. J Imag Ent, 4.'
+        }
+        assert _link(
+            '(Quill 2010a, b)', 'as ', label_by_id={}, text_by_id=text_by_id
+        ) == [('Quill 2010a', 'b0'), ('b', 'b1')]
+
+    def test_should_take_a_possessive_name_before_the_callout(self):
+        assert get_names_before("as in Quill\u2019s (") == ['Quill']
 
     def test_should_not_take_the_sentence_before_as_names(self):
         assert get_names_before('the lowlands of the Amazon. Quill and Marsh (') == [

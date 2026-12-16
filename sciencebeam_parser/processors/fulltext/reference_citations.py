@@ -28,13 +28,16 @@ from sciencebeam_parser.utils.tokenizer import get_tokenized_tokens
 OPENING_BRACKETS = {'(', '['}
 CLOSING_BRACKETS = {')', ']'}
 DASHES = {'-', '\u2010', '\u2011', '\u2012', '\u2013', '\u2014', '\u2212'}
-CONJUNCTIONS = {'and', '&', 'e', 'y'}
-NUMBER_SEPARATORS = {',', ';', *DASHES, *CONJUNCTIONS}
+CONJUNCTIONS = {'and', '&', 'e', 'y', 'et', 'und'}
+NUMBER_SEPARATORS = {
+    ',', ';', '.', *DASHES, *CONJUNCTIONS, *OPENING_BRACKETS, *CLOSING_BRACKETS
+}
 NAME_JOINERS = {',', 'et', 'al', *CONJUNCTIONS}
 PAGE_MARKERS = {'p', 'pp', ':'}
 DASH_REGEX = re.compile('(' + '|'.join(map(re.escape, sorted(DASHES))) + ')')
 NUMBER_REGEX = re.compile(r'\d{1,4}[a-z]?$')
 YEAR_REGEX = re.compile(r'(?:1[5-9]\d\d|20\d\d)[a-z]?$')
+YEAR_LETTER_REGEX = re.compile(r'[a-z]$')
 
 
 @dataclass
@@ -67,8 +70,26 @@ def _is_year_at(tokens: Sequence[LayoutToken], index: int) -> bool:
     return not previous or previous[-1] not in PAGE_MARKERS
 
 
+def _is_year_letter_at(tokens: Sequence[LayoutToken], index: int) -> bool:
+    """Whether the token is a lone letter standing for a year, as the `b` of `2010a, b`."""
+    return (
+        index >= 2
+        and bool(YEAR_LETTER_REGEX.match(tokens[index].text))
+        and (tokens[index - 1].text == ',' or tokens[index - 1].text in CONJUNCTIONS)
+        and (_is_year_at(tokens, index - 2) or _is_year_letter_at(tokens, index - 2))
+        and (index + 1 == len(tokens) or not tokens[index + 1].text.isalpha())
+    )
+
+
 def _count_years(tokens: Sequence[LayoutToken]) -> int:
     return sum(1 for index in range(len(tokens)) if _is_year_at(tokens, index))
+
+
+def _count_works(tokens: Sequence[LayoutToken]) -> int:
+    return sum(
+        1 for index in range(len(tokens))
+        if _is_year_at(tokens, index) or _is_year_letter_at(tokens, index)
+    )
 
 
 def _is_numbers_only(tokens: Sequence[LayoutToken]) -> bool:
@@ -87,13 +108,27 @@ def _iter_number_parts(tokens: Sequence[LayoutToken]) -> Iterable[CitationPart]:
 
 def _is_author_year_separator(tokens: Sequence[LayoutToken], index: int) -> bool:
     text = tokens[index].text
-    after_year = index > 0 and _is_year_at(tokens, index - 1)
+    after_year = index > 0 and (
+        _is_year_at(tokens, index - 1) or _is_year_letter_at(tokens, index - 1)
+    )
     return text == ';' or (after_year and (text == ',' or text in CONJUNCTIONS))
 
 
+def _is_locator_of_previous_citation(
+    part: CitationPart, previous_parts: Sequence[CitationPart]
+) -> bool:
+    """Whether the part gives the pages or table of the citation before its comma."""
+    if not part.is_citation or len(previous_parts) < 2 or not previous_parts[-2].is_citation:
+        return False
+    if previous_parts[-1].text == ';' or YEAR_LETTER_REGEX.match(part.text):
+        return False
+    return not _count_years(part.tokens)
+
+
 def _iter_author_year_parts(tokens: Sequence[LayoutToken]) -> Iterable[CitationPart]:
-    """Split at separators, keeping a part without a year, such as the pages in
-    `Quill 2011, 12-14` or `Quill 2011, Table 2`, in the citation before it."""
+    """Split at separators, keeping a part after a comma without a year, such as the
+    pages in `Quill 2011, 12-14` or `Quill 2011, Table 2`, in the citation before it.
+    A lone letter, as the `b` of `Quill 2010a, b`, stays a citation."""
     parts: List[CitationPart] = []
     citation_tokens: List[LayoutToken] = []
     for index, token in enumerate(tokens):
@@ -106,10 +141,7 @@ def _iter_author_year_parts(tokens: Sequence[LayoutToken]) -> Iterable[CitationP
     parts.append(CitationPart(citation_tokens, is_citation=True))
     merged: List[CitationPart] = []
     for part in parts:
-        if (
-            part.is_citation and len(merged) >= 2 and merged[-2].is_citation
-            and not _count_years(part.tokens)
-        ):
+        if _is_locator_of_previous_citation(part, merged):
             separator = merged.pop()
             merged[-1] = CitationPart(
                 merged[-1].tokens + separator.tokens + part.tokens, is_citation=True
@@ -160,7 +192,7 @@ def split_citation_tokens(tokens: Sequence[LayoutToken]) -> List[CitationPart]:
         return [CitationPart(list(tokens), is_citation=True)]
     if _is_numbers_only(inner):
         inner_parts: Iterable[CitationPart] = _iter_number_parts(inner)
-    elif _count_years(inner) >= 2:
+    elif _count_works(inner) >= 2:
         inner_parts = _iter_author_year_parts(inner)
     else:
         inner_parts = [CitationPart(inner, is_citation=True)]
@@ -183,7 +215,7 @@ def _is_name_token(tokens: Sequence[str], index: int) -> bool:
 def get_names_before(text: str) -> List[str]:
     """The capitalised words of the names set right before a callout, such as `Quill`
     and `Oduya` in `as Quill and Oduya (`, and none where the text before it is no name."""
-    tokens = get_tokenized_tokens(text.rstrip(' ([\u00a0'))
+    tokens = get_tokenized_tokens(re.sub(r"['\u2019]s$", '', text.rstrip(' ([\u00a0')))
     start = len(tokens)
     while start > 0 and _is_name_token(tokens, start - 1):
         start -= 1
@@ -221,6 +253,7 @@ class ReferenceCitationLinker:
         reference, and the text between them."""
         parts = split_citation_tokens(list(citation.merged_block.iter_all_tokens()))
         names = get_names_before(preceding_text)
+        year = ''
         result: List[SemanticContentWrapper] = []
         for part in parts:
             block = LayoutBlock.for_tokens(part.tokens)
@@ -232,6 +265,8 @@ class ReferenceCitationLinker:
             if part.is_number:
                 if not content_id and YEAR_REGEX.match(text):
                     content_id = self._get_id_for_year_with_name(text, names)
+            elif not content_id and year and YEAR_LETTER_REGEX.match(text):
+                content_id = self._get_id_for_year_with_name(year[:4] + text, names)
             elif not content_id:
                 text = _get_text_without_pages(part.tokens)
                 own_names = get_capitalised_words(text)
@@ -240,6 +275,7 @@ class ReferenceCitationLinker:
                 else:
                     content_id = self.text_matcher.get_id_by_text(text)
                 names = own_names or names
+                year = (get_years(text) or [year])[-1]
             result.append(SemanticReferenceCitation(
                 layout_block=block,
                 target_content_id=content_id

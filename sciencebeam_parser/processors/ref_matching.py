@@ -1,5 +1,6 @@
 import logging
 import re
+import unicodedata
 from abc import ABC, abstractmethod
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -40,6 +41,16 @@ def get_normalized_key_tokens(text: str):
     ]
 
 
+def get_normalized_word(text: str) -> str:
+    """The word in lower case without accents or punctuation, in any script."""
+    decomposed = unicodedata.normalize('NFKD', text.lower())
+    return re.sub(r'[\W_]', '', ''.join(c for c in decomposed if not unicodedata.combining(c)))
+
+
+def get_normalized_words(text: str) -> List[str]:
+    return [get_normalized_word(token) for token in iter_tokenized_tokens(text)]
+
+
 YEAR_PATTERN = r'(?<!\d)(?:1[5-9]\d\d|20\d\d)(?!\d)'
 
 
@@ -47,11 +58,15 @@ def get_years(text: str) -> List[str]:
     return re.findall(YEAR_PATTERN, text)
 
 
+def _is_caseless_letter(character: str) -> bool:
+    return character.isalpha() and not character.isupper() and not character.islower()
+
+
 def get_capitalised_words(text: str) -> List[str]:
     return [
         token
         for token in iter_tokenized_tokens(text)
-        if len(token) >= 2 and token[0].isupper() and token[0].isalpha()
+        if (len(token) >= 2 and token[0].isupper()) or _is_caseless_letter(token[0])
     ]
 
 
@@ -80,7 +95,7 @@ class SimpleContentIdMatcher(ContentIdMatcher):
 
 def _first_key_word(text: str) -> str:
     words = get_capitalised_words(text)
-    return get_normalized_key_text(words[0]) if words else ''
+    return get_normalized_word(words[0]) if words else ''
 
 
 class PartialContentIdMatcher(ContentIdMatcher):
@@ -89,12 +104,12 @@ class PartialContentIdMatcher(ContentIdMatcher):
 
     A text giving a year links only to a reference holding that year. A tie goes to the
     reference holding the year with its letter (`2010a`), then to the one holding the
-    names before its first year, where its authors are, then to the one sharing the first
-    capitalised word, which is usually the first author."""
+    names before its first year, where its authors are, then to the one led by the first
+    name that any candidate's authors hold."""
 
     def __init__(self, text_by_content_id: Mapping[str, str]):
         self.key_tokens_by_content_id = {
-            content_id: set(get_normalized_key_tokens(text)) - {''}
+            content_id: set(get_normalized_words(text)) - {''}
             for content_id, text in text_by_content_id.items()
         }
         self.years_by_content_id = {
@@ -102,7 +117,7 @@ class PartialContentIdMatcher(ContentIdMatcher):
             for content_id, text in text_by_content_id.items()
         }
         self.author_tokens_by_content_id = {
-            content_id: set(get_normalized_key_tokens(re.split(YEAR_PATTERN, text)[0]))
+            content_id: set(get_normalized_words(re.split(YEAR_PATTERN, text)[0]))
             for content_id, text in text_by_content_id.items()
         }
         self.first_word_by_content_id = {
@@ -112,13 +127,22 @@ class PartialContentIdMatcher(ContentIdMatcher):
 
     def _get_rank_by_content_id(self, text: str) -> Dict[str, Tuple[int, ...]]:
         years = set(get_years(text))
-        names = {get_normalized_key_text(word) for word in get_capitalised_words(text)} - {''}
+        names = {get_normalized_word(word) for word in get_capitalised_words(text)} - {''}
         year_tokens = {
-            get_normalized_key_text(token)
+            get_normalized_word(token)
             for token in iter_tokenized_tokens(text)
             if re.match(YEAR_PATTERN + r'[a-z]$', token)
         }
-        first_word = _first_key_word(text)
+        candidate_ids = [
+            content_id
+            for content_id, reference_years in self.years_by_content_id.items()
+            if years <= reference_years
+        ]
+        first_word = next((
+            name
+            for name in map(get_normalized_word, get_capitalised_words(text))
+            if any(name in self.author_tokens_by_content_id[c] for c in candidate_ids)
+        ), '')
         return {
             content_id: (
                 len(names & self.key_tokens_by_content_id[content_id]),
@@ -126,8 +150,7 @@ class PartialContentIdMatcher(ContentIdMatcher):
                 len(names & self.author_tokens_by_content_id[content_id]),
                 int(bool(first_word) and first_word == self.first_word_by_content_id[content_id])
             )
-            for content_id, reference_years in self.years_by_content_id.items()
-            if years <= reference_years
+            for content_id in candidate_ids
         }
 
     def get_id_by_text(self, text: str) -> Optional[str]:

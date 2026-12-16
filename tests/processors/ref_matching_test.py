@@ -207,6 +207,20 @@ class TestPartialContentIdMatcher:
         })
         assert matcher.get_id_by_text('Marsh 2011') == CONTENT_ID_1
 
+    def test_should_prefer_the_first_author_after_a_capitalised_word_naming_no_one(self):
+        matcher = PartialContentIdMatcher({
+            CONTENT_ID_1: 'Quill A, Oduya C. 2010. A title.',
+            CONTENT_ID_2: 'Oduya C, Quill A. 2010. Other title.'
+        })
+        assert matcher.get_id_by_text('Recently Quill Oduya 2010') == CONTENT_ID_1
+
+    def test_should_match_a_name_in_a_script_without_letter_case(self):
+        matcher = PartialContentIdMatcher({
+            CONTENT_ID_1: '\u738b \u5c0f\u660e. 2019. A title.',
+            CONTENT_ID_2: '\u674e \u534e. 2019. Other title.'
+        })
+        assert matcher.get_id_by_text('\u738b 2019') == CONTENT_ID_1
+
 
 class TestChainedContentIdMatcher:
     def test_should_prefer_first_content_id_matcher(self):
