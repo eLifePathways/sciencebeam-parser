@@ -96,6 +96,17 @@ class TestFieldsChartSpecs:
         (spec,) = fields_chart_specs(chart, ["head"], rows)
         assert "30" not in spec.caption
 
+    def test_should_name_the_gold_scope_of_rows_over_different_documents(self):
+        chart = FieldsChartConfig(rows=(
+            ("abstract", "exact", SCOPE_HEADLINE), ("title", "exact", SCOPE_HEADLINE),
+        ))
+        rows = [
+            GridRow("abstract", "exact", "gold", True, 12, (0.9,)),
+            GridRow("title", "exact", "gold", True, 30, (0.8,)),
+        ]
+        (spec,) = fields_chart_specs(chart, ["head"], rows)
+        assert spec.group_labels == ("Abstract [gold]", "Title [gold]")
+
     def test_should_name_the_scope_of_each_headline_row_where_they_differ(self):
         assert self._spec().group_labels == ("Abstract [gold]", "Title [all]")
 

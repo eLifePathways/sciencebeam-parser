@@ -629,7 +629,7 @@ def fields_chart_specs(
         scope=rows[0].scope if one_document_set else SCOPE_MIXED,
         n_docs=max(row.n_docs for row in rows),
         corpora=tuple(row.field for row in rows),
-        group_labels=tuple(_fields_chart_group(chart, row, len(scopes) > 1) for row in rows),
+        group_labels=tuple(_fields_chart_group(chart, row, not one_document_set) for row in rows),
         series=tuple(labels),
         values=tuple(
             tuple(row.values[index] for row in rows) for index in range(len(labels))
@@ -653,12 +653,12 @@ def _overall_row(rows: Sequence[GridRow], key) -> Optional[GridRow]:
     return find_row(rows, field, method, scope)
 
 
-def _fields_chart_group(chart: FieldsChartConfig, row: GridRow, mixed_scopes: bool) -> str:
+def _fields_chart_group(chart: FieldsChartConfig, row: GridRow, name_scope: bool) -> str:
     """The field, plus the method or scope only where the chart mixes them."""
     name = field_label(row.field)
     if len({method for _, method, _ in chart.rows}) > 1:
         name += f" ({row.method})"
-    if mixed_scopes:
+    if name_scope:
         name += f" [{row.scope}]"
     return name
 
