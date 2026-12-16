@@ -149,7 +149,7 @@ the same methods as the other fields.
 
 ### Citation linking
 
-`citation_linked` scores whether each citation in the body links to the reference it cites. A link is a citation and the reference it names: a gold `xref[@ref-type="bibr"]` and its `rid`, a TEI `ref[@type="bibr"]` and its `target`. A predicted reference stands for the gold reference it is paired with by text, as for the reference fields above, so a link to a reference extracted with slightly different text still counts.
+`citation_linked` scores whether each citation in the body, figure and table captions included, links to the reference it cites. A link is a citation and the reference it names: a gold `xref[@ref-type="bibr"]` and its `rid`, a TEI `ref[@type="bibr"]` and its `target`. A predicted reference stands for the gold reference it is paired with by text, as for the reference fields above, so a link to a reference extracted with slightly different text still counts.
 
 The links are compared as a multiset per document: a reference the gold cites three times and the prediction twice is two links right and one missed. Neither the citation's text nor the order of the citations is compared, so a gold `87` and a predicted `87` agree however the callout around them was divided. A citation without a target claims nothing, so it costs recall and not precision. A document whose gold links no citation, which is all of `scielo_mx`, adds nothing in either direction. Only `exact` applies.
 
