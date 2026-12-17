@@ -4,10 +4,15 @@ Registered by `benchmarks.judge_setup`.
 """
 from __future__ import annotations
 
-from typing import List, Optional
+import re
+from typing import List, Optional, Tuple
 
 from lxml import etree as ET
 
+from sciencebeam_judge.parsing.xpath.jats_xpath_functions import (
+    fn_jats_ref_fpage,
+    fn_jats_ref_lpage,
+)
 from sciencebeam_judge.utils.xml import (
     get_normalized_text_content,
     normalized_whitespace,
@@ -92,6 +97,41 @@ def fn_ref_first_text(_, nodes: List[ET.ElementBase], expression: str) -> List[s
     return [ref_first_text(node, expression) for node in nodes]
 
 
+_PAGE_DASH_RUN = re.compile(r"\s*[-\u00ad\u2010-\u2015\u2212]+\s*")
+
+
+def jats_ref_elocation_pages(ref: ET.ElementBase) -> Tuple[str, str]:
+    """The first and last page of the reference's `elocation-id`, unless it holds an
+    identifier: a DOI, a preprint's DOI suffix or a PII, each of which has a `.`, `/` or `(`
+    that an e-locator never has."""
+    for node in ref.xpath(".//elocation-id"):
+        text = _text_of(node)
+        if not text or any(char in text for char in "./("):
+            continue
+        ends = _PAGE_DASH_RUN.split(text)
+        if len(ends) == 2 and all(re.search(r"\d", end) for end in ends):
+            first, last = ends
+            if len(last) < len(first):
+                last = first[:-len(last)] + last
+            return first, last
+        return text, text
+    return "", ""
+
+
+def fn_jats_ref_first_page(_, nodes: List[ET.ElementBase]) -> List[str]:
+    return [
+        page or jats_ref_elocation_pages(node)[0]
+        for node, page in zip(nodes, fn_jats_ref_fpage(None, nodes))
+    ]
+
+
+def fn_jats_ref_last_page(_, nodes: List[ET.ElementBase]) -> List[str]:
+    return [
+        page or jats_ref_elocation_pages(node)[1]
+        for node, page in zip(nodes, fn_jats_ref_lpage(None, nodes))
+    ]
+
+
 def register_reference_functions(ns: Optional[ET.FunctionNamespace] = None) -> None:
     if ns is None:
         ns = ET.FunctionNamespace(None)
@@ -100,3 +140,5 @@ def register_reference_functions(ns: Optional[ET.FunctionNamespace] = None) -> N
     ns["tei-note-text"] = fn_tei_note_text
     ns["ref-first-text"] = fn_ref_first_text
     ns["tei-ref-publication-type"] = fn_tei_ref_publication_type
+    ns["jats-ref-first-page"] = fn_jats_ref_first_page
+    ns["jats-ref-last-page"] = fn_jats_ref_last_page

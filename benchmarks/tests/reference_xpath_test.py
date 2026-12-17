@@ -69,6 +69,64 @@ class TestReferenceTextMapping:
         assert values["reference_text"] == [MIXED, "Imaginary Press"]
 
 
+class TestReferencePageMapping:
+    @staticmethod
+    def _pages(citations: str) -> dict:
+        jats = f"<article><back><ref-list>{citations}</ref-list></back></article>"
+        return parse_xml(
+            BytesIO(jats.encode()), prepare_judge(),
+            fields=["reference_fpage", "reference_lpage"]
+        )
+
+    def test_should_take_the_elocation_id_where_there_is_no_first_page(self):
+        values = self._pages(
+            "<ref><element-citation><volume>12</volume>"
+            "<elocation-id>e40213</elocation-id></element-citation></ref>"
+        )
+        assert values == {"reference_fpage": ["e40213"], "reference_lpage": ["e40213"]}
+
+    @pytest.mark.parametrize("elocation_id,pages", [
+        ("E32-E40", ("E32", "E40")),
+        ("e1201\u2013e1209", ("e1201", "e1209")),
+        ("18885-97", ("18885", "18897")),
+    ])
+    def test_should_take_both_ends_of_an_elocation_id_range(self, elocation_id, pages):
+        values = self._pages(
+            "<ref><element-citation>"
+            f"<elocation-id>{elocation_id}</elocation-id></element-citation></ref>"
+        )
+        assert values == {
+            "reference_fpage": [pages[0]], "reference_lpage": [pages[1]]
+        }
+
+    def test_should_keep_an_elocation_id_with_two_dashes_whole(self):
+        values = self._pages(
+            "<ref><element-citation>"
+            "<elocation-id>fernj-2020-101234</elocation-id></element-citation></ref>"
+        )
+        assert values == {
+            "reference_fpage": ["fernj-2020-101234"],
+            "reference_lpage": ["fernj-2020-101234"],
+        }
+
+    def test_should_keep_the_first_page_beside_an_elocation_id(self):
+        values = self._pages(
+            "<ref><element-citation><fpage>101</fpage><lpage>9</lpage>"
+            "<elocation-id>7731</elocation-id></element-citation></ref>"
+        )
+        assert values == {"reference_fpage": ["101"], "reference_lpage": ["109"]}
+
+    @pytest.mark.parametrize(
+        "identifier", ["10.1234/fern.5", "2020.01.02.20012345", "S0000-0000(20)12345-6"]
+    )
+    def test_should_not_take_an_identifier_set_as_the_elocation_id(self, identifier: str):
+        values = self._pages(
+            "<ref><element-citation>"
+            f"<elocation-id>{identifier}</elocation-id></element-citation></ref>"
+        )
+        assert values == {"reference_fpage": [""], "reference_lpage": [""]}
+
+
 def _tei(bibl_structs: str) -> bytes:
     return (
         '<TEI xmlns="http://www.tei-c.org/ns/1.0"><text><back><div><listBibl>'
