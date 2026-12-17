@@ -5,7 +5,8 @@ from lxml import etree
 
 from sciencebeam_parser.training.jats.field_extractor import (
     JatsFieldExtractor,
-    iter_reference_sub_field_names
+    iter_reference_sub_field_names,
+    iter_reference_sub_field_texts
 )
 from sciencebeam_parser.training.jats.field_vocab import JatsFieldNames, JatsSubFieldNames
 
@@ -880,6 +881,35 @@ class TestSubArticle:
         assert 'Review text' in sub[0].text
         assert len(body) == 1
         assert 'Main article' in body[0].text
+
+
+class TestIterReferenceSubFieldTexts:
+    def test_yields_the_first_value_of_each_sub_field_per_reference(self):
+        texts = list(iter_reference_sub_field_texts(_parse_jats(
+            '<article><back><ref-list>'
+            '<ref><element-citation>'
+            '<article-title>First Title</article-title>'
+            '<volume>12</volume><issue>3\u20134</issue>'
+            '<fpage>5</fpage><lpage>9</lpage>'
+            '</element-citation></ref>'
+            '<ref><element-citation>'
+            '<article-title>Second Title</article-title><year>2020</year>'
+            '</element-citation></ref>'
+            '</ref-list></back></article>'
+        )))
+        assert texts == [
+            {
+                JatsSubFieldNames.REFERENCE_ARTICLE_TITLE: 'First Title',
+                JatsSubFieldNames.REFERENCE_VOLUME: '12',
+                JatsSubFieldNames.REFERENCE_ISSUE: '3\u20134',
+                JatsSubFieldNames.REFERENCE_FPAGE: '5',
+                JatsSubFieldNames.REFERENCE_LPAGE: '9',
+            },
+            {
+                JatsSubFieldNames.REFERENCE_ARTICLE_TITLE: 'Second Title',
+                JatsSubFieldNames.REFERENCE_YEAR: '2020',
+            },
+        ]
 
 
 class TestIterReferenceSubFieldNames:

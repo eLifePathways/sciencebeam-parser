@@ -83,11 +83,14 @@ from sciencebeam_parser.training.jats.field_vocab import (
 )
 from sciencebeam_parser.training.jats.field_extractor import (
     JatsFieldExtractor,
-    iter_reference_sub_field_names
+    iter_reference_sub_field_names,
+    iter_reference_sub_field_texts
 )
 from sciencebeam_parser.training.quality.counting import (
     ENTITY_ELEMENT_NAME_BY_MODEL,
     count_citation_labels,
+    count_citation_numbers,
+    count_references_with_numbers_apart,
     count_field_instances,
     count_entity_elements,
     count_segmentation_lines
@@ -315,6 +318,7 @@ class TrainingDataDocumentContext(NamedTuple):
     jats_annotated_document: Optional[JatsAnnotatedLayoutDocument] = None
     jats_segmentation_labels: Optional[Dict[int, str]] = None
     jats_reference_sub_field_names: Sequence[FrozenSet[str]] = ()
+    jats_reference_sub_field_texts: Sequence[Mapping[str, str]] = ()
     jats_declared_field_counts: Optional[Mapping[str, int]] = None
 
     @property
@@ -553,6 +557,19 @@ class AbstractModelTrainingDataGenerator(ABC):
         """Per-label counts for a model whose entity cardinality cannot change."""
         return None
 
+    def get_quality_number_counts(  # pylint: disable=unused-argument
+        self,
+        model_data_list_list: Sequence[Sequence[LayoutModelData]],
+        document_context: TrainingDataDocumentContext
+    ) -> Optional[Dict[str, Dict[str, int]]]:
+        return None
+
+    def get_quality_numbers_apart_count(  # pylint: disable=unused-argument
+        self,
+        model_data_list_list: Sequence[Sequence[LayoutModelData]]
+    ) -> Optional[int]:
+        return None
+
     def get_quality_field_counts(  # pylint: disable=unused-argument
         self,
         model_data_list_list: Sequence[Sequence[LayoutModelData]],
@@ -670,6 +687,10 @@ class AbstractModelTrainingDataGenerator(ABC):
             field_counts=self.get_quality_field_counts(
                 model_data_list_list, document_context
             ),
+            number_counts=self.get_quality_number_counts(
+                model_data_list_list, document_context
+            ),
+            numbers_apart_count=self.get_quality_numbers_apart_count(model_data_list_list),
             labelled_content_hash=labelled_content_hash,
         )
 
@@ -1908,6 +1929,26 @@ class CitationModelTrainingDataGenerator(AbstractDocumentModelTrainingDataGenera
             model_data_list_list
         )
 
+    def get_quality_number_counts(
+        self,
+        model_data_list_list: Sequence[Sequence[LayoutModelData]],
+        document_context: TrainingDataDocumentContext
+    ) -> Optional[Dict[str, Dict[str, int]]]:
+        annotated = document_context.jats_annotated_document
+        if annotated is None or not document_context.jats_reference_sub_field_texts:
+            return None
+        return count_citation_numbers(
+            document_context.jats_reference_sub_field_texts,
+            annotated,
+            model_data_list_list
+        )
+
+    def get_quality_numbers_apart_count(
+        self,
+        model_data_list_list: Sequence[Sequence[LayoutModelData]]
+    ) -> Optional[int]:
+        return count_references_with_numbers_apart(model_data_list_list)
+
     def get_jats_label_fn(self) -> Optional[JatsLabelFn]:
         previous_identifier: Optional[Tuple[int, Optional[str]]] = None
 
@@ -2019,6 +2060,7 @@ class JatsAnnotationResult(NamedTuple):
     status: str
     annotated_document: Optional[JatsAnnotatedLayoutDocument] = None
     reference_sub_field_names: Sequence[FrozenSet[str]] = ()
+    reference_sub_field_texts: Sequence[Mapping[str, str]] = ()
     declared_field_counts: Optional[Mapping[str, int]] = None
 
     @property
@@ -2054,6 +2096,7 @@ def _build_jats_annotations(
         status=JatsStatus.OK,
         annotated_document=LayoutDocumentJatsAligner().align(layout_document, field_values),
         reference_sub_field_names=list(iter_reference_sub_field_names(root)),
+        reference_sub_field_texts=list(iter_reference_sub_field_texts(root)),
         declared_field_counts=declared_field_counts,
     )
 
@@ -2134,6 +2177,7 @@ def generate_training_data_for_layout_document(
         jats_annotated_document=jats_result.annotated_document,
         jats_segmentation_labels=jats_seg_labels,
         jats_reference_sub_field_names=jats_result.reference_sub_field_names,
+        jats_reference_sub_field_texts=jats_result.reference_sub_field_texts,
         jats_declared_field_counts=jats_result.declared_field_counts,
     )
     return _get_document_quality_record(

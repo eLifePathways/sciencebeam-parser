@@ -1,3 +1,5 @@
+from typing import List, Optional, Tuple
+
 from lxml import etree
 
 from sciencebeam_parser.models.citation.labels import IDENTIFIER_LABEL
@@ -15,12 +17,15 @@ from sciencebeam_parser.training.jats.annotated_document import JatsAnnotatedLay
 from sciencebeam_parser.training.jats.field_vocab import JatsFieldNames, JatsSubFieldNames
 from sciencebeam_parser.training.quality.counting import (
     count_citation_labels,
+    count_citation_numbers,
     count_entity_elements,
     count_entity_starts,
     count_field_instances,
     count_label_starts_per_sequence,
     count_segmentation_lines,
     get_labels_for_model_data_list,
+    get_number_value_tokens,
+    has_numbers_apart,
     is_model_counted_by_label
 )
 
@@ -415,3 +420,126 @@ class TestCountFieldInstances:
             {JatsFieldNames.TITLE},
         )
         assert counts[JatsFieldNames.TITLE]['marked'] == 0
+
+
+def _reference_sequence(
+    annotated: JatsAnnotatedLayoutDocument,
+    instance_id: int,
+    *labelled_tokens: Tuple[str, Optional[str]],
+) -> List[LabeledLayoutModelData]:
+    """One reference's training sequence, its tokens aligned to the given JATS reference."""
+    sequence = []
+    for text, label in labelled_tokens:
+        token = LayoutToken(text)
+        annotated.token_label_by_id[id(token)] = (JatsFieldNames.REFERENCE, None, instance_id)
+        sequence.append(LabeledLayoutModelData(data_line=text, label=label, layout_token=token))
+    return sequence
+
+
+def _empty_annotated() -> JatsAnnotatedLayoutDocument:
+    return JatsAnnotatedLayoutDocument(layout_document=LayoutDocument(pages=[]))
+
+
+class TestGetNumberValueTokens:
+    def test_should_split_a_range_at_its_dash(self):
+        assert get_number_value_tokens('3\u20134') == ('3', '-', '4')
+
+    def test_should_take_a_single_number(self):
+        assert get_number_value_tokens('42') == ('42',)
+
+    def test_should_reject_a_value_that_is_not_a_number(self):
+        assert get_number_value_tokens('Suppl 2') is None
+
+
+class TestCountCitationNumbers:
+    def test_should_count_a_number_set_and_marked(self):
+        annotated = _empty_annotated()
+        counts = count_citation_numbers(
+            [{JatsSubFieldNames.REFERENCE_VOLUME: '12'}],
+            annotated,
+            [_reference_sequence(annotated, 1, ('Journal', None), ('12', 'B-<volume>'))]
+        )
+        assert counts == {'<volume>': {'set': 1, 'unmarked': 0}}
+
+    def test_should_count_an_issue_range_set_and_left_unmarked(self):
+        annotated = _empty_annotated()
+        counts = count_citation_numbers(
+            [{JatsSubFieldNames.REFERENCE_ISSUE: '3\u20134'}],
+            annotated,
+            [_reference_sequence(
+                annotated, 1,
+                ('12', 'B-<volume>'), ('(', None), ('3', None), ('-', None), ('4', None),
+                (')', None)
+            )]
+        )
+        assert counts['<issue>'] == {'set': 1, 'unmarked': 1}
+
+    def test_should_not_count_a_number_the_reference_does_not_set(self):
+        annotated = _empty_annotated()
+        counts = count_citation_numbers(
+            [{JatsSubFieldNames.REFERENCE_FPAGE: '55'}],
+            annotated,
+            [_reference_sequence(annotated, 1, ('Journal', None), ('12', None))]
+        )
+        assert '<pages>' not in counts
+
+    def test_should_take_the_values_of_the_jats_reference_the_sequence_aligned_to(self):
+        annotated = _empty_annotated()
+        counts = count_citation_numbers(
+            [
+                {JatsSubFieldNames.REFERENCE_YEAR: '1999'},
+                {JatsSubFieldNames.REFERENCE_YEAR: '2001'},
+            ],
+            annotated,
+            [_reference_sequence(annotated, 2, ('2001', 'B-<date>'), ('1999', None))]
+        )
+        assert counts == {'<date>': {'set': 1, 'unmarked': 0}}
+
+    def test_should_count_a_first_page_marked_where_any_occurrence_is(self):
+        annotated = _empty_annotated()
+        counts = count_citation_numbers(
+            [{JatsSubFieldNames.REFERENCE_FPAGE: '5'}],
+            annotated,
+            [_reference_sequence(
+                annotated, 1,
+                ('ed', None), ('.', None), ('5', None), (',', None),
+                ('5', 'B-<pages>'), ('-', '<pages>'), ('9', '<pages>')
+            )]
+        )
+        assert counts['<pages>'] == {'set': 1, 'unmarked': 0}
+
+
+def _sequence(*labelled_tokens: Tuple[str, Optional[str]]) -> List[LabeledLayoutModelData]:
+    return _reference_sequence(_empty_annotated(), 1, *labelled_tokens)
+
+
+class TestHasNumbersApart:
+    def test_should_accept_volume_issue_and_pages_side_by_side(self):
+        assert not has_numbers_apart(_sequence(
+            ('12', 'B-<volume>'), ('(', None), ('3', 'B-<issue>'), (')', None),
+            (':', None), ('5', 'B-<pages>'), ('-', '<pages>'), ('9', '<pages>')
+        ))
+
+    def test_should_flag_an_unlabelled_number_between_volume_and_pages(self):
+        assert has_numbers_apart(_sequence(
+            ('12', 'B-<volume>'), ('(', None), ('3', None), (')', None),
+            (':', None), ('5', 'B-<pages>'), ('-', '<pages>'), ('9', '<pages>')
+        ))
+
+    def test_should_flag_a_page_range_labelled_as_two_spans_far_apart(self):
+        assert has_numbers_apart(_sequence(
+            ('(', None), ('1', 'B-<pages>'), ('-', None), ('2', None), (')', None),
+            (':', None), ('1', None), ('-', None), ('7', 'B-<pages>')
+        ))
+
+    def test_should_not_flag_a_number_outside_the_labelled_numbers(self):
+        assert not has_numbers_apart(_sequence(
+            ('cited', None), ('15', None), (';', None), ('12', 'B-<volume>'),
+            ('(', None), ('3', 'B-<issue>'), (')', None)
+        ))
+
+    def test_should_not_flag_a_number_another_label_carries(self):
+        assert not has_numbers_apart(_sequence(
+            ('12', 'B-<volume>'), ('(', None), ('1999', 'B-<date>'), (')', None),
+            ('5', 'B-<pages>')
+        ))

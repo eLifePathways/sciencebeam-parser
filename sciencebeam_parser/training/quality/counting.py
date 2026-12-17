@@ -5,15 +5,21 @@ taken per document so that a corpus total cannot hide a document that lost its
 references.
 """
 import logging
+import re
 from typing import (
-    AbstractSet, Dict, FrozenSet, Iterable, Iterator, Mapping, Optional, Sequence, Set
+    AbstractSet, Dict, FrozenSet, Iterable, Iterator, List, Mapping, Optional, Sequence,
+    Set, Tuple
 )
 
 from lxml import etree
 
 from sciencebeam_parser.models.data import LabeledLayoutToken, LayoutModelData
 from sciencebeam_parser.training.jats.annotated_document import JatsAnnotatedLayoutDocument
-from sciencebeam_parser.training.jats.field_vocab import CITATION_LABEL_BY_SUB_FIELD
+from sciencebeam_parser.training.jats.field_vocab import (
+    CITATION_LABEL_BY_SUB_FIELD,
+    JatsFieldNames,
+    JatsSubFieldNames
+)
 
 
 LOGGER = logging.getLogger(__name__)
@@ -138,6 +144,123 @@ def count_citation_labels(
         for label in get_labels_for_model_data_list(model_data_list):
             _entry(label)['marked'] += 1
     return counts
+
+
+# The first page stands for the range: a last page is often set shortened.
+CITATION_NUMBER_SUB_FIELDS: Sequence[str] = (
+    JatsSubFieldNames.REFERENCE_VOLUME,
+    JatsSubFieldNames.REFERENCE_ISSUE,
+    JatsSubFieldNames.REFERENCE_FPAGE,
+    JatsSubFieldNames.REFERENCE_YEAR,
+)
+
+BIBLIOGRAPHIC_NUMBER_LABELS: FrozenSet[str] = frozenset({'<volume>', '<issue>', '<pages>'})
+
+_DASH_RE = re.compile('[\u2010-\u2015\u2212]')
+_NUMBER_VALUE_RE = re.compile(r'\d+(?:-\d+)?')
+
+
+def _get_base_label(model_data: LayoutModelData) -> Optional[str]:
+    label = getattr(model_data, 'label', None)
+    if not label or label == 'O':
+        return None
+    return label[2:] if label[:2] in ('B-', 'I-') else label
+
+
+def _get_token_text(model_data: LayoutModelData) -> str:
+    token = model_data.layout_token
+    return _DASH_RE.sub('-', token.text) if token is not None else ''
+
+
+def get_number_value_tokens(text: str) -> Optional[Tuple[str, ...]]:
+    """The tokens a number or number range is set as, or None for any other value."""
+    value = _DASH_RE.sub('-', ''.join(text.split()))
+    if not _NUMBER_VALUE_RE.fullmatch(value):
+        return None
+    return tuple(re.findall(r'\d+|-', value))
+
+
+def _iter_occurrence_starts(
+    token_texts: Sequence[str],
+    value_tokens: Tuple[str, ...]
+) -> Iterator[int]:
+    for start in range(len(token_texts) - len(value_tokens) + 1):
+        if tuple(token_texts[start:start + len(value_tokens)]) == value_tokens:
+            yield start
+
+
+def _get_reference_instance(
+    model_data_list: Sequence[LayoutModelData],
+    annotated: JatsAnnotatedLayoutDocument
+) -> Optional[int]:
+    for model_data in model_data_list:
+        token = model_data.layout_token
+        if token is None or annotated.get_token_field(token) != JatsFieldNames.REFERENCE:
+            continue
+        instance_id = annotated.get_token_instance(token)
+        if instance_id:
+            return instance_id
+    return None
+
+
+def count_citation_numbers(
+    reference_sub_field_texts: Sequence[Mapping[str, str]],
+    annotated: JatsAnnotatedLayoutDocument,
+    model_data_list_list: Sequence[Sequence[LayoutModelData]],
+) -> Dict[str, Dict[str, int]]:
+    """Per number label, references that set the JATS value, and those marking none of it.
+
+    A reference's instance is numbered per JATS reference, matched or not, which
+    is what pairs a training sequence with the values it should carry.
+    """
+    counts: Dict[str, Dict[str, int]] = {}
+    for model_data_list in model_data_list_list:
+        instance_id = _get_reference_instance(model_data_list, annotated)
+        if not instance_id or instance_id > len(reference_sub_field_texts):
+            continue
+        text_by_sub_field = reference_sub_field_texts[instance_id - 1]
+        token_texts = [_get_token_text(model_data) for model_data in model_data_list]
+        for sub_field_name in CITATION_NUMBER_SUB_FIELDS:
+            value_tokens = get_number_value_tokens(text_by_sub_field.get(sub_field_name, ''))
+            if value_tokens is None:
+                continue
+            starts = list(_iter_occurrence_starts(token_texts, value_tokens))
+            if not starts:
+                continue
+            label = CITATION_LABEL_BY_SUB_FIELD[sub_field_name]
+            entry = counts.setdefault(label, {'set': 0, 'unmarked': 0})
+            entry['set'] += 1
+            if not any(
+                _get_base_label(model_data_list[start]) == label for start in starts
+            ):
+                entry['unmarked'] += 1
+    return counts
+
+
+def has_numbers_apart(model_data_list: Sequence[LayoutModelData]) -> bool:
+    """Whether an unlabelled number sits between the reference's volume, issue and pages."""
+    labels: List[Optional[str]] = [
+        _get_base_label(model_data) for model_data in model_data_list
+    ]
+    positions = [
+        index for index, label in enumerate(labels)
+        if label in BIBLIOGRAPHIC_NUMBER_LABELS
+    ]
+    if not positions:
+        return False
+    return any(
+        labels[index] is None and _get_token_text(model_data_list[index]).isdigit()
+        for index in range(positions[0], positions[-1])
+    )
+
+
+def count_references_with_numbers_apart(
+    model_data_list_list: Sequence[Sequence[LayoutModelData]]
+) -> int:
+    return sum(
+        1 for model_data_list in model_data_list_list
+        if has_numbers_apart(model_data_list)
+    )
 
 
 def _get_located_instances_by_field(
