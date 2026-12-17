@@ -20,7 +20,7 @@
             </author>
             <author>
               <persName><forename type="first">Tobias</forename><surname>Fennimore</surname></persName>
-              <affiliation key="aff1">
+              <affiliation key="aff1" cert="low">
                 <orgName type="laboratory">Timber Laboratory</orgName>
                 <orgName>Northfield Institute</orgName>
                 <address><settlement>Leeds</settlement><country>UK</country></address>

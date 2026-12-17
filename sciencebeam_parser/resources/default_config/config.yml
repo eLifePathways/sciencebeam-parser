@@ -136,6 +136,8 @@ processors:
       # How the title and abstract write a word broken at a line end: 'off', 'grobid' or 'by_document'.
       dehyphenate: 'by_document'
       merge_author_blocks: false
+      # Also link an affiliation to an author by position alone, marked as a guess.
+      link_guessed_affiliations: false
     noise_filter:
       enabled: true
       repetition_fraction: 0.5

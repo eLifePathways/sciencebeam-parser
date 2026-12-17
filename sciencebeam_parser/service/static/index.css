@@ -405,6 +405,12 @@ details > summary > h3 {
   font-weight: 600;
 }
 
+.jats-xref.jats-guess {
+  font-weight: normal;
+  font-style: italic;
+  opacity: 0.6;
+}
+
 .jats-xref::before { content: '['; }
 .jats-xref::after { content: ']'; }
 

@@ -442,8 +442,20 @@ class SemanticName(SemanticMixedContentWrapper):
 T_SemanticName = TypeVar('T_SemanticName', bound=SemanticName)
 
 
+@dataclass
+class SemanticAffiliationLink:
+    affiliation: 'SemanticAffiliationAddress'
+    rule: str
+    is_guess: bool = False
+
+
+@dataclass
 class SemanticAuthor(SemanticName):
-    pass
+    affiliation_links: List[SemanticAffiliationLink] = field(default_factory=list)
+
+    @property
+    def affiliations(self) -> List['SemanticAffiliationAddress']:
+        return [link.affiliation for link in self.affiliation_links]
 
 
 class SemanticEditor(SemanticName):

@@ -8,6 +8,7 @@ from sciencebeam_parser.document.layout_document import (
 from sciencebeam_parser.document.semantic_document import (
     SemanticAddressLine,
     SemanticAffiliationAddress,
+    SemanticAffiliationLink,
     SemanticAuthor,
     SemanticCountry,
     SemanticDepartment,
@@ -134,30 +135,28 @@ class TestGetTeiAffiliationForSemanticAffiliationAddress:
         ) == ['1']
 
 
-class TestGetTeiAuthorForSemanticAffiliationAddress:
+class TestGetTeiAuthorForSemanticAuthor:
     def test_should_add_all_fields(self):
-        affiliations_by_marker = {
-            '1': [SemanticAffiliationAddress([
+        affiliations = [
+            SemanticAffiliationAddress([
                 SemanticInstitution(layout_block=LayoutBlock.for_text('Institution1'))
-            ])],
-            '2': [SemanticAffiliationAddress([
+            ]),
+            SemanticAffiliationAddress([
                 SemanticInstitution(layout_block=LayoutBlock.for_text('Institution2'))
-            ])],
-            '3': [SemanticAffiliationAddress([
-                SemanticInstitution(layout_block=LayoutBlock.for_text('Other'))
-            ])]
-        }
+            ])
+        ]
         semantic_author = SemanticAuthor([
             SemanticMarker(layout_block=LayoutBlock.for_text('1')),
             SemanticMarker(layout_block=LayoutBlock.for_text('2')),
             SemanticGivenName(layout_block=LayoutBlock.for_text('GivenName1')),
             SemanticSurname(layout_block=LayoutBlock.for_text('Surname1'))
+        ], affiliation_links=[
+            SemanticAffiliationLink(affiliation, 'marker') for affiliation in affiliations
         ])
         tei_author = TeiElementWrapper(
             get_tei_author_for_semantic_author_element(
                 semantic_author,
-                context=DEFAULT_TEI_ELEMENT_FACTORY_CONTEXT,
-                affiliations_by_marker=affiliations_by_marker
+                context=DEFAULT_TEI_ELEMENT_FACTORY_CONTEXT
             )
         )
         LOGGER.debug('tei_author: %r', etree.tostring(tei_author.element))
@@ -173,3 +172,30 @@ class TestGetTeiAuthorForSemanticAffiliationAddress:
         assert tei_author.get_xpath_text_content_list(
             'tei:affiliation/tei:orgName[@type="institution"]'
         ) == ['Institution1', 'Institution2']
+
+    def test_should_mark_a_guessed_affiliation_cert_low(self):
+        affiliation = SemanticAffiliationAddress([
+            SemanticInstitution(layout_block=LayoutBlock.for_text('Institution1'))
+        ])
+        semantic_author = SemanticAuthor([
+            SemanticSurname(layout_block=LayoutBlock.for_text('Surname1'))
+        ], affiliation_links=[SemanticAffiliationLink(affiliation, 'sequence', is_guess=True)])
+        tei_author = TeiElementWrapper(
+            get_tei_author_for_semantic_author_element(
+                semantic_author,
+                context=DEFAULT_TEI_ELEMENT_FACTORY_CONTEXT
+            )
+        )
+        assert tei_author.get_xpath_text_content_list('tei:affiliation/@cert') == ['low']
+
+    def test_should_write_no_affiliation_for_an_author_without_one(self):
+        semantic_author = SemanticAuthor([
+            SemanticSurname(layout_block=LayoutBlock.for_text('Surname1'))
+        ])
+        tei_author = TeiElementWrapper(
+            get_tei_author_for_semantic_author_element(
+                semantic_author,
+                context=DEFAULT_TEI_ELEMENT_FACTORY_CONTEXT
+            )
+        )
+        assert not tei_author.get_xpath_text_content_list('tei:affiliation')
