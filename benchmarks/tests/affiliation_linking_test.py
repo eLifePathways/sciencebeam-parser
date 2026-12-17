@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import unicodedata
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from benchmarks.affiliation_linking import (
@@ -300,6 +301,24 @@ class TestCountRightLinks:
         assert count_right_links([alpha, beta], predicted, [alpha, beta]) == count_right_links(
             [beta, alpha], predicted, [beta, alpha]
         )
+
+    def test_should_take_the_authors_own_where_an_accent_is_a_letter_and_a_combining_mark(self):
+        own = (
+            "Institut Inventé, Département de Biologie Cellulaire et Moléculaire,"
+            " 25 rue Une, 75015 Ville Une, Pays Un"
+        )
+        other = "Département de Biologie, Université de Ville Deux"
+        predicted = unicodedata.normalize("NFD", "Département de Biologie Cellulaire")
+        assert count_right_links([own], [predicted], [own, other]) == 1
+
+    def test_should_take_the_authors_own_where_a_ligature_is_one_character(self):
+        own = (
+            "Invented Institute, Department of Biology and Scientific Imaging,"
+            " 25 Street One, 75015 City One, Country One"
+        )
+        other = "Department of Biology, University Two"
+        predicted = "Department of Biology and Scienti\ufb01c"
+        assert count_right_links([own], [predicted], [own, other]) == 1
 
     def test_should_not_depend_on_the_order_of_an_authors_affiliations(self):
         both = [INSTITUTE_1, INSTITUTE_2]

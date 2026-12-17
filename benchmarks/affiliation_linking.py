@@ -30,6 +30,8 @@ from sciencebeam_judge.parsing.xpath.tei_xpath_functions import (
 )
 from sciencebeam_judge.utils.xml import get_normalized_text_content
 
+from sciencebeam_parser.training.jats.text_normalizer import normalize_for_alignment
+
 from benchmarks.affiliation_xpath import jats_aff_raw_text, tei_aff_raw_text
 from benchmarks.paired_scoring import pair_one_to_one
 from benchmarks.token_set_scoring import TOKEN_SET_EDIT_SIM_SCORING_METHOD
@@ -50,9 +52,13 @@ _token_set_similarity = TOKEN_SET_EDIT_SIM_SCORING_METHOD.wrap_with_preprocessin
 )
 
 
+def _comparable(text: str) -> str:
+    """Case, accents and ligatures ignored, as a PDF spells them apart from the deposit."""
+    return normalize_for_alignment(text)
+
+
 def _affiliation_similarity(gold: str, predicted: str) -> float:
-    """Case ignored, as `affiliation_text` ignores it."""
-    return _token_set_similarity(gold.lower(), predicted.lower())
+    return _token_set_similarity(_comparable(gold), _comparable(predicted))
 
 
 @dataclass
@@ -154,11 +160,11 @@ def extract_affiliations(xml: bytes) -> List[str]:
 
 
 def _words_and_numbers(text: str) -> List[str]:
-    return re.findall(r"[^\W_]+", text.lower())
+    return re.findall(r"[^\W_]+", _comparable(text))
 
 
 def _words(text: str) -> Set[str]:
-    return set(re.findall(r"[^\W\d_]+", text.lower()))
+    return set(re.findall(r"[^\W\d_]+", _comparable(text)))
 
 
 def _numbers(text: str) -> Set[str]:
