@@ -3,8 +3,8 @@ from __future__ import annotations
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from benchmarks.affiliation_linking import LINKED_SCORING_TYPE
-from benchmarks.affiliation_linking_by_surname import (
-    AFFILIATION_LINKED_BY_SURNAME_FIELD,
+from benchmarks.affiliation_linked_text import (
+    AFFILIATION_LINKED_TEXT_FIELD,
     AuthorAffiliations,
     extract_author_affiliations,
     iter_affiliation_pairs,
@@ -279,9 +279,9 @@ class TestScoreLinkedAffiliations:
             (score["field_name"], score["scoring_type"], score["scoring_method"])
             for score in scores
         ] == [
-            (AFFILIATION_LINKED_BY_SURNAME_FIELD, LINKED_SCORING_TYPE, "exact"),
-            (AFFILIATION_LINKED_BY_SURNAME_FIELD, LINKED_SCORING_TYPE, "levenshtein"),
-            (AFFILIATION_LINKED_BY_SURNAME_FIELD, LINKED_SCORING_TYPE, "edit_sim"),
+            (AFFILIATION_LINKED_TEXT_FIELD, LINKED_SCORING_TYPE, "exact"),
+            (AFFILIATION_LINKED_TEXT_FIELD, LINKED_SCORING_TYPE, "levenshtein"),
+            (AFFILIATION_LINKED_TEXT_FIELD, LINKED_SCORING_TYPE, "edit_sim"),
         ]
 
     def test_should_match_every_link_attached_to_the_right_author(self):

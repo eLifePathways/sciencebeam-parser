@@ -132,7 +132,7 @@ A gold author missed, or affiliations attached to nobody, are links missed. A na
 
 The judge's mapping has no way to select a link, so the field is scored in [`benchmarks/affiliation_linking.py`](../benchmarks/affiliation_linking.py).
 
-`affiliation_linked_by_surname` is the previous form of the field, kept for comparison: authors are paired by normalised surname, the forename initial breaking a tie, as in GROBID's metric, and each author's affiliations are compared one to one by the field's scoring methods, so it scores the affiliation text as well as the link. It is scored in [`benchmarks/affiliation_linking_by_surname.py`](../benchmarks/affiliation_linking_by_surname.py).
+`affiliation_linked_text` is the previous form of the field, kept for comparison: authors are paired by normalised surname, the forename initial breaking a tie, as in Grobid's metric, and each author's affiliations are compared one to one by the field's scoring methods, so it scores the affiliation text as well as the link. It is scored in [`benchmarks/affiliation_linked_text.py`](../benchmarks/affiliation_linked_text.py).
 
 ## The predictions store
 

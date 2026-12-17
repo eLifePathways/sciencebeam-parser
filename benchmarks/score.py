@@ -19,9 +19,9 @@ from sciencebeam_judge.evaluation.score_aggregation import (
 from sciencebeam_judge.evaluation.scoring_types.scoring_types import resolve_scoring_type
 from sciencebeam_judge.parsing.xml import parse_xml
 
-from benchmarks.affiliation_linking_by_surname import (
-    AFFILIATION_LINKED_BY_SURNAME_FIELD,
-    score_linked_affiliations as score_linked_affiliations_by_surname,
+from benchmarks.affiliation_linked_text import (
+    AFFILIATION_LINKED_TEXT_FIELD,
+    score_linked_affiliations as score_linked_affiliation_texts,
 )
 from benchmarks.affiliation_linking import (
     AFFILIATION_LINKED_FIELD,
@@ -60,7 +60,7 @@ from benchmarks.variant_match import (
 LOGGER = logging.getLogger(__name__)
 
 
-LINKED_FIELDS = {AFFILIATION_LINKED_FIELD, AFFILIATION_LINKED_BY_SURNAME_FIELD}
+LINKED_FIELDS = {AFFILIATION_LINKED_FIELD, AFFILIATION_LINKED_TEXT_FIELD}
 
 
 def _score_pair(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
@@ -119,8 +119,8 @@ def _score_pair(  # pylint: disable=too-many-arguments,too-many-positional-argum
         ))
     if AFFILIATION_LINKED_FIELD in field_names:
         doc_scores += score_linked_affiliations(gold_xml, pred_xml)
-    if AFFILIATION_LINKED_BY_SURNAME_FIELD in field_names:
-        doc_scores += score_linked_affiliations_by_surname(gold_xml, pred_xml, measures)
+    if AFFILIATION_LINKED_TEXT_FIELD in field_names:
+        doc_scores += score_linked_affiliation_texts(gold_xml, pred_xml, measures)
     return doc_scores
 
 

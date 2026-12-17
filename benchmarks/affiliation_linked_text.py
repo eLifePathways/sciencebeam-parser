@@ -24,7 +24,7 @@ from sciencebeam_utils.utils.xml import get_text_content
 
 from benchmarks.affiliation_linking import LINKED_SCORING_TYPE
 
-AFFILIATION_LINKED_BY_SURNAME_FIELD = "affiliation_linked_by_surname"
+AFFILIATION_LINKED_TEXT_FIELD = "affiliation_linked_text"
 
 TEI_ROOT_TAG = "TEI"
 
@@ -276,7 +276,7 @@ def score_linked_affiliations(
     ))
     return [
         {
-            "field_name": AFFILIATION_LINKED_BY_SURNAME_FIELD,
+            "field_name": AFFILIATION_LINKED_TEXT_FIELD,
             "scoring_type": LINKED_SCORING_TYPE,
             "scoring_method": scoring_method.name,
             "match_score": _match_score(pairs, scoring_method),

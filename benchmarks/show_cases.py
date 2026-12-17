@@ -14,7 +14,7 @@ from lxml import etree as lxml_etree
 
 from sciencebeam_judge.parsing.xml import parse_xml
 
-from benchmarks.affiliation_linking_by_surname import AFFILIATION_LINKED_BY_SURNAME_FIELD
+from benchmarks.affiliation_linked_text import AFFILIATION_LINKED_TEXT_FIELD
 from benchmarks.affiliation_linking import (
     AFFILIATION_LINKED_FIELD,
     LINKED_SCORING_METHOD,
@@ -90,7 +90,7 @@ def _linked_affiliations_text(xml: bytes) -> Optional[str]:
 def _extract_field_values(xml_path: Path, field: str, xml_mapping: dict) -> List[str]:
     if not xml_path.exists():
         return []
-    if field in (AFFILIATION_LINKED_FIELD, AFFILIATION_LINKED_BY_SURNAME_FIELD):
+    if field in (AFFILIATION_LINKED_FIELD, AFFILIATION_LINKED_TEXT_FIELD):
         # Not a field the judge's mapping selects, so there is nothing to ask it for. One
         # value rather than one per author: the authors are compared together, and a
         # list here is read as alternatives of which a prediction matched one.
