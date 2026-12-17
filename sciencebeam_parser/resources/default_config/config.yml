@@ -450,7 +450,7 @@ sequence_model_profiles:
   delft_hub:
     extends: grobid_crf
     header:
-      path: 'hf://sciencialab/grobid-model-header@dca8c2b5338300511dc254a73aae987c014e6cca/grobid-header-BidLSTM_CRF_FEATURES-no_embeddings'
+      path: 'hf://sciencialab/grobid-model-header@398097ea4cd9a5bc694ffa9dade33b1efe9a62cd/grobid-header-BidLSTM_CRF_FEATURES-no_embeddings'
       engine: 'delft'
       feature_flavour: 'grobid'
       weight_file: 'model.safetensors'
