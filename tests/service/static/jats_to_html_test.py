@@ -1153,6 +1153,18 @@ class TestAffiliationReferences:
             affiliation['id'] for affiliation in view_model['affiliations']
         ] == ['aff1', 'aff2']
 
+    def test_should_list_affiliations_where_there_is_no_author(self):
+        html = get_rendered_article(get_article_xml(
+            front=(
+                '<contrib-group>'
+                '<aff id="aff1"><institution content-type="orgname">A University'
+                '</institution></aff>'
+                '</contrib-group>'
+            )
+        ))
+        assert 'jats-authors' not in html
+        assert 'id="aff1"' in html
+
     def test_should_keep_what_separates_two_authors_inside_the_first(self):
         html = get_rendered_article(AFFILIATED_ARTICLE_XML)
         authors = re.search(

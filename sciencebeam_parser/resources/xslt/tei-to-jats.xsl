@@ -88,7 +88,8 @@
 
       <xsl:if test="tei:fileDesc/tei:sourceDesc/tei:biblStruct/tei:analytic/tei:author">
         <contrib-group>
-          <xsl:for-each select="tei:fileDesc/tei:sourceDesc/tei:biblStruct/tei:analytic/tei:author">
+          <!-- an affiliation linked to no author is an aff no contrib points to -->
+          <xsl:for-each select="tei:fileDesc/tei:sourceDesc/tei:biblStruct/tei:analytic/tei:author[not(tei:note[@type='dummy_author'])]">
             <contrib contrib-type="author">
               <xsl:apply-templates select="tei:persName"/>
 

@@ -951,6 +951,40 @@ class TestTeiToJatsXslt:
             affs = jats.xpath('front/article-meta/contrib-group/aff')
             assert [aff.attrib.get('id') for aff in affs] == [AFFILIATION_1['key']]
 
+        def test_should_add_an_unlinked_affiliation_without_a_contrib(
+            self, tei_to_jats_xslt_fn
+        ):
+            dummy_author = TEI_E.author(
+                TEI_E.note('Dummy author for orphan affiliations', type='dummy_author'),
+                _author_affiliation(**AFFILIATION_2)
+            )
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(authors=[
+                _author(affiliation=_author_affiliation(**AFFILIATION_1)),
+                dummy_author
+            ])))
+
+            persons = jats.xpath('front/article-meta/contrib-group/contrib')
+            assert [_get_text(person, './name/surname') for person in persons] == [
+                LAST_NAME_1
+            ]
+            affs = jats.xpath('front/article-meta/contrib-group/aff')
+            assert [aff.attrib.get('id') for aff in affs] == [
+                AFFILIATION_1['key'], AFFILIATION_2['key']
+            ]
+
+        def test_should_add_only_affiliations_where_every_affiliation_is_unlinked(
+            self, tei_to_jats_xslt_fn
+        ):
+            dummy_author = TEI_E.author(
+                TEI_E.note('Dummy author for orphan affiliations', type='dummy_author'),
+                _author_affiliation(**AFFILIATION_1)
+            )
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(authors=[dummy_author])))
+
+            assert jats.xpath('front/article-meta/contrib-group/contrib') == []
+            affs = jats.xpath('front/article-meta/contrib-group/aff')
+            assert [aff.attrib.get('id') for aff in affs] == [AFFILIATION_1['key']]
+
         def test_should_add_an_xref_for_each_affiliation_of_an_author(
             self, tei_to_jats_xslt_fn
         ):

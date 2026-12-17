@@ -303,19 +303,18 @@ function appendAuthorSeparator(element) {
 }
 
 function appendAuthors(parent, viewModel) {
-  if (!viewModel.authors.length) {
-    return;
+  if (viewModel.authors.length) {
+    const affiliationByRid = getAffiliationByRid(viewModel.affiliations);
+    const list = appendElement(
+      parent, 'p', 'jats-authors', viewModel.authorGroup
+    );
+    viewModel.authors.forEach((author, index) => {
+      const element = appendAuthor(list, author, affiliationByRid);
+      if (index < viewModel.authors.length - 1) {
+        appendAuthorSeparator(element);
+      }
+    });
   }
-  const affiliationByRid = getAffiliationByRid(viewModel.affiliations);
-  const list = appendElement(
-    parent, 'p', 'jats-authors', viewModel.authorGroup
-  );
-  viewModel.authors.forEach((author, index) => {
-    const element = appendAuthor(list, author, affiliationByRid);
-    if (index < viewModel.authors.length - 1) {
-      appendAuthorSeparator(element);
-    }
-  });
   if (!viewModel.affiliations.length) {
     return;
   }
