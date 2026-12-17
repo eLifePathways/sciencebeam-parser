@@ -273,7 +273,7 @@ jobs:
             type=registry,ref=ghcr.io/elifepathways/sciencebeam-parser_unstable:buildcache-runtime
 
       # A profile whose models are in the image runs as prod does: with no
-      # network, and nothing writable but /tmp and the logs.
+      # network, and nothing writable but /tmp.
       - name: Decide whether the parser runs offline
         id: offline
         if: ${{ !contains(steps.*.outcome, 'failure') }}
@@ -389,7 +389,6 @@ jobs:
               --network sciencebeam-parser-offline
               --read-only
               --tmpfs /tmp:exec,mode=1777
-              --tmpfs /opt/sciencebeam_parser/logs:mode=1777
             )
           fi
           PROFILE_ENV=()
@@ -617,7 +616,7 @@ jobs:
         run: |
           if docker logs sciencebeam-parser 2>&1 | grep -E \
               'ArtefactNotInImageError|Read-only file system|Temporary failure in name resolution|Name or service not known|Network is unreachable'; then
-            echo "::error::The parser tried to fetch or to write outside /tmp and its logs"
+            echo "::error::The parser tried to fetch or to write outside /tmp"
             exit 1
           fi
 

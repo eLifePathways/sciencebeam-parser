@@ -2,7 +2,7 @@ import argparse
 import logging
 import os
 from logging.config import dictConfig
-from typing import Optional, Sequence
+from typing import AbstractSet, Optional, Sequence
 
 from fastapi import FastAPI
 import uvicorn
@@ -23,6 +23,10 @@ from sciencebeam_parser.resources.default_config import DEFAULT_CONFIG_FILE
 
 
 LOGGER = logging.getLogger(__name__)
+
+
+# Ours rather than `dictConfig`'s, so it is taken off a handler before it is built.
+HANDLER_ENABLED_KEY = 'enabled'
 
 
 def create_app_for_parser(
@@ -84,9 +88,53 @@ def get_app_config(base_config: Optional[AppConfig] = None) -> AppConfig:
     )
 
 
+def get_logger_config_without_handlers(
+    logger_config: dict,
+    removed_handler_names: AbstractSet[str]
+) -> dict:
+    """The logger as configured, no longer naming the handlers that went."""
+    if 'handlers' not in logger_config:
+        return logger_config
+    return {
+        **logger_config,
+        'handlers': [
+            name for name in logger_config['handlers'] if name not in removed_handler_names
+        ]
+    }
+
+
+def get_logging_config_without_disabled_handlers(logging_config: dict) -> dict:
+    """The logging config with the handlers `enabled: false` leaves out removed.
+
+    `dictConfig` builds every handler it is given, referenced or not, so a file
+    handler has to go rather than merely lose its loggers.
+    """
+    handlers = logging_config.get('handlers')
+    if not handlers:
+        return logging_config
+    enabled_handlers = {
+        name: {key: value for key, value in handler_config.items() if key != HANDLER_ENABLED_KEY}
+        for name, handler_config in handlers.items()
+        if handler_config.get(HANDLER_ENABLED_KEY, True)
+    }
+    disabled_handler_names = set(handlers) - set(enabled_handlers)
+    updated_config = {**logging_config, 'handlers': enabled_handlers}
+    if 'loggers' in updated_config:
+        updated_config['loggers'] = {
+            name: get_logger_config_without_handlers(logger_config, disabled_handler_names)
+            for name, logger_config in updated_config['loggers'].items()
+        }
+    if 'root' in updated_config:
+        updated_config['root'] = get_logger_config_without_handlers(
+            updated_config['root'], disabled_handler_names
+        )
+    return updated_config
+
+
 def apply_logging_config(logging_config: Optional[dict] = None):
     if logging_config:
-        for handler_config in logging_config.get('handlers', {}).values():
+        enabled_logging_config = get_logging_config_without_disabled_handlers(logging_config)
+        for handler_config in enabled_logging_config.get('handlers', {}).values():
             filename = handler_config.get('filename')
             if not filename:
                 continue
@@ -94,9 +142,9 @@ def apply_logging_config(logging_config: Optional[dict] = None):
             if dirname:
                 os.makedirs(dirname, exist_ok=True)
         try:
-            dictConfig(logging_config)
+            dictConfig(enabled_logging_config)
         except ValueError:
-            LOGGER.info('logging_config: %r', logging_config)
+            LOGGER.info('logging_config: %r', enabled_logging_config)
             raise
 
 
