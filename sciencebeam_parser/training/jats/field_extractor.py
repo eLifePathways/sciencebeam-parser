@@ -282,19 +282,27 @@ def iter_reference_sub_field_names(
     so a `<ref-list>` inside a `<sub-article>` is not in it: those entries are
     never offered to the aligner and cannot be a shortfall.
     """
+    for text_by_sub_field in iter_reference_sub_field_texts(root):
+        yield frozenset(text_by_sub_field)
+
+
+def iter_reference_sub_field_texts(
+    root: etree._Element,
+) -> Iterator[Dict[str, str]]:
+    """Yield each reference's first value per sub-field, in JATS order."""
     for ref_el in root.xpath('back/ref-list/ref'):
         if not _reference_parent_text(ref_el):
             continue
-        yield frozenset(
-            field_value.sub_field_name
-            for field_value in chain(
-                _iter_reference_author_values(ref_el, JatsFieldNames.REFERENCE),
-                _iter_sub_field_values(
-                    ref_el, JatsFieldNames.REFERENCE, _REFERENCE_SUB_FIELDS
-                ),
-            )
-            if field_value.sub_field_name
-        )
+        text_by_sub_field: Dict[str, str] = {}
+        for field_value in chain(
+            _iter_reference_author_values(ref_el, JatsFieldNames.REFERENCE),
+            _iter_sub_field_values(
+                ref_el, JatsFieldNames.REFERENCE, _REFERENCE_SUB_FIELDS
+            ),
+        ):
+            if field_value.sub_field_name:
+                text_by_sub_field.setdefault(field_value.sub_field_name, field_value.text)
+        yield text_by_sub_field
 
 
 def _local_tag(el: etree._Element) -> str:

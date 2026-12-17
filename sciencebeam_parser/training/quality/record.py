@@ -110,6 +110,8 @@ class ModelQualityRecord:
     entity_element_count: Optional[int] = None
     label_counts: Optional[Dict[str, Dict[str, int]]] = None
     field_counts: Optional[Dict[str, Dict[str, int]]] = None
+    number_counts: Optional[Dict[str, Dict[str, int]]] = None
+    numbers_apart_count: Optional[int] = None
     labelled_content_hash: Optional[str] = None
 
     def to_json_dict(self) -> Dict[str, Any]:
@@ -122,6 +124,10 @@ class ModelQualityRecord:
             json_dict['label_counts'] = self.label_counts
         if self.field_counts:
             json_dict['field_counts'] = self.field_counts
+        if self.number_counts is not None:
+            json_dict['number_counts'] = self.number_counts
+        if self.numbers_apart_count is not None:
+            json_dict['numbers_apart_count'] = self.numbers_apart_count
         return json_dict
 
 

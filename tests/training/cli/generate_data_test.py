@@ -722,6 +722,9 @@ class TestGenerateTrainingDataForLayoutDocument:
         assert label_counts['<title>'] == {'jats': 1, 'marked': 1}
         # The DOI is in the JATS and not on the page: counted, and not marked.
         assert label_counts[IDENTIFIER_LABEL] == {'jats': 1, 'marked': 0}
+        # The JATS declares no volume, issue, pages or year.
+        assert json_dict['number_counts'] == {}
+        assert json_dict['numbers_apart_count'] == 0
 
     def test_should_count_header_fields_declared_located_and_marked(
         self,

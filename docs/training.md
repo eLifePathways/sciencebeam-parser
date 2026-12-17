@@ -98,7 +98,9 @@ citation/quality/example-doc.citation.quality.json
   "jats": {"status": "ok", "reference_count": 45, "aligned_reference_count": 2},
   "written": true,
   "entity_element_count": 2,
-  "label_counts": {"<title>": {"jats": 44, "marked": 2}}
+  "label_counts": {"<title>": {"jats": 44, "marked": 2}},
+  "number_counts": {"<issue>": {"set": 2, "unmarked": 1}},
+  "numbers_apart_count": 1
 }
 ```
 
@@ -124,6 +126,8 @@ citation/quality/example-doc.citation.quality.json
   counts references the training data marks it in. The two differ legitimately —
   a printed reference does not carry everything its JATS does, so a low rate for
   an identifier or a URL is usually the page rather than the pipeline.
+- `number_counts` is per citation label for the reference's volume, issue, first page and year, over references that set the JATS value: `set` counts them, and `unmarked` counts those where no occurrence of the value carries the label. Unlike `label_counts`, a value the page does not set is not counted, so `unmarked` is a value the training data missed.
+- `numbers_apart_count` counts references with an unlabelled number between their first and last `<volume>`, `<issue>` or `<pages>` token. A volume, issue and page range set side by side have none; a value placed on the wrong occurrence of its number, or an issue left unlabelled between volume and pages, usually leaves one. An e-location or a year set between them is counted too, so it is a rate to compare across regenerations rather than a list of defects.
 
 The record is written by the parent process as each document finishes, so a run
 that is interrupted keeps the records it had, and a document that timed out or
