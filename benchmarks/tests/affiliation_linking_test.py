@@ -334,6 +334,15 @@ class TestCountRightLinksOfARepeatedAffiliation:
     def test_should_match_a_gold_affiliation_given_twice_to_one_predicted_copy_once(self):
         assert count_right_links([INSTITUTE_1, INSTITUTE_1], [INSTITUTE_1], [INSTITUTE_1]) == 1
 
+    def test_should_match_a_copy_of_two_affiliations_differing_only_in_punctuation(self):
+        both = ["Institute One, City One", "Institute One; City One"]
+        assert count_right_links(both, list(both), both) == 2
+
+    def test_should_take_the_authors_own_copy_spelled_like_a_co_authors(self):
+        own = "Institute One, City One"
+        other = "Institute One; City One"
+        assert count_right_links([own], [other], [other, own]) == 1
+
 
 class TestCountLinks:
     def test_should_pair_authors_by_full_name_whatever_the_surname_convention(self):

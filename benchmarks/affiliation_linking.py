@@ -191,7 +191,9 @@ def attempted_affiliation(
         if tokens and _words_and_numbers(gold) == tokens
     ]
     if same:
-        return same[0]
+        return min(
+            same, key=lambda gold: (gold not in own_gold_affiliations, gold != predicted)
+        )
     within_own = [
         gold for gold in sorted(own_gold_affiliations)
         if _words(predicted) <= _words(gold)
