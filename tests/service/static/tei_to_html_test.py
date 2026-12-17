@@ -187,6 +187,42 @@ class TestAffiliations:
             affiliation['id'] for affiliation in view_model['affiliations']
         ] == ['aff1', 'aff2']
 
+    def test_should_list_an_affiliation_shared_by_several_authors_once(self):
+        view_model = get_tei_view_model(get_tei_xml(header=(
+            '<fileDesc><sourceDesc><biblStruct><analytic>'
+            '<author><persName><surname>Smith</surname></persName>'
+            '<affiliation key="aff1"><orgName>A University</orgName></affiliation>'
+            '</author>'
+            '<author><persName><surname>Jones</surname></persName>'
+            '<affiliation key="aff2"><orgName>An Institute</orgName></affiliation>'
+            '<affiliation key="aff1"><orgName>A University</orgName></affiliation>'
+            '</author>'
+            '</analytic></biblStruct></sourceDesc></fileDesc>'
+        )))
+        assert [
+            affiliation['id'] for affiliation in view_model['affiliations']
+        ] == ['aff1', 'aff2']
+        assert [
+            [ref['rid'] for ref in author['affiliationRefs']]
+            for author in view_model['authors']
+        ] == [['aff1'], ['aff2', 'aff1']]
+
+    def test_should_list_an_unlinked_affiliation_without_an_author_for_it(self):
+        view_model = get_tei_view_model(get_tei_xml(header=(
+            '<fileDesc><sourceDesc><biblStruct><analytic>'
+            '<author><persName><surname>Smith</surname></persName>'
+            '<affiliation key="aff1"><orgName>A University</orgName></affiliation>'
+            '</author>'
+            '<author><note type="dummy_author">Dummy author for orphan affiliations</note>'
+            '<affiliation key="aff2"><orgName>An Institute</orgName></affiliation>'
+            '</author>'
+            '</analytic></biblStruct></sourceDesc></fileDesc>'
+        )))
+        assert len(view_model['authors']) == 1
+        assert [
+            affiliation['id'] for affiliation in view_model['affiliations']
+        ] == ['aff1', 'aff2']
+
 
 class TestAbstract:
     def test_should_read_every_paragraph_of_the_abstract(self):
