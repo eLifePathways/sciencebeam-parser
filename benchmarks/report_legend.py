@@ -10,6 +10,49 @@ _MAX_INITIALS = 3
 _TRAILING_PARENTHESIS = re.compile(r"^(.*?)\s*\(([^()]*)\)\s*$")
 _WORD_SEPARATORS = re.compile(r"[-_:./+]+")
 
+PARSER_REPO_URL = "https://github.com/eLifePathways/sciencebeam-parser"
+GROBID_REPO_URL = "https://github.com/grobidOrg/grobid"
+# The tag the Benchmark workflow gives the image it builds: `pr-<number>-`, `main-` or
+# `manual-`, then the commit's first eight hex digits and the build's timestamp.
+_PARSER_IMAGE_TAG = re.compile(
+    r"\bsciencebeam-parser:(?P<kind>pr-(?P<number>\d+)|main|manual)"
+    r"-(?P<sha>[0-9a-f]{8})-(?P<timestamp>\d{8}\.\d{4})\b"
+)
+_GROBID_VERSION = re.compile(
+    r"^(?P<tool>grobid) (?P<version>(?P<release>\d+(?:\.\d+)+)\S*)", re.IGNORECASE
+)
+
+
+def _link(text: str, url: str) -> str:
+    return f"[{text}]({url})"
+
+
+def _linked_parser_image(match: re.Match) -> str:
+    kind, number, sha = match.group("kind", "number", "sha")
+    if number:
+        kind = _link(kind, f"{PARSER_REPO_URL}/pull/{number}")
+    sha = _link(sha, f"{PARSER_REPO_URL}/commit/{sha}")
+    return f"sciencebeam-parser:{kind}-{sha}-{match.group('timestamp')}"
+
+
+def linked_label(label: str) -> str:
+    """The label with what it names linked, where it names something that has a page.
+
+    A parser image the Benchmark workflow built links its pull request and the commit
+    it was built from; a GROBID version links its release. For a pull request that
+    commit is the merge GitHub tests, not the branch's head, which is what was run.
+    Anything else is left as it is: a link guessed from a name would mislead.
+    """
+    linked = _PARSER_IMAGE_TAG.sub(_linked_parser_image, label)
+    return _GROBID_VERSION.sub(
+        lambda match: match.group("tool") + " " + _link(
+            match.group("version"),
+            f"{GROBID_REPO_URL}/releases/tag/{match.group('release')}",
+        ),
+        linked,
+        count=1,
+    )
+
 
 def _initials(text: str, limit: int = _MAX_INITIALS) -> str:
     """The first letter of each word, uppercased: `ScienceBeam refs retrained` is SRR.
@@ -96,7 +139,7 @@ def render_legend(
     reference = primary % len(labels)
     rows = []
     for index, (key, label) in enumerate(zip(column_keys(labels), labels)):
-        cells = [key, label]
+        cells = [key, linked_label(label)]
         if with_what:
             cells.append(what_by_label.get(label, ""))
         if with_format:
