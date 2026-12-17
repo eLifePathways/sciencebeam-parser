@@ -365,12 +365,12 @@ class TestCountLinks:
         )
         assert counts == {"expected_count": 1, "predicted_count": 1, "true_positive": 1}
 
-    def test_should_count_a_predicted_affiliation_linked_twice_to_one_author_once(self):
+    def test_should_count_a_predicted_affiliation_repeated_on_one_author_as_a_wrong_link(self):
         counts = count_links(
             [_author("Jo Smith", [INSTITUTE_1])],
             [_author("Jo Smith", [INSTITUTE_1, INSTITUTE_1])],
         )
-        assert counts == {"expected_count": 1, "predicted_count": 1, "true_positive": 1}
+        assert counts == {"expected_count": 1, "predicted_count": 2, "true_positive": 1}
 
     def test_should_score_nothing_where_the_gold_links_no_author(self):
         counts = count_links(

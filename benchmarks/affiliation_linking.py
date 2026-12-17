@@ -247,7 +247,7 @@ def count_links(
             continue
         partner = pairing.get(gold_index)
         predicted_affiliations = (
-            _distinct(predicted[partner].affiliations) if partner is not None else []
+            predicted[partner].affiliations if partner is not None else []
         )
         gold_links = _distinct(gold_author.affiliations)
         counts["expected_count"] += len(gold_links)
@@ -257,7 +257,7 @@ def count_links(
         )
     paired = set(pairing.values())
     counts["predicted_count"] += sum(
-        len(_distinct(author.affiliations))
+        len(author.affiliations)
         for index, author in enumerate(predicted)
         if index not in paired
     )
