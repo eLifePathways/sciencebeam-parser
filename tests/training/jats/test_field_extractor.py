@@ -1,6 +1,7 @@
 # pylint: disable=too-many-lines
 from collections import defaultdict
 
+import pytest
 from lxml import etree
 
 from sciencebeam_parser.training.jats.field_extractor import (
@@ -440,6 +441,32 @@ def _sub_field_by_text(citation_xml: str) -> dict:
         f'<article><back><ref-list><ref>{citation_xml}</ref></ref-list></back></article>'
     )
     return {v.text: v.sub_field_name for v in fvs if v.sub_field_name}
+
+
+class TestReferenceElocationId:
+    def test_is_where_the_reference_has_no_first_page(self):
+        assert _sub_field_by_text(
+            '<element-citation publication-type="journal">'
+            '<source>Fern Journal</source><volume>12</volume>'
+            '<elocation-id>e40213</elocation-id></element-citation>'
+        )['e40213'] == JatsSubFieldNames.REFERENCE_ELOCATION_ID
+
+    @pytest.mark.parametrize('identifier', [
+        '10.1234/fern.5', '2020.01.02.20012345', 'S0000-0000(20)12345-6'
+    ])
+    def test_is_not_an_identifier_set_in_its_place(self, identifier: str):
+        assert identifier not in _sub_field_by_text(
+            '<element-citation publication-type="journal">'
+            '<source>Fern Journal</source>'
+            f'<elocation-id>{identifier}</elocation-id></element-citation>'
+        )
+
+    def test_is_not_taken_beside_a_first_page(self):
+        assert '7731' not in _sub_field_by_text(
+            '<element-citation publication-type="journal">'
+            '<source>Fern Journal</source><fpage>1</fpage><lpage>9</lpage>'
+            '<elocation-id>7731</elocation-id></element-citation>'
+        )
 
 
 class TestReferenceSource:

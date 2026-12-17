@@ -213,6 +213,9 @@ _REFERENCE_SUB_FIELDS = [
     (JatsSubFieldNames.REFERENCE_ISSUE,           './/issue'),
     (JatsSubFieldNames.REFERENCE_FPAGE,           './/fpage'),
     (JatsSubFieldNames.REFERENCE_LPAGE,           './/lpage'),
+    (JatsSubFieldNames.REFERENCE_ELOCATION_ID,
+     './/elocation-id[not(ancestor::ref//fpage)]'
+     '[not(contains(., "."))][not(contains(., "/"))][not(contains(., "("))]'),
     (JatsSubFieldNames.REFERENCE_PUBLISHER_NAME,  './/publisher-name'),
     (JatsSubFieldNames.REFERENCE_PUBLISHER_LOC,   './/publisher-loc'),
     (JatsSubFieldNames.REFERENCE_DOI,             './/pub-id[@pub-id-type="doi"]'),
