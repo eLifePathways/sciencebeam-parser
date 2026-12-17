@@ -1696,6 +1696,27 @@ class TestFullTextProcessorAffiliationAttachment:
             fulltext_models_mock, config=config
         ).get_semantic_document_for_layout_document(layout_document=layout_document)
 
+    def test_should_keep_one_of_two_affiliations_with_the_same_text(
+        self, fulltext_models_mock: MockFullTextModels
+    ):
+        author_block = self._setup_author(
+            fulltext_models_mock, LayoutBlock.for_text('John'), LayoutBlock.for_text('Smith')
+        )
+        affiliation_block_1 = self._setup_affiliation(
+            fulltext_models_mock, LayoutBlock.for_text('Institution1')
+        )
+        affiliation_block_2 = self._setup_affiliation(
+            fulltext_models_mock, LayoutBlock.for_text('Institution1')
+        )
+        semantic_document = self._get_semantic_document(
+            fulltext_models_mock, [author_block], [affiliation_block_1, affiliation_block_2]
+        )
+        (author,) = semantic_document.front.authors
+        assert len(author.affiliations) == 1
+        assert list(
+            semantic_document.front.iter_by_type(SemanticAffiliationAddress)
+        ) == author.affiliations
+
     def test_should_give_a_lone_affiliation_to_every_author(
         self, fulltext_models_mock: MockFullTextModels
     ):

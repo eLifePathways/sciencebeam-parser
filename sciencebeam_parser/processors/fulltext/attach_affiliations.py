@@ -571,3 +571,46 @@ def attach_affiliations_for_front(
         authors, affiliations, original_authors_text, header_clusters,
         link_guesses=link_guesses
     )
+
+
+def get_affiliation_text_key(affiliation: SemanticAffiliationAddress) -> Tuple[str, ...]:
+    """The affiliation's words and numbers, its marker left out."""
+    return tuple(
+        word
+        for semantic_content in affiliation
+        if not isinstance(semantic_content, SemanticMarker)
+        for word in re.findall(r'[^\W_]+', semantic_content.get_text().lower())
+    )
+
+
+def remove_repeated_affiliations(
+    authors: Sequence[SemanticAuthor],
+    affiliations: Sequence[SemanticAffiliationAddress]
+) -> List[SemanticAffiliationAddress]:
+    """Drops a second link of an author to an affiliation with the same text, the
+    confident link kept over a guess. Returns the affiliations linked to nobody whose
+    text an affiliation already kept has, for the caller to remove."""
+    for author in authors:
+        kept: Dict[Tuple[str, ...], SemanticAffiliationLink] = {}
+        for link in author.affiliation_links:
+            key = get_affiliation_text_key(link.affiliation) or (str(id(link)),)
+            if key not in kept or (kept[key].is_guess and not link.is_guess):
+                kept[key] = link
+        kept_links = set(map(id, kept.values()))
+        author.affiliation_links = [
+            link for link in author.affiliation_links if id(link) in kept_links
+        ]
+    seen = {
+        get_affiliation_text_key(affiliation)
+        for author in authors
+        for affiliation in author.affiliations
+    }
+    repeated = []
+    for affiliation in affiliations:
+        if is_attached(affiliation, authors):
+            continue
+        key = get_affiliation_text_key(affiliation)
+        if key and key in seen:
+            repeated.append(affiliation)
+        seen.add(key)
+    return repeated

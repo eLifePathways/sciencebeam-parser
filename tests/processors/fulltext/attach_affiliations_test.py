@@ -27,6 +27,7 @@ from sciencebeam_parser.processors.fulltext.attach_affiliations import (
     is_marker_within_longer_run,
     match_persons_by_cluster,
     pre_link_by_preceding_author_cluster,
+    remove_repeated_affiliations,
     split_by_name_separators
 )
 
@@ -551,3 +552,48 @@ class TestWithoutGuesses:
             ('<affiliation>', aff_1.merged_block)
         ], link_guesses=False)
         assert _attached(authors) == [['Inst1'], ['Inst1']]
+
+
+class TestRemoveRepeatedAffiliations:
+    def test_should_keep_one_link_of_an_author_to_two_copies_of_an_affiliation(self):
+        author = _author('Smith')
+        copy_1, copy_2 = _affiliation('Inst1', '1'), _affiliation('Inst1', '2')
+        add_affiliation(author, copy_1, AffiliationLinkRule.MARKER)
+        add_affiliation(author, copy_2, AffiliationLinkRule.MARKER)
+        repeated = remove_repeated_affiliations([author], [copy_1, copy_2])
+        assert author.affiliations == [copy_1]
+        assert repeated == [copy_2]
+
+    def test_should_keep_the_confident_link_over_a_guess(self):
+        author = _author('Smith')
+        copy_1, copy_2 = _affiliation('Inst1'), _affiliation('Inst1')
+        add_affiliation(author, copy_1, AffiliationLinkRule.SEQUENCE)
+        add_affiliation(author, copy_2, AffiliationLinkRule.MARKER)
+        remove_repeated_affiliations([author], [copy_1, copy_2])
+        assert author.affiliations == [copy_2]
+
+    def test_should_remove_an_unlinked_copy_of_a_linked_affiliation(self):
+        author = _author('Smith')
+        linked, unlinked = _affiliation('Inst1', '1'), _affiliation('Inst1')
+        add_affiliation(author, linked, AffiliationLinkRule.MARKER)
+        assert remove_repeated_affiliations([author], [linked, unlinked]) == [unlinked]
+
+    def test_should_remove_a_second_unlinked_copy(self):
+        first, second = _affiliation('Inst1'), _affiliation('Inst1')
+        assert remove_repeated_affiliations([_author('Smith')], [first, second]) == [second]
+
+    def test_should_keep_copies_linked_to_different_authors(self):
+        smith, madison = _author('Smith'), _author('Madison')
+        copy_1, copy_2 = _affiliation('Inst1', '1'), _affiliation('Inst1', '2')
+        add_affiliation(smith, copy_1, AffiliationLinkRule.MARKER)
+        add_affiliation(madison, copy_2, AffiliationLinkRule.MARKER)
+        assert not remove_repeated_affiliations([smith, madison], [copy_1, copy_2])
+        assert [smith.affiliations, madison.affiliations] == [[copy_1], [copy_2]]
+
+    def test_should_keep_affiliations_differing_only_in_a_number(self):
+        author = _author('Smith')
+        hospital_1, hospital_2 = _affiliation('Hospital No. 1'), _affiliation('Hospital No. 2')
+        add_affiliation(author, hospital_1, AffiliationLinkRule.MARKER)
+        add_affiliation(author, hospital_2, AffiliationLinkRule.MARKER)
+        assert not remove_repeated_affiliations([author], [hospital_1, hospital_2])
+        assert author.affiliations == [hospital_1, hospital_2]

@@ -23,7 +23,8 @@ from sciencebeam_parser.cv_models.cv_model import ComputerVisionModel
 from sciencebeam_parser.processors.fulltext.attach_affiliations import (
     HeaderCluster,
     attach_affiliations_for_front,
-    get_header_clusters
+    get_header_clusters,
+    remove_repeated_affiliations
 )
 from sciencebeam_parser.processors.fulltext.models import FullTextModels
 from sciencebeam_parser.utils.misc import iter_ids
@@ -626,6 +627,11 @@ class FullTextProcessor:
             header_clusters=header_clusters,
             link_guesses=self.config.front.link_guessed_affiliations
         )
+        repeated = remove_repeated_affiliations(authors, affiliations)
+        semantic_front.mixed_content = [
+            semantic_content for semantic_content in semantic_front.mixed_content
+            if not any(semantic_content is affiliation for affiliation in repeated)
+        ]
         LOGGER.debug(
             'attached affiliations: %r',
             [[aff.content_id for aff in author.affiliations] for author in authors]
