@@ -53,7 +53,7 @@ def get_regex_cleaned_layout_block_with_prefix_suffix(
     )
 
 
-class SimpleModelSemanticExtractor(ModelSemanticExtractor):
+class SimpleModelSemanticExtractor(ModelSemanticExtractor, ABC):
     def __init__(
         self,
         semantic_content_class_by_tag: Optional[

@@ -1454,7 +1454,7 @@ def _split_references_by_jats_instance(
     blocks_by_instance: Dict[int, List[LayoutBlock]] = {}
     for block in refs_layout_doc.iter_all_blocks():
         for instance_id, line_group in groupby(
-            block.lines, key=lambda l: line_instance.get(id(l))
+            block.lines, key=lambda line: line_instance.get(id(line))
         ):
             if instance_id is None:
                 continue
