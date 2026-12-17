@@ -2,7 +2,7 @@
 AuthorAffiliationAssigner and HeaderParser pre-link, with the markers first."""
 import logging
 import re
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple, TypeVar
 
 from sciencebeam_parser.document.layout_document import LayoutBlock, LayoutToken
 from sciencebeam_parser.document.semantic_document import (
@@ -16,6 +16,8 @@ from sciencebeam_parser.document.semantic_document import (
 
 
 LOGGER = logging.getLogger(__name__)
+
+T = TypeVar('T')
 
 
 # the labels of the header clusters the pre-link reads
@@ -583,18 +585,44 @@ def get_affiliation_text_key(affiliation: SemanticAffiliationAddress) -> Tuple[s
     )
 
 
-def is_copy_of_affiliation(
-    affiliation: SemanticAffiliationAddress,
-    other: SemanticAffiliationAddress
-) -> bool:
-    """The same text, under the same marker or where one of them has none: two
-    markers set the affiliations apart however alike their text."""
-    text_key = get_affiliation_text_key(affiliation)
-    if not text_key or text_key != get_affiliation_text_key(other):
-        return False
-    marker = get_affiliation_marker_text(affiliation)
-    other_marker = get_affiliation_marker_text(other)
-    return not marker or not other_marker or marker == other_marker
+def get_affiliation_marker_key(affiliation: SemanticAffiliationAddress) -> Tuple[str, ...]:
+    return tuple(re.findall(r'[^\W_]+', get_affiliation_marker_text(affiliation).lower()))
+
+
+def _iter_marked_first(
+    items: Sequence[T],
+    get_affiliation: Callable[[T], SemanticAffiliationAddress]
+) -> List[T]:
+    return sorted(items, key=lambda item: not get_affiliation_marker_key(get_affiliation(item)))
+
+
+def _select_distinct(
+    items: Sequence[T],
+    get_affiliation: Callable[[T], SemanticAffiliationAddress],
+    kept: Sequence[SemanticAffiliationAddress] = ()
+) -> List[T]:
+    """The items whose affiliation repeats none kept before it: a marked one repeats an
+    affiliation of the same text under the same marker, an unmarked one any affiliation
+    of the same text. Marked items are taken first, so an unmarked copy never stands in
+    for affiliations its markers set apart."""
+    kept_keys = {
+        (get_affiliation_text_key(affiliation), get_affiliation_marker_key(affiliation))
+        for affiliation in kept
+    }
+    selected = []
+    for item in _iter_marked_first(items, get_affiliation):
+        affiliation = get_affiliation(item)
+        text_key = get_affiliation_text_key(affiliation)
+        marker_key = get_affiliation_marker_key(affiliation)
+        is_repeat = bool(text_key) and (
+            (text_key, marker_key) in kept_keys
+            if marker_key
+            else any(kept_text == text_key for kept_text, _ in kept_keys)
+        )
+        if not is_repeat:
+            selected.append(item)
+            kept_keys.add((text_key, marker_key))
+    return selected
 
 
 def remove_repeated_affiliations(
@@ -603,28 +631,16 @@ def remove_repeated_affiliations(
 ) -> List[SemanticAffiliationAddress]:
     """Drops a second link of an author to a copy of an affiliation, the confident
     link kept over a guess. Returns the affiliations linked to nobody that copy one
-    already kept, for the caller to remove."""
+    kept, for the caller to remove."""
     for author in authors:
-        kept: List[SemanticAffiliationLink] = []
-        for link in author.affiliation_links:
-            index = next((
-                index for index, kept_link in enumerate(kept)
-                if is_copy_of_affiliation(link.affiliation, kept_link.affiliation)
-            ), None)
-            if index is None:
-                kept.append(link)
-            elif kept[index].is_guess and not link.is_guess:
-                kept[index] = link
-        author.affiliation_links = kept
-    kept_affiliations = [
-        affiliation for author in authors for affiliation in author.affiliations
+        confident_first = sorted(author.affiliation_links, key=lambda link: link.is_guess)
+        selected = set(map(id, _select_distinct(confident_first, lambda link: link.affiliation)))
+        author.affiliation_links = [
+            link for link in author.affiliation_links if id(link) in selected
+        ]
+    linked = [affiliation for author in authors for affiliation in author.affiliations]
+    unlinked = [
+        affiliation for affiliation in affiliations if not is_attached(affiliation, authors)
     ]
-    repeated = []
-    for affiliation in affiliations:
-        if is_attached(affiliation, authors):
-            continue
-        if any(is_copy_of_affiliation(affiliation, other) for other in kept_affiliations):
-            repeated.append(affiliation)
-        else:
-            kept_affiliations.append(affiliation)
-    return repeated
+    selected = set(map(id, _select_distinct(unlinked, lambda affiliation: affiliation, linked)))
+    return [affiliation for affiliation in unlinked if id(affiliation) not in selected]

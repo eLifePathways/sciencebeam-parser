@@ -609,3 +609,26 @@ class TestRemoveRepeatedAffiliations:
         marked, unmarked = _affiliation('Inst1', '1'), _affiliation('Inst1')
         add_affiliation(author, marked, AffiliationLinkRule.MARKER)
         assert remove_repeated_affiliations([author], [marked, unmarked]) == [unmarked]
+
+    def test_should_keep_marked_affiliations_after_an_unmarked_copy(self):
+        unmarked, marked_a, marked_b = (
+            _affiliation('Inst1'), _affiliation('Inst1', 'a'), _affiliation('Inst1', 'b')
+        )
+        assert remove_repeated_affiliations(
+            [_author('Smith')], [unmarked, marked_a, marked_b]
+        ) == [unmarked]
+
+    def test_should_keep_an_authors_links_to_affiliations_under_different_markers(self):
+        author = _author('Smith')
+        unmarked, marked_a, marked_b = (
+            _affiliation('Inst1'), _affiliation('Inst1', 'a'), _affiliation('Inst1', 'b')
+        )
+        add_affiliation(author, unmarked, AffiliationLinkRule.MARKER)
+        add_affiliation(author, marked_a, AffiliationLinkRule.MARKER)
+        add_affiliation(author, marked_b, AffiliationLinkRule.MARKER)
+        remove_repeated_affiliations([author], [unmarked, marked_a, marked_b])
+        assert author.affiliations == [marked_a, marked_b]
+
+    def test_should_take_a_marker_whatever_its_punctuation(self):
+        first, second = _affiliation('Inst1', '1'), _affiliation('Inst1', '1,')
+        assert remove_repeated_affiliations([_author('Smith')], [first, second]) == [second]
