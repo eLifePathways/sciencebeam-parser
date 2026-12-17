@@ -190,7 +190,8 @@ class TestIterEntityValuesPredictedLabels:
         ]
 
 
-class MockModel(Model):
+# no training data generator or parser: nothing here reaches the training path
+class MockModel(Model):  # pylint: disable=abstract-method
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._data_generator = MagicMock(name='data_generator')

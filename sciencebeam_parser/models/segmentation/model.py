@@ -15,7 +15,8 @@ from sciencebeam_parser.models.segmentation.training_data import (
 LOGGER = logging.getLogger(__name__)
 
 
-class SegmentationModel(Model):
+# no semantic extractor: segmentation labels regions, and produces no semantic content
+class SegmentationModel(Model):  # pylint: disable=abstract-method
     def get_data_generator(
         self,
         document_features_context: DocumentFeaturesContext
