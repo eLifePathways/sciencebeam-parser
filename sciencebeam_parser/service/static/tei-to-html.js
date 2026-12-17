@@ -186,6 +186,30 @@ function getAuthorElements(analytic) {
   return getChildElements(analytic, 'author');
 }
 
+/* Where the parser puts the affiliations it linked to no author. */
+function isDummyAuthor(node) {
+  return getChildElements(node, 'note')
+    .some((note) => getAttribute(note, 'type') === 'dummy_author');
+}
+
+/* An affiliation shared by several authors is written under each of them. */
+function getDistinctAffiliationElements(authors) {
+  const keys = new Set();
+  return authors
+    .flatMap((author) => getChildElements(author, 'affiliation'))
+    .filter((affiliation) => {
+      const key = getAttribute(affiliation, 'key');
+      if (!key) {
+        return true;
+      }
+      if (keys.has(key)) {
+        return false;
+      }
+      keys.add(key);
+      return true;
+    });
+}
+
 function getAuthor(node) {
   return {
     label: node.name,
@@ -337,10 +361,8 @@ export function getTeiArticleViewModel(article) {
     authorGroup: analytic
       ? { label: analytic.name, path: analytic.path }
       : null,
-    authors: authors.map(getAuthor),
-    affiliations: authors.flatMap(
-      (author) => getChildElements(author, 'affiliation').map(getAffiliation)
-    ),
+    authors: authors.filter((author) => !isDummyAuthor(author)).map(getAuthor),
+    affiliations: getDistinctAffiliationElements(authors).map(getAffiliation),
     abstracts: profileDesc
       ? getChildElements(profileDesc, 'abstract').map(getAbstract)
       : [],
