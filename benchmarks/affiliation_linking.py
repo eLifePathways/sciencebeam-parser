@@ -219,10 +219,6 @@ def count_right_links(
     return len(set(gold) & attempted)
 
 
-def _distinct(texts: Sequence[str]) -> List[str]:
-    return list(dict.fromkeys(texts))
-
-
 def count_links(
     gold_authors: Sequence[AuthorAffiliations],
     predicted_authors: Sequence[AuthorAffiliations],
@@ -249,11 +245,10 @@ def count_links(
         predicted_affiliations = (
             predicted[partner].affiliations if partner is not None else []
         )
-        gold_links = _distinct(gold_author.affiliations)
-        counts["expected_count"] += len(gold_links)
+        counts["expected_count"] += len(gold_author.affiliations)
         counts["predicted_count"] += len(predicted_affiliations)
         counts["true_positive"] += count_right_links(
-            gold_links, predicted_affiliations, gold_affiliations
+            gold_author.affiliations, predicted_affiliations, gold_affiliations
         )
     paired = set(pairing.values())
     counts["predicted_count"] += sum(
