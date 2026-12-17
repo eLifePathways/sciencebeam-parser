@@ -220,6 +220,13 @@ published `segmentation` corpus, since it is one column wider; a corpus read
 from GROBID's own `raw` and `tei` gets the column off the matched TEI line, so
 it can be.
 
+Pass `--retokenize-subdigits` with `--model-name=citation` to split each token
+where letters meet digits, as the citation model splits its input at inference:
+`S58` becomes `S` and `58`, both labelled as the span they sit in. Without it the
+tokens match GROBID's trainer, which does not split them, so data generated with
+the flag should not be mixed with GROBID's published `citation` corpus; assemble
+GROBID's citation TEI with the flag as well. The run record states which was used.
+
 #### Pairing a raw file with its TEI
 
 Each row of a raw feature file is paired with a line of the training TEI by

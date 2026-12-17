@@ -379,6 +379,34 @@ def _get_training_tei_with_references(
 
 
 class TestCitationTrainingTeiParser:
+    def test_should_keep_a_letter_and_its_digits_as_one_token_by_default(self):
+        tei_root = _get_training_tei_with_references([
+            TEI_E('bibl', TEI_E('biblScope', {'unit': 'page'}, 'S12-S19'))
+        ])
+        tag_result = get_training_tei_parser().parse_training_tei_to_tag_result(
+            tei_root
+        )
+        assert tag_result == [[
+            ('S12', 'B-<pages>'),
+            ('-', 'I-<pages>'),
+            ('S19', 'I-<pages>')
+        ]]
+
+    def test_should_split_a_letter_from_its_digits_when_asked_to(self):
+        tei_root = _get_training_tei_with_references([
+            TEI_E('bibl', TEI_E('biblScope', {'unit': 'page'}, 'S12-S19'))
+        ])
+        tag_result = CitationTrainingTeiParser(
+            retokenize_subdigits=True
+        ).parse_training_tei_to_tag_result(tei_root)
+        assert tag_result == [[
+            ('S', 'B-<pages>'),
+            ('12', 'I-<pages>'),
+            ('-', 'I-<pages>'),
+            ('S', 'I-<pages>'),
+            ('19', 'I-<pages>')
+        ]]
+
     def test_should_parse_single_token_labelled_training_tei_lines(self):
         tei_root = _get_training_tei_with_references([
             TEI_E('bibl', *[

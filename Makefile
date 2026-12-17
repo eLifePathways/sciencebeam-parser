@@ -16,7 +16,8 @@ UNIT_PYTEST_IGNORE = \
 	--ignore=tests/models/delft_model_impl_test.py \
 	--ignore=tests/service/api/models_router_test.py \
 	--ignore=tests/training/cli/generate_delft_data_test.py \
-	--ignore=tests/training/cli/generate_delft_data_quality_test.py
+	--ignore=tests/training/cli/generate_delft_data_quality_test.py \
+	--ignore=tests/training/cli/generate_delft_data_subdigits_test.py
 
 UNIT_PYTEST_ARGS = -m 'not slow and not integration' $(UNIT_PYTEST_IGNORE)
 

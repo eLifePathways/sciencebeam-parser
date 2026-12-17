@@ -25,7 +25,7 @@ def get_run_record_path_for_delft_output_path(delft_output_path: str) -> str:
     return delft_output_path + RUN_RECORD_SUFFIX
 
 
-def get_run_record(
+def get_run_record(  # pylint: disable=too-many-locals
     model_name: str,
     tei_source_path: str,
     raw_source_path: Optional[str],
@@ -34,6 +34,7 @@ def get_run_record(
     source_revision: Optional[str] = None,
     include_extra_columns: bool = False,
     profile: Optional[str] = None,
+    retokenize_subdigits: bool = False,
 ) -> Dict[str, Any]:
     refused: List[Dict[str, Any]] = [
         {
@@ -65,6 +66,7 @@ def get_run_record(
         },
         'include_extra_columns': include_extra_columns,
         'profile': profile,
+        'retokenize_subdigits': retokenize_subdigits,
         'documents': {
             'read': len(assembled_records),
             'refused': len(refused),

@@ -33,6 +33,10 @@ class TestGetRunRecordPathForDelftOutputPath:
 
 
 class TestGetRunRecord:
+    def test_should_record_whether_tokens_were_split_at_subdigits(self):
+        assert _run_record([])['retokenize_subdigits'] is False
+        assert _run_record([], retokenize_subdigits=True)['retokenize_subdigits'] is True
+
     def test_should_name_the_profile_it_generated_under(self):
         assert _run_record([], profile='grobid_crf')['profile'] == 'grobid_crf'
 

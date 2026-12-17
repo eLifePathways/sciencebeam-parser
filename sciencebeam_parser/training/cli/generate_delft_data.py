@@ -30,6 +30,7 @@ from sciencebeam_parser.document.layout_document import (
     LayoutDocument
 )
 
+from sciencebeam_parser.models.citation.model import CitationModel
 from sciencebeam_parser.models.data import (
     DocumentFeaturesContext,
     LabeledLayoutToken,
@@ -201,6 +202,15 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         )
     )
     parser.add_argument(
+        '--retokenize-subdigits',
+        action='store_true',
+        help=(
+            'Split the citation training tokens where letters meet digits, as the'
+            ' citation model does at inference (`S58` becomes `S` and `58`). Without'
+            ' it the tokens match GROBID\'s trainer, which does not split them.'
+        )
+    )
+    parser.add_argument(
         '--source-name',
         type=str,
         required=False,
@@ -333,9 +343,17 @@ def get_raw_file_list_for_tei_file_list(
 
 def get_training_tei_parser_for_model_name(
     model_name: str,
-    sciencebeam_parser: ScienceBeamParser
+    sciencebeam_parser: ScienceBeamParser,
+    retokenize_subdigits: bool = False
 ) -> TrainingTeiParser:
     model = sciencebeam_parser.fulltext_models.get_sequence_model_by_name(model_name)
+    if retokenize_subdigits:
+        if not isinstance(model, CitationModel):
+            raise ValueError(
+                '--retokenize-subdigits applies to the citation model only, not %r'
+                % model_name
+            )
+        return model.get_training_tei_parser(retokenize_subdigits=True)
     try:
         training_tei_parser = model.get_training_tei_parser()
         assert training_tei_parser is not None
@@ -771,11 +789,13 @@ def generate_delft_training_data(  # pylint: disable=too-many-locals
     source_name: Optional[str] = None,
     source_revision: Optional[str] = None,
     run_record_path: Optional[str] = None,
-    profile: Optional[str] = None
+    profile: Optional[str] = None,
+    retokenize_subdigits: bool = False
 ):
     training_tei_parser = get_training_tei_parser_for_model_name(
         model_name,
-        sciencebeam_parser=sciencebeam_parser
+        sciencebeam_parser=sciencebeam_parser,
+        retokenize_subdigits=retokenize_subdigits
     )
     data_generator = get_data_generator_for_model_name(
         model_name,
@@ -870,7 +890,8 @@ def generate_delft_training_data(  # pylint: disable=too-many-locals
             source_name=source_name,
             source_revision=source_revision,
             include_extra_columns=include_extra_columns,
-            profile=profile
+            profile=profile,
+            retokenize_subdigits=retokenize_subdigits
         )
     )
     assembly_record_path = quality_output_path or delft_output_path + '.quality.jsonl'
@@ -919,7 +940,8 @@ def run(args: argparse.Namespace):
         source_name=args.source_name,
         source_revision=args.source_revision,
         run_record_path=args.run_record_path,
-        profile=profile
+        profile=profile,
+        retokenize_subdigits=args.retokenize_subdigits
     )
 
 
