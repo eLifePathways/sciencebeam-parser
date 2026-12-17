@@ -12,6 +12,8 @@ logging:
       class: logging.StreamHandler
       stream: ext://sys.stdout
     log_file:
+      # `false` leaves the handler out, and its directory uncreated
+      enabled: true
       level: INFO
       formatter: default
       class: logging.handlers.RotatingFileHandler

@@ -210,15 +210,18 @@ ENV SCIENCEBEAM_DELFT_INPUT_WINDOW_STRIDE=1800
 # torch would otherwise pick CUDA whenever the host happens to expose a GPU
 ENV SCIENCEBEAM_DELFT_DEVICE=cpu
 
-# `logs/server.log` in the logging config is relative to this directory, and
+# `docker logs` already carries what the file would, and a container has no
+# shell habit of grepping a path inside it
+ENV SCIENCEBEAM_PARSER__LOGGING__HANDLERS__LOG_FILE__ENABLED=false
+
 # the caches follow HOME
 ENV HOME=/home/sciencebeam
-RUN mkdir -p "${HOME}/.cache" logs \
-    && chown -R sciencebeam:sciencebeam "${HOME}" logs
+RUN mkdir -p "${HOME}/.cache" \
+    && chown -R sciencebeam:sciencebeam "${HOME}"
 
 USER sciencebeam
 
-RUN test -w logs && test -w "${HOME}/.cache" && python --version
+RUN test -w "${HOME}/.cache" && python --version
 
 CMD [ "--port=8070", "--host=0.0.0.0" ]
 ENTRYPOINT ["/usr/bin/dumb-init", "--", "/opt/sciencebeam_parser/docker/entrypoint.sh"]
