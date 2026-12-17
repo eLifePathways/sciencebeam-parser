@@ -54,6 +54,13 @@ holding.
 
 The limit is per process. The service runs one process, so it is per instance.
 
+`pdfalto.files_limit` (2000 as shipped) is the bitmap images pdfalto may extract
+from one document, and `pdfalto.vector_limit` (20,000) the vector paths it may
+emit for a page. Both bound the asset directory written beside the ALTO, which
+shares the storage the conversion's temporary files use. A document past either
+is still answered: it comes back without the figures that were left out, and the
+log says so.
+
 Size is bounded as well as time. `layout_document.max_block_count` (200,000 as
 shipped) is the blocks a document may have, and `layout_document.max_token_count`
 (1,000,000) the layout tokens, counted after tokenizing, which splits a string

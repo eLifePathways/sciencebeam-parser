@@ -21,8 +21,10 @@ from sciencebeam_parser.app.profiles import (
 )
 from sciencebeam_parser.config.config import AppConfig, get_download_dir
 from sciencebeam_parser.external.pdfalto.wrapper import (
+    DEFAULT_PDFALTO_FILES_LIMIT,
     DEFAULT_PDFALTO_MEMORY_LIMIT_MB,
     DEFAULT_PDFALTO_TIMEOUT_SECONDS,
+    DEFAULT_PDFALTO_VECTOR_LIMIT,
     PdfAltoWrapper,
     get_annotation_xml_path,
     get_default_pdfalto_binary_path
@@ -104,6 +106,16 @@ ZIP_ENTRY_NAME_BY_MEDIA_TYPE = {
 
 
 LAYOUT_DOCUMENT_CONFIG_KEY = 'layout_document'
+
+
+def get_configured_limit(
+    config_section: dict,
+    key: str,
+    default: Optional[int]
+) -> Optional[int]:
+    """The configured ceiling, or `None` where the configuration lifts it."""
+    value = config_section.get(key, default)
+    return int(value) if value else None
 
 
 @dataclass(frozen=True)
@@ -298,19 +310,23 @@ class ScienceBeamBaseParser:
         )
         # A configured path (local, URL, or `archive.zip!/inner/path`) overrides the
         # executable bundled with the `pdfalto` wheel.
-        configured_pdfalto_path = config['pdfalto'].get('path')
-        configured_memory_limit_mb = config['pdfalto'].get(
-            'memory_limit_mb', DEFAULT_PDFALTO_MEMORY_LIMIT_MB
-        )
+        pdfalto_config = config['pdfalto']
+        configured_pdfalto_path = pdfalto_config.get('path')
         self.pdfalto_wrapper = PdfAltoWrapper(
             download_with_zip_path_support(self.download_manager, configured_pdfalto_path)
             if configured_pdfalto_path
             else get_default_pdfalto_binary_path(),
-            timeout_seconds=config['pdfalto'].get(
+            timeout_seconds=pdfalto_config.get(
                 'timeout_seconds', DEFAULT_PDFALTO_TIMEOUT_SECONDS
             ),
-            memory_limit_mb=(
-                int(configured_memory_limit_mb) if configured_memory_limit_mb else None
+            memory_limit_mb=get_configured_limit(
+                pdfalto_config, 'memory_limit_mb', DEFAULT_PDFALTO_MEMORY_LIMIT_MB
+            ),
+            files_limit=get_configured_limit(
+                pdfalto_config, 'files_limit', DEFAULT_PDFALTO_FILES_LIMIT
+            ),
+            vector_limit=get_configured_limit(
+                pdfalto_config, 'vector_limit', DEFAULT_PDFALTO_VECTOR_LIMIT
             )
         )
         self.pdfalto_wrapper.ensure_executable()

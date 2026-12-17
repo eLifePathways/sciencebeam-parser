@@ -12,6 +12,7 @@ from sciencebeam_parser.external.pdfalto.wrapper import (
     PRLIMIT_BINARY_NAME,
     PdfAltoWrapper,
     get_annotation_xml_path,
+    get_asset_directory_path,
     get_default_pdfalto_binary_path,
     get_memory_limited_command
 )
@@ -149,3 +150,82 @@ class TestPdfAltoWrapperMemoryLimit:
                 str(tmp_path / 'in.pdf'), str(tmp_path / 'out.lxml')
             )
         assert 'unlimited' in caplog.text
+
+
+class TestPdfAltoWrapperAssetLimits:
+    def test_should_pass_the_configured_limits_to_the_binary(self, tmp_path: Path):
+        wrapper = PdfAltoWrapper(
+            str(tmp_path / 'pdfalto'), files_limit=1500, vector_limit=9000
+        )
+        command = wrapper.get_command(str(tmp_path / 'in.pdf'), str(tmp_path / 'out.lxml'))
+        assert '-filesLimit' in command
+        assert command[command.index('-filesLimit') + 1] == '1500'
+        assert '-vectorLimit' in command
+        assert command[command.index('-vectorLimit') + 1] == '9000'
+
+    @pytest.mark.parametrize('no_limit', [0, None])
+    def test_should_leave_the_asset_limits_out_where_there_are_none(
+        self, tmp_path: Path, no_limit
+    ):
+        wrapper = PdfAltoWrapper(
+            str(tmp_path / 'pdfalto'), files_limit=no_limit, vector_limit=no_limit
+        )
+        command = wrapper.get_command(str(tmp_path / 'in.pdf'), str(tmp_path / 'out.lxml'))
+        assert '-filesLimit' not in command
+        assert '-vectorLimit' not in command
+
+    def test_should_pass_the_limits_before_the_paths(self, tmp_path: Path):
+        pdf_path = str(tmp_path / 'in.pdf')
+        wrapper = PdfAltoWrapper(str(tmp_path / 'pdfalto'))
+        command = wrapper.get_command(pdf_path, str(tmp_path / 'out.lxml'))
+        assert command.index('-filesLimit') < command.index(pdf_path)
+        assert command.index('-vectorLimit') < command.index(pdf_path)
+
+
+class TestGetAssetDirectoryPath:
+    def test_should_append_to_the_alto_path(self):
+        assert get_asset_directory_path('/tmp/out.lxml') == '/tmp/out.lxml_data'
+
+    def test_should_keep_an_xml_extension(self):
+        assert get_asset_directory_path('/tmp/alto.xml') == '/tmp/alto.xml_data'
+
+
+class TestPdfAltoWrapperFilesLimitWarning:
+    def _get_wrapper_and_assets(self, tmp_path: Path, image_count: int, files_limit):
+        asset_dir = tmp_path / 'out.lxml_data'
+        asset_dir.mkdir()
+        for index in range(image_count):
+            (asset_dir / f'image-{index}.png').write_bytes(b'')
+        (asset_dir / 'image-vector.svg').write_bytes(b'')
+        binary_path = _write_fake_binary(tmp_path / 'pdfalto', 'true')
+        return PdfAltoWrapper(binary_path, files_limit=files_limit)
+
+    def test_should_say_so_where_the_images_reach_the_limit(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ):
+        wrapper = self._get_wrapper_and_assets(tmp_path, image_count=3, files_limit=3)
+        with caplog.at_level(logging.WARNING):
+            wrapper.convert_pdf_to_pdfalto_xml(
+                str(tmp_path / 'in.pdf'), str(tmp_path / 'out.lxml')
+            )
+        assert 'files_limit' in caplog.text
+
+    def test_should_stay_quiet_where_the_images_stay_under_the_limit(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ):
+        wrapper = self._get_wrapper_and_assets(tmp_path, image_count=2, files_limit=3)
+        with caplog.at_level(logging.WARNING):
+            wrapper.convert_pdf_to_pdfalto_xml(
+                str(tmp_path / 'in.pdf'), str(tmp_path / 'out.lxml')
+            )
+        assert 'files_limit' not in caplog.text
+
+    def test_should_stay_quiet_without_a_limit(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ):
+        wrapper = self._get_wrapper_and_assets(tmp_path, image_count=9, files_limit=None)
+        with caplog.at_level(logging.WARNING):
+            wrapper.convert_pdf_to_pdfalto_xml(
+                str(tmp_path / 'in.pdf'), str(tmp_path / 'out.lxml')
+            )
+        assert 'files_limit' not in caplog.text

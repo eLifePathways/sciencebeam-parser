@@ -61,6 +61,10 @@ pdfalto:
   timeout_seconds: 120
   # Megabytes of address space pdfalto may map. `null` or `0` is no limit.
   memory_limit_mb: 6096
+  # Bitmap images pdfalto may extract from one document. `null` or `0` is no limit.
+  files_limit: 2000
+  # Vector paths pdfalto may emit for one page. `null` or `0` is no limit.
+  vector_limit: 20000
 layout_document:
   # Blocks one document may have. `null` or `0` is no limit.
   max_block_count: 200000

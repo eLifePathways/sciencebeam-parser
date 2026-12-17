@@ -34,6 +34,7 @@ from sciencebeam_parser.app.parser import (
     ScienceBeamParserSession,
     UnsupportedRequestMediaTypeScienceBeamParserError,
     UnsupportedResponseMediaTypeScienceBeamParserError,
+    get_configured_limit,
     normalize_layout_document
 )
 
@@ -587,6 +588,26 @@ class TestNormalizeLayoutDocument:
         assert [
             token.text for token in layout_document.iter_all_tokens()
         ] == ['one', ',', 'two', ',', 'three']
+
+
+class TestGetConfiguredLimit:
+    def test_should_use_the_default_where_the_configuration_says_nothing(self):
+        assert get_configured_limit({}, 'files_limit', 2000) == 2000
+
+    def test_should_use_the_configured_value(self):
+        assert get_configured_limit({'files_limit': 12}, 'files_limit', 2000) == 12
+
+    @pytest.mark.parametrize('configured_value', [0, None])
+    def test_should_treat_zero_or_empty_as_no_limit(self, configured_value):
+        assert get_configured_limit(
+            {'files_limit': configured_value}, 'files_limit', 2000
+        ) is None
+
+
+class TestShippedPdfAltoConfig:
+    def test_should_limit_the_assets_one_document_may_produce(self, app_config: AppConfig):
+        assert app_config.props['pdfalto']['files_limit'] == 2000
+        assert app_config.props['pdfalto']['vector_limit'] == 20000
 
 
 class TestLayoutDocumentLimits:
