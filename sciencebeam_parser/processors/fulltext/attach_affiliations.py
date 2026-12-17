@@ -583,34 +583,48 @@ def get_affiliation_text_key(affiliation: SemanticAffiliationAddress) -> Tuple[s
     )
 
 
+def is_copy_of_affiliation(
+    affiliation: SemanticAffiliationAddress,
+    other: SemanticAffiliationAddress
+) -> bool:
+    """The same text, under the same marker or where one of them has none: two
+    markers set the affiliations apart however alike their text."""
+    text_key = get_affiliation_text_key(affiliation)
+    if not text_key or text_key != get_affiliation_text_key(other):
+        return False
+    marker = get_affiliation_marker_text(affiliation)
+    other_marker = get_affiliation_marker_text(other)
+    return not marker or not other_marker or marker == other_marker
+
+
 def remove_repeated_affiliations(
     authors: Sequence[SemanticAuthor],
     affiliations: Sequence[SemanticAffiliationAddress]
 ) -> List[SemanticAffiliationAddress]:
-    """Drops a second link of an author to an affiliation with the same text, the
-    confident link kept over a guess. Returns the affiliations linked to nobody whose
-    text an affiliation already kept has, for the caller to remove."""
+    """Drops a second link of an author to a copy of an affiliation, the confident
+    link kept over a guess. Returns the affiliations linked to nobody that copy one
+    already kept, for the caller to remove."""
     for author in authors:
-        kept: Dict[Tuple[str, ...], SemanticAffiliationLink] = {}
+        kept: List[SemanticAffiliationLink] = []
         for link in author.affiliation_links:
-            key = get_affiliation_text_key(link.affiliation) or (str(id(link)),)
-            if key not in kept or (kept[key].is_guess and not link.is_guess):
-                kept[key] = link
-        kept_links = set(map(id, kept.values()))
-        author.affiliation_links = [
-            link for link in author.affiliation_links if id(link) in kept_links
-        ]
-    seen = {
-        get_affiliation_text_key(affiliation)
-        for author in authors
-        for affiliation in author.affiliations
-    }
+            index = next((
+                index for index, kept_link in enumerate(kept)
+                if is_copy_of_affiliation(link.affiliation, kept_link.affiliation)
+            ), None)
+            if index is None:
+                kept.append(link)
+            elif kept[index].is_guess and not link.is_guess:
+                kept[index] = link
+        author.affiliation_links = kept
+    kept_affiliations = [
+        affiliation for author in authors for affiliation in author.affiliations
+    ]
     repeated = []
     for affiliation in affiliations:
         if is_attached(affiliation, authors):
             continue
-        key = get_affiliation_text_key(affiliation)
-        if key and key in seen:
+        if any(is_copy_of_affiliation(affiliation, other) for other in kept_affiliations):
             repeated.append(affiliation)
-        seen.add(key)
+        else:
+            kept_affiliations.append(affiliation)
     return repeated

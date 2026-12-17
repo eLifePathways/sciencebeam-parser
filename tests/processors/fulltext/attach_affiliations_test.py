@@ -557,7 +557,7 @@ class TestWithoutGuesses:
 class TestRemoveRepeatedAffiliations:
     def test_should_keep_one_link_of_an_author_to_two_copies_of_an_affiliation(self):
         author = _author('Smith')
-        copy_1, copy_2 = _affiliation('Inst1', '1'), _affiliation('Inst1', '2')
+        copy_1, copy_2 = _affiliation('Inst1', '1'), _affiliation('Inst1', '1')
         add_affiliation(author, copy_1, AffiliationLinkRule.MARKER)
         add_affiliation(author, copy_2, AffiliationLinkRule.MARKER)
         repeated = remove_repeated_affiliations([author], [copy_1, copy_2])
@@ -597,3 +597,15 @@ class TestRemoveRepeatedAffiliations:
         add_affiliation(author, hospital_2, AffiliationLinkRule.MARKER)
         assert not remove_repeated_affiliations([author], [hospital_1, hospital_2])
         assert author.affiliations == [hospital_1, hospital_2]
+
+    def test_should_keep_affiliations_of_the_same_text_under_different_markers(self):
+        affiliation_a, affiliation_b = _affiliation('Inst1', 'a'), _affiliation('Inst1', 'b')
+        assert not remove_repeated_affiliations(
+            [_author('Smith')], [affiliation_a, affiliation_b]
+        )
+
+    def test_should_remove_an_unmarked_copy_of_a_marked_affiliation(self):
+        author = _author('Smith')
+        marked, unmarked = _affiliation('Inst1', '1'), _affiliation('Inst1')
+        add_affiliation(author, marked, AffiliationLinkRule.MARKER)
+        assert remove_repeated_affiliations([author], [marked, unmarked]) == [unmarked]
