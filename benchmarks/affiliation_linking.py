@@ -13,6 +13,7 @@ a parser could be held to.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Dict, List, Optional, Sequence, Set
@@ -214,9 +215,15 @@ def count_right_links(
     gold_affiliations: Sequence[str],
 ) -> int:
     """How many of one author's gold affiliations one of its predicted affiliations is an
-    attempt at, each counted once."""
-    attempted = {attempted_affiliation(text, gold_affiliations, gold) for text in predicted}
-    return len(set(gold) & attempted)
+    attempt at, each predicted affiliation matching one gold affiliation at most."""
+    attempted: Counter[str] = Counter(
+        attempt
+        for attempt in (
+            attempted_affiliation(text, gold_affiliations, gold) for text in predicted
+        )
+        if attempt is not None
+    )
+    return (Counter(gold) & attempted).total()
 
 
 def count_links(
