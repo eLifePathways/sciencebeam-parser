@@ -195,6 +195,7 @@ fields:
   - author_full_names
   - affiliation_text
   - affiliation_linked
+  - affiliation_linked_by_surname
   - keywords
   - body_section_titles
   - figure_labels

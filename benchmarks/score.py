@@ -19,6 +19,10 @@ from sciencebeam_judge.evaluation.score_aggregation import (
 from sciencebeam_judge.evaluation.scoring_types.scoring_types import resolve_scoring_type
 from sciencebeam_judge.parsing.xml import parse_xml
 
+from benchmarks.affiliation_linking_by_surname import (
+    AFFILIATION_LINKED_BY_SURNAME_FIELD,
+    score_linked_affiliations as score_linked_affiliations_by_surname,
+)
 from benchmarks.affiliation_linking import (
     AFFILIATION_LINKED_FIELD,
     LINKED_SCORING_METHOD,
@@ -56,6 +60,9 @@ from benchmarks.variant_match import (
 LOGGER = logging.getLogger(__name__)
 
 
+LINKED_FIELDS = {AFFILIATION_LINKED_FIELD, AFFILIATION_LINKED_BY_SURNAME_FIELD}
+
+
 def _score_pair(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
     gold_xml: bytes,
     pred_xml: bytes,
@@ -69,7 +76,7 @@ def _score_pair(  # pylint: disable=too-many-arguments,too-many-positional-argum
 ) -> List[dict]:
     # A link between two values is not something the judge's mapping can select, so the
     # field is scored apart from the ones it reads.
-    value_field_names = [f for f in field_names if f != AFFILIATION_LINKED_FIELD]
+    value_field_names = [f for f in field_names if f not in LINKED_FIELDS]
     pair_by = {
         field: pair_field for field, pair_field in (field_pair_by or {}).items()
         if field in value_field_names
@@ -112,6 +119,8 @@ def _score_pair(  # pylint: disable=too-many-arguments,too-many-positional-argum
         ))
     if AFFILIATION_LINKED_FIELD in field_names:
         doc_scores += score_linked_affiliations(gold_xml, pred_xml)
+    if AFFILIATION_LINKED_BY_SURNAME_FIELD in field_names:
+        doc_scores += score_linked_affiliations_by_surname(gold_xml, pred_xml, measures)
     return doc_scores
 
 
@@ -213,7 +222,7 @@ def _build_field_scoring_types(
         # Scored one way only, so its type is not the config's to set: the default
         # would otherwise label it `string` and the report would look it up as that.
         f: (
-            LINKED_SCORING_TYPE if f == AFFILIATION_LINKED_FIELD
+            LINKED_SCORING_TYPE if f in LINKED_FIELDS
             else per_field.get(f, {}).get("type", default_type)
         )
         for f in field_names
