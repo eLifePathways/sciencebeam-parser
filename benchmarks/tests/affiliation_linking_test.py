@@ -359,6 +359,27 @@ class TestCountLinks:
         )
         assert counts == {"expected_count": 2, "predicted_count": 2, "true_positive": 2}
 
+    def test_should_pair_names_whatever_their_word_order_and_case(self):
+        counts = count_links(
+            [_author("Lima Ana", [INSTITUTE_1]), _author("BRUNO SOUZA", [INSTITUTE_2])],
+            [_author("Ana Lima", [INSTITUTE_1]), _author("Bruno Souza", [INSTITUTE_2])],
+        )
+        assert counts == {"expected_count": 2, "predicted_count": 2, "true_positive": 2}
+
+    def test_should_pair_names_whatever_their_accents(self):
+        counts = count_links(
+            [_author("Ana Lima Conceição", [INSTITUTE_1])],
+            [_author("Ana Lima Conceicao", [INSTITUTE_1])],
+        )
+        assert counts["true_positive"] == 1
+
+    def test_should_not_pair_names_without_a_word_in_common(self):
+        counts = count_links(
+            [_author("Ana Lima", [INSTITUTE_1]), _author("Bruno Souza", [INSTITUTE_2])],
+            [_author("Ana Lima", [INSTITUTE_1]), _author("Department of Physics", [INSTITUTE_2])],
+        )
+        assert counts == {"expected_count": 2, "predicted_count": 2, "true_positive": 1}
+
     def test_should_miss_every_link_of_an_author_without_a_partner(self):
         counts = count_links([_author("Jo Smith", [INSTITUTE_1, INSTITUTE_2])], [])
         assert counts == {"expected_count": 2, "predicted_count": 0, "true_positive": 0}

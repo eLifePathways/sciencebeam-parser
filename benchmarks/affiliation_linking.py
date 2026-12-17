@@ -1,6 +1,7 @@
 """Whether each affiliation is linked to the author it belongs to.
 
-Authors are paired one to one on their full name, as `pair_by` pairs references. A
+Authors are paired one to one on their full name, word order, case and accents aside, and
+only where the names share a word. A
 predicted affiliation is taken as an attempt at the gold affiliation of the document it is
 most like, and a link is right where that gold affiliation is linked to the gold author
 paired with the predicted one. How well the text was extracted is `affiliation_text`'s
@@ -18,7 +19,9 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Dict, List, Optional, Sequence, Set
 
+import numpy as np
 from lxml import etree
+from scipy.optimize import linear_sum_assignment
 
 from sciencebeam_judge.parsing.xml import parse_ignore_namespace
 from sciencebeam_judge.parsing.xpath.jats_xpath_functions import (
@@ -34,7 +37,6 @@ from sciencebeam_judge.utils.xml import get_normalized_text_content
 from sciencebeam_parser.training.jats.text_normalizer import normalize_for_alignment
 
 from benchmarks.affiliation_xpath import jats_aff_raw_text, tei_aff_raw_text
-from benchmarks.paired_scoring import pair_one_to_one
 from benchmarks.token_set_scoring import TOKEN_SET_EDIT_SIM_SCORING_METHOD
 
 AFFILIATION_LINKED_FIELD = "affiliation_linked"
@@ -172,6 +174,27 @@ def _numbers(text: str) -> Set[str]:
     return set(re.findall(r"\d+", text))
 
 
+def _name_similarity(gold: str, predicted: str) -> float:
+    if not _words(gold) & _words(predicted):
+        return 0.0
+    return _token_set_similarity(_comparable(gold), _comparable(predicted))
+
+
+def pair_authors(gold_names: Sequence[str], predicted_names: Sequence[str]) -> Dict[int, int]:
+    """Each gold author's predicted partner, maximising the total name similarity."""
+    if not gold_names or not predicted_names:
+        return {}
+    similarities = np.array(
+        [[_name_similarity(gold, predicted) for predicted in predicted_names]
+         for gold in gold_names],
+        dtype=float,
+    )
+    rows, cols = linear_sum_assignment(similarities, maximize=True)
+    return {
+        int(row): int(col) for row, col in zip(rows, cols) if similarities[row, col] > 0
+    }
+
+
 def _is_like(gold: str, predicted: str) -> bool:
     return _affiliation_similarity(gold, predicted) >= LINK_SIMILARITY_THRESHOLD
 
@@ -244,7 +267,7 @@ def count_links(
         gold_affiliations = list(dict.fromkeys(
             text for author in gold for text in author.affiliations
         ))
-    pairing = pair_one_to_one(
+    pairing = pair_authors(
         [author.name for author in gold], [author.name for author in predicted]
     )
     for gold_index, gold_author in enumerate(gold):
