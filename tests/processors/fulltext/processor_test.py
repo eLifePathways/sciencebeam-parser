@@ -50,6 +50,7 @@ from sciencebeam_parser.document.semantic_document import (
 )
 from sciencebeam_parser.document.tei_document import get_tei_for_semantic_document
 from sciencebeam_parser.models.citation.extract import DEFAULT_REFERENCE_KEPT_BY_ANY_OF
+from sciencebeam_parser.models.data import CalloutTypes, ReferenceCallouts
 from sciencebeam_parser.processors.fulltext import processor as processor_module
 from sciencebeam_parser.processors.fulltext.processor import (
     FullTextProcessor,
@@ -761,6 +762,52 @@ class TestFullTextProcessorAffiliation:
         )
         assert len(ref_citations) == 1
         assert ref_citations[0].target_content_ids == ['b0']
+
+    def test_should_give_the_fulltext_model_the_callouts_the_references_know(
+        self, fulltext_models_mock: MockFullTextModels
+    ):
+        body_block = LayoutBlock.for_text('Quill found beetles 1')
+        label_block = LayoutBlock.for_text('[1]')
+        ref_title_block = LayoutBlock.for_text('Lantern beetles')
+        ref_text_block = LayoutBlock.merge_blocks([ref_title_block])
+        ref_block = LayoutBlock.merge_blocks([label_block, ref_text_block])
+        fulltext_processor = FullTextProcessor(
+            fulltext_models_mock,
+            FullTextProcessorConfig(extract=ExtractConfig(reference_fields=True))
+        )
+        fulltext_models_mock.segmentation_model_mock.update_label_by_layout_block(
+            body_block, '<body>'
+        )
+        fulltext_models_mock.segmentation_model_mock.update_label_by_layout_block(
+            ref_block, '<references>'
+        )
+        fulltext_models_mock.reference_segmenter_model_mock.update_label_by_layout_block(
+            label_block, '<label>'
+        )
+        fulltext_models_mock.reference_segmenter_model_mock.update_label_by_layout_block(
+            ref_text_block, '<reference>'
+        )
+        fulltext_models_mock.citation_model_mock.update_label_by_layout_block(
+            ref_title_block, '<title>'
+        )
+        fulltext_model = fulltext_models_mock.fulltext_model
+        with patch.object(
+            fulltext_model,
+            'predict_labels_for_layout_document',
+            wraps=fulltext_model.predict_labels_for_layout_document
+        ) as predict_mock:
+            fulltext_processor.get_semantic_document_for_layout_document(
+                layout_document=LayoutDocument(pages=[LayoutPage(blocks=[
+                    body_block, ref_block
+                ])])
+            )
+        reference_callouts = (
+            predict_mock.call_args.kwargs['document_features_context'].reference_callouts
+        )
+        assert reference_callouts == ReferenceCallouts(
+            known_texts=frozenset({'1'}),
+            callout_type=CalloutTypes.NUMBER
+        )
 
     def test_should_take_the_reference_doi_from_a_link_over_it(
         self, fulltext_models_mock: MockFullTextModels

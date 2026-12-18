@@ -104,6 +104,7 @@ from sciencebeam_parser.models.citation.extract import (
 from sciencebeam_parser.processors.fulltext.reference_links import (
     give_fragment_link_dois_to_previous_references
 )
+from sciencebeam_parser.processors.fulltext.reference_callouts import get_reference_callouts
 from sciencebeam_parser.processors.fulltext.reference_citations import (
     ReferenceCitationLinker,
     link_reference_citations
@@ -293,41 +294,17 @@ class FullTextProcessor:
                 layout_document=layout_document
             )
 
-        if self.config.extract.body_sections:
-            self._update_semantic_section_using_segmentation_result_and_fulltext_model(
-                document.body_section,
-                segmentation_label_result,
-                '<body>',
-                SemanticSectionTypes.OTHER
-            )
-        if self.config.extract.acknowledgements:
-            self._update_semantic_section_using_segmentation_result_and_fulltext_model(
-                document.back_section,
-                segmentation_label_result,
-                '<acknowledgement>',
-                SemanticSectionTypes.ACKNOWLEDGEMENT
-            )
-        if self.config.extract.back_sections:
-            self._update_semantic_section_using_segmentation_result_and_fulltext_model(
-                document.back_section,
-                segmentation_label_result,
-                '<annex>',
-                SemanticSectionTypes.OTHER
-            )
-        if self.config.extract.references:
-            self._extract_raw_references_from_segmentation(
-                semantic_document=document,
-                segmentation_label_result=segmentation_label_result
-            )
+        reference_lists = self.get_reference_lists(
+            segmentation_label_result,
+            links=list(layout_document.iter_all_links())
+        )
+        self._update_sections_using_fulltext_model(
+            document,
+            segmentation_label_result,
+            self._get_document_features_context_for_reference_lists(reference_lists)
+        )
+        document.back_section.mixed_content.extend(reference_lists)
         if self.config.extract.reference_fields:
-            self._extract_reference_fields_from_raw_references(
-                semantic_document=document,
-                links=list(layout_document.iter_all_links())
-            )
-            if self.config.extract.reference_authors or self.config.extract.reference_editors:
-                self._extract_reference_name_lists_from_raw_references(
-                    semantic_document=document
-                )
             references = list(document.iter_by_type_recursively(SemanticReference))
             self._assign_content_ids(references, iter(iter_ids('b')))
             link_reference_citations(document, ReferenceCitationLinker(
@@ -676,17 +653,77 @@ class FullTextProcessor:
             iter(iter_ids('aff'))
         )
 
+    def _update_sections_using_fulltext_model(
+        self,
+        document: SemanticDocument,
+        segmentation_label_result: LayoutDocumentLabelResult,
+        document_features_context: DocumentFeaturesContext
+    ):
+        if self.config.extract.body_sections:
+            self._update_semantic_section_using_segmentation_result_and_fulltext_model(
+                document.body_section,
+                segmentation_label_result,
+                '<body>',
+                SemanticSectionTypes.OTHER,
+                document_features_context=document_features_context
+            )
+        if self.config.extract.acknowledgements:
+            self._update_semantic_section_using_segmentation_result_and_fulltext_model(
+                document.back_section,
+                segmentation_label_result,
+                '<acknowledgement>',
+                SemanticSectionTypes.ACKNOWLEDGEMENT,
+                document_features_context=document_features_context
+            )
+        if self.config.extract.back_sections:
+            self._update_semantic_section_using_segmentation_result_and_fulltext_model(
+                document.back_section,
+                segmentation_label_result,
+                '<annex>',
+                SemanticSectionTypes.OTHER,
+                document_features_context=document_features_context
+            )
+
+    def _get_document_features_context_for_reference_lists(
+        self,
+        reference_lists: Sequence[SemanticReferenceList]
+    ) -> DocumentFeaturesContext:
+        return self.document_features_context._replace(
+            reference_callouts=get_reference_callouts([
+                reference
+                for reference_list in reference_lists
+                for reference in reference_list.iter_by_type(SemanticReference)
+            ])
+        )
+
+    def get_reference_lists(
+        self,
+        segmentation_label_result: LayoutDocumentLabelResult,
+        links: Sequence[LayoutLink] = ()
+    ) -> List[SemanticReferenceList]:
+        """The references with their fields and names, as far as the config extracts them."""
+        if not self.config.extract.references:
+            return []
+        reference_list = self._extract_raw_references_from_segmentation(segmentation_label_result)
+        if reference_list is None:
+            return []
+        reference_lists = [reference_list]
+        if self.config.extract.reference_fields:
+            self._extract_reference_fields_from_raw_references(reference_lists, links=links)
+            if self.config.extract.reference_authors or self.config.extract.reference_editors:
+                self._extract_reference_name_lists_from_raw_references(reference_lists)
+        return reference_lists
+
     def _extract_raw_references_from_segmentation(
         self,
-        semantic_document: SemanticDocument,
         segmentation_label_result: LayoutDocumentLabelResult
-    ):
+    ) -> Optional[SemanticReferenceList]:
         references_layout_document = segmentation_label_result.get_filtered_document_by_label(
             '<references>'
         ).remove_empty_blocks()
         LOGGER.debug('references_layout_document: %s', references_layout_document)
         if not references_layout_document:
-            return
+            return None
         labeled_layout_tokens = self.reference_segmenter_model.predict_labels_for_layout_document(
             references_layout_document,
             document_features_context=self.document_features_context
@@ -699,8 +736,7 @@ class FullTextProcessor:
                 keep_other_text_in_references=self.config.references.keep_other_text
             ))
         )
-        reference_list = SemanticReferenceList(list(semantic_content_iterable))
-        semantic_document.back_section.add_content(reference_list)
+        return SemanticReferenceList(list(semantic_content_iterable))
 
     def _parse_semantic_references(
         self,
@@ -746,12 +782,9 @@ class FullTextProcessor:
 
     def _extract_reference_fields_from_raw_references(
         self,
-        semantic_document: SemanticDocument,
+        reference_lists: Sequence[SemanticReferenceList],
         links: Sequence[LayoutLink] = ()
     ):
-        reference_lists = list(semantic_document.back_section.iter_by_type(
-            SemanticReferenceList
-        ))
         semantic_raw_references = [
             raw_reference
             for reference_list in reference_lists
@@ -849,11 +882,8 @@ class FullTextProcessor:
 
     def _extract_reference_name_lists_from_raw_references(
         self,
-        semantic_document: SemanticDocument
+        reference_lists: Sequence[SemanticReferenceList]
     ):
-        reference_lists = list(semantic_document.back_section.iter_by_type(
-            SemanticReferenceList
-        ))
         ref_list = [
             ref
             for reference_list in reference_lists
@@ -1012,7 +1042,8 @@ class FullTextProcessor:
         semantic_section: SemanticSection,
         segmentation_label_result: LayoutDocumentLabelResult,
         segmentation_tag: str,
-        section_type: str
+        section_type: str,
+        document_features_context: DocumentFeaturesContext
     ):
         layout_document = segmentation_label_result.get_filtered_document_by_label(
             segmentation_tag
@@ -1021,7 +1052,8 @@ class FullTextProcessor:
             semantic_section,
             layout_document,
             section_name=segmentation_tag,
-            section_type=section_type
+            section_type=section_type,
+            document_features_context=document_features_context
         )
 
     def _update_semantic_section_using_layout_document_and_fulltext_model(
@@ -1029,14 +1061,15 @@ class FullTextProcessor:
         semantic_section: SemanticSection,
         layout_document: LayoutDocument,
         section_name: str,
-        section_type: str
+        section_type: str,
+        document_features_context: DocumentFeaturesContext
     ):
         LOGGER.debug('layout_document (%r): %s', section_name, layout_document)
         if not layout_document.pages:
             return
         labeled_layout_tokens = self.fulltext_model.predict_labels_for_layout_document(
             layout_document,
-            document_features_context=self.document_features_context
+            document_features_context=document_features_context
         )
         LOGGER.debug('labeled_layout_tokens (%r): %r', section_name, labeled_layout_tokens)
         entity_blocks = self.fulltext_model.iter_entity_layout_blocks_for_labeled_layout_tokens(
