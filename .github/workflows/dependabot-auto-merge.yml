@@ -19,8 +19,8 @@ jobs:
         run: |
           for name in ${DEPENDENCY_NAMES//,/ }; do
             case "$name" in
-              pdfalto|pypdfium2|delft|sciencebeam-trainer-delft|torch|torchvision)
-                echo "::notice::Not auto-merging: $name can change extraction results; review it against a benchmark run"
+              pdfalto|pypdfium2|delft|sciencebeam-trainer-delft|torch|torchvision|ghcr.io/astral-sh/uv)
+                echo "::notice::Not auto-merging: $name can change what the parser extracts; review it against a benchmark run"
                 gh pr merge --disable-auto "$PR_URL" || true
                 gh pr edit --add-label needs-benchmark "$PR_URL"
                 exit 0
