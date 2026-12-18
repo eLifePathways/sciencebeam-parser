@@ -1,7 +1,7 @@
 import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Annotated, Iterable, Optional, Sequence, Type
+from typing import Annotated, Iterable, NamedTuple, Optional, Sequence, Type
 
 from lxml import etree
 
@@ -35,7 +35,9 @@ from sciencebeam_parser.document.semantic_document import (
 from sciencebeam_parser.external.pdfalto.wrapper import PdfAltoWrapper
 from sciencebeam_parser.models.data import AppFeaturesContext, DocumentFeaturesContext
 from sciencebeam_parser.models.model import Model
+from sciencebeam_parser.models.model import LayoutDocumentLabelResult
 from sciencebeam_parser.models.name.extract import split_name_lists_at_et_al
+from sciencebeam_parser.processors.fulltext.processor import FullTextProcessor
 from sciencebeam_parser.service.api.dependencies import (
     get_profile_bundle,
     get_sciencebeam_parser_session_source_dependency_factory
@@ -66,6 +68,29 @@ VALID_MODEL_OUTPUT_FORMATS = [
     ModelOutputFormats.DATA,
     ModelOutputFormats.XML
 ]
+
+
+def iter_layout_documents_for_segmentation_labels(
+    segmentation_label_result: LayoutDocumentLabelResult,
+    segmentation_labels: Sequence[str]
+) -> Iterable[LayoutDocument]:
+    for segmentation_label in segmentation_labels:
+        layout_document = segmentation_label_result.get_filtered_document_by_label(
+            segmentation_label
+        ).remove_empty_blocks()
+        if not layout_document:
+            LOGGER.info(
+                'empty document for segmentation label %r, available labels: %r',
+                segmentation_label,
+                segmentation_label_result.get_available_labels()
+            )
+            continue
+        yield layout_document
+
+
+class ModelInput(NamedTuple):
+    layout_documents: Iterable[LayoutDocument]
+    document_features_context: DocumentFeaturesContext
 
 
 class ModelResponseRouterFactory:
@@ -157,6 +182,21 @@ class ModelResponseRouterFactory:
     ) -> Iterable[LayoutDocument]:
         return [layout_document]
 
+    def get_model_input(
+        self,
+        layout_document: LayoutDocument,
+        filter_params: dict,
+        profile_bundle: ProfileBundle
+    ) -> ModelInput:
+        return ModelInput(
+            self.iter_filter_layout_document(
+                layout_document,
+                filter_params=filter_params,
+                profile_bundle=profile_bundle
+            ),
+            self.document_features_context
+        )
+
     def handle_post(
         self,
         source: ScienceBeamParserSessionSource,
@@ -200,7 +240,7 @@ class ModelResponseRouterFactory:
             )
             xml_content = output_path.read_bytes()
             root = etree.fromstring(xml_content)
-            layout_document_iterable = self.iter_filter_layout_document(
+            model_input = self.get_model_input(
                 self._apply_noise_filter(
                     get_normalized_layout_document_for_alto_root(
                         root, limits=self.layout_document_limits
@@ -210,11 +250,9 @@ class ModelResponseRouterFactory:
                 filter_params=(filter_params or {}),
                 profile_bundle=profile_bundle
             )
-            data_generator = model.get_data_generator(
-                self.document_features_context
-            )
+            data_generator = model.get_data_generator(model_input.document_features_context)
             data_lines = data_generator.iter_data_lines_for_layout_documents(
-                layout_document_iterable
+                model_input.layout_documents
             )
             response_type = 'text/plain'
             if output_format == ModelOutputFormats.RAW_DATA:
@@ -297,31 +335,26 @@ class SegmentedModelRouterFactory(ModelResponseRouterFactory):
             )
         return router
 
+    def get_segmentation_label_result(
+        self,
+        layout_document: LayoutDocument,
+        profile_bundle: ProfileBundle
+    ) -> LayoutDocumentLabelResult:
+        return profile_bundle.fulltext_models.segmentation_model.get_label_layout_document_result(
+            layout_document,
+            document_features_context=self.document_features_context
+        )
+
     def iter_filter_layout_document_by_segmentation_labels(
         self,
         layout_document: LayoutDocument,
         segmentation_labels: Sequence[str],
         profile_bundle: ProfileBundle
     ) -> Iterable[LayoutDocument]:
-        segmentation_model = profile_bundle.fulltext_models.segmentation_model
-        segmentation_label_result = (
-            segmentation_model.get_label_layout_document_result(
-                layout_document,
-                document_features_context=self.document_features_context
-            )
+        return iter_layout_documents_for_segmentation_labels(
+            self.get_segmentation_label_result(layout_document, profile_bundle),
+            segmentation_labels
         )
-        for segmentation_label in segmentation_labels:
-            layout_document = segmentation_label_result.get_filtered_document_by_label(
-                segmentation_label
-            ).remove_empty_blocks()
-            if not layout_document:
-                LOGGER.info(
-                    'empty document for segmentation label %r, available labels: %r',
-                    segmentation_label,
-                    segmentation_label_result.get_available_labels()
-                )
-                continue
-            yield layout_document
 
     def filter_layout_document_by_segmentation_label(
         self,
@@ -518,7 +551,46 @@ class NameCitationModelRouterFactory(SegmentedModelRouterFactory):
         ]
 
 
-class FullTextChildModelRouterFactory(SegmentedModelRouterFactory):
+class FullTextModelRouterFactory(SegmentedModelRouterFactory):
+    def get_fulltext_model_input(
+        self,
+        layout_document: LayoutDocument,
+        profile_bundle: ProfileBundle
+    ) -> ModelInput:
+        """The fulltext sections, with the callouts the document's references know."""
+        segmentation_label_result = self.get_segmentation_label_result(
+            layout_document, profile_bundle
+        )
+        fulltext_processor = FullTextProcessor(
+            profile_bundle.fulltext_models,
+            profile_bundle.fulltext_processor_config,
+            app_features_context=self.document_features_context.app_features_context
+        )
+        reference_lists = fulltext_processor.get_reference_lists(
+            segmentation_label_result,
+            links=list(layout_document.iter_all_links())
+        )
+        return ModelInput(
+            list(iter_layout_documents_for_segmentation_labels(
+                segmentation_label_result, self.segmentation_labels
+            )),
+            fulltext_processor.get_document_features_context_for_reference_lists(
+                reference_lists
+            )
+        )
+
+    def get_model_input(
+        self,
+        layout_document: LayoutDocument,
+        filter_params: dict,
+        profile_bundle: ProfileBundle
+    ) -> ModelInput:
+        if filter_params['no_use_segmentation']:
+            return super().get_model_input(layout_document, filter_params, profile_bundle)
+        return self.get_fulltext_model_input(layout_document, profile_bundle)
+
+
+class FullTextChildModelRouterFactory(FullTextModelRouterFactory):
     def __init__(
         self,
         *args,
@@ -528,20 +600,30 @@ class FullTextChildModelRouterFactory(SegmentedModelRouterFactory):
         super().__init__(*args, **kwargs)
         self.semantic_type = semantic_type
 
-    def iter_filter_layout_document(
+    def get_model_input(
         self,
         layout_document: LayoutDocument,
         filter_params: dict,
         profile_bundle: ProfileBundle
+    ) -> ModelInput:
+        return ModelInput(
+            self.iter_child_layout_documents(
+                self.get_fulltext_model_input(layout_document, profile_bundle),
+                profile_bundle
+            ),
+            self.document_features_context
+        )
+
+    def iter_child_layout_documents(
+        self,
+        fulltext_model_input: ModelInput,
+        profile_bundle: ProfileBundle
     ) -> Iterable[LayoutDocument]:
         fulltext_model = profile_bundle.fulltext_models.fulltext_model
-        fulltext_layout_documents = list(self.iter_filter_layout_document_by_segmentation_labels(
-            layout_document, self.segmentation_labels, profile_bundle
-        ))
         fulltext_labeled_layout_tokens_list = (
             fulltext_model.predict_labels_for_layout_documents(
-                fulltext_layout_documents,
-                document_features_context=self.document_features_context
+                list(fulltext_model_input.layout_documents),
+                document_features_context=fulltext_model_input.document_features_context
             )
         )
         LOGGER.debug('fulltext_labeled_layout_tokens_list: %r', fulltext_labeled_layout_tokens_list)
@@ -631,7 +713,7 @@ def create_models_router(
     fulltext_segmentation_labels = ['<body>', '<acknowledgement>', '<annex>']
 
     router.include_router(
-        SegmentedModelRouterFactory(
+        FullTextModelRouterFactory(
             'FullText',
             sequence_model_name='fulltext',
             pdfalto_wrapper=pdfalto_wrapper,

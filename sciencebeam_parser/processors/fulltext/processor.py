@@ -301,7 +301,7 @@ class FullTextProcessor:
         self._update_sections_using_fulltext_model(
             document,
             segmentation_label_result,
-            self._get_document_features_context_for_reference_lists(reference_lists)
+            self.get_document_features_context_for_reference_lists(reference_lists)
         )
         document.back_section.mixed_content.extend(reference_lists)
         if self.config.extract.reference_fields:
@@ -684,7 +684,7 @@ class FullTextProcessor:
                 document_features_context=document_features_context
             )
 
-    def _get_document_features_context_for_reference_lists(
+    def get_document_features_context_for_reference_lists(
         self,
         reference_lists: Sequence[SemanticReferenceList]
     ) -> DocumentFeaturesContext:
