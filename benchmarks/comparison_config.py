@@ -16,6 +16,7 @@ from benchmarks.report_cost import COMPUTE_METRICS
 from benchmarks.report_grid import (
     SCOPE_ALL,
     SCOPE_GOLD,
+    SCOPE_HEADLINE,
     ChartConfig,
     ComputeChartConfig,
     DeclaredChart,
@@ -149,8 +150,8 @@ def _parse_chart(entry: Any, index: int):
     _unknown_keys(row, ("field", "method", "scope"), f"charts[{index}].row")
     if not row.get("field") or not row.get("method"):
         raise SelectionError(f"charts[{index}] needs a row with a field and a method")
-    scope = row.get("scope", SCOPE_ALL)
-    if scope not in (SCOPE_ALL, SCOPE_GOLD):
+    scope = row.get("scope", SCOPE_HEADLINE)
+    if scope not in (SCOPE_ALL, SCOPE_GOLD, SCOPE_HEADLINE):
         raise SelectionError(
             f"charts[{index}] has scope {scope!r}; a chart draws one of"
             f" {SCOPE_ALL} or {SCOPE_GOLD}"
@@ -178,8 +179,8 @@ def _parse_fields_chart(entry: dict, index: int) -> FieldsChartConfig:
             raise SelectionError(
                 f"charts[{index}].rows[{position}] needs a field and a method"
             )
-        scope = row.get("scope", SCOPE_ALL)
-        if scope not in (SCOPE_ALL, SCOPE_GOLD):
+        scope = row.get("scope", SCOPE_HEADLINE)
+        if scope not in (SCOPE_ALL, SCOPE_GOLD, SCOPE_HEADLINE):
             raise SelectionError(
                 f"charts[{index}].rows[{position}] has scope {scope!r};"
                 f" a chart draws one of {SCOPE_ALL} or {SCOPE_GOLD}"

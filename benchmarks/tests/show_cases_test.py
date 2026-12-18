@@ -16,6 +16,7 @@ from benchmarks.show_cases import (
     _run_label,
     export_case,
     find_cases,
+    run_show_cases,
     word_diff,
 )
 
@@ -59,7 +60,7 @@ class TestExtractFieldValues:
             encoding="utf-8",
         )
         assert _extract_field_values(xml_path, "affiliation_linked", {}) == [
-            "smith j: Institute 1 | jones: (none)"
+            "Jo Smith: Institute 1 | Jones: (none)"
         ]
 
     def test_should_return_no_value_for_a_document_without_authors(self, tmp_path: Path):
@@ -336,3 +337,14 @@ class TestFindCases:
         run_a = tmp_path / "run_a"
         run_b = tmp_path / "run_b"
         assert not find_cases(run_a, run_b, "title", "edit_sim", None, "regression")
+
+
+class TestRunShowCases:
+    def test_should_look_up_the_linked_field_by_its_only_method(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ):
+        run_show_cases(
+            tmp_path / "run_a", tmp_path / "run_b", "affiliation_linked", "edit_sim",
+            None, "regression", tmp_path / "data", "train", None,
+        )
+        assert "affiliation_linked/exact" in capsys.readouterr().out

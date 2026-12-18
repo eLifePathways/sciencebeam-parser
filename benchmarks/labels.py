@@ -43,6 +43,7 @@ FIELD_LABELS: Dict[str, str] = {
     "author_full_names": "Authors",
     "affiliation_text": "Affiliations",
     "affiliation_linked": "Affiliations (linked)",
+    "affiliation_linked_text": "Affiliations (linked, text)",
     "keywords": "Keywords",
     "body_section_titles": "Section titles",
     "figure_labels": "Figure labels",

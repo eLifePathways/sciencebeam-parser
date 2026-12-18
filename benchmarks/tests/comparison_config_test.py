@@ -14,6 +14,7 @@ from benchmarks.comparison_config import (
     variant_descriptions,
 )
 from benchmarks.report_grid import (
+    SCOPE_HEADLINE,
     ChartConfig,
     ComputeChartConfig,
     FieldsChartConfig,
@@ -173,12 +174,12 @@ class TestToSelection:
         assert isinstance(chart, ChartConfig)
         assert (chart.field, chart.title) == ("title", "Titles")
 
-    def test_should_default_a_chart_to_the_all_documents_row(self):
+    def test_should_default_a_chart_to_the_headline_row(self):
         selection = to_selection(_parse(
             TWO_VARIANTS + "charts:\n  - {row: {field: title, method: exact}}\n"
         ))
         chart = selection.declared_charts[0]
-        assert isinstance(chart, ChartConfig) and chart.scope == "all"
+        assert isinstance(chart, ChartConfig) and chart.scope == SCOPE_HEADLINE
 
     def test_should_reject_a_chart_without_a_method(self):
         with pytest.raises(SelectionError, match="field and a method"):
@@ -373,7 +374,7 @@ class TestFieldsChartConfig:
     def test_should_parse_a_rows_chart(self):
         config = _parse(TWO_VARIANTS + self._ROWS)
         assert _first(config, FieldsChartConfig).rows == (
-            ("title", "levenshtein", "all"), ("abstract", "levenshtein", "all"),
+            ("title", "levenshtein", SCOPE_HEADLINE), ("abstract", "levenshtein", SCOPE_HEADLINE),
         )
 
     def test_should_carry_the_title(self):

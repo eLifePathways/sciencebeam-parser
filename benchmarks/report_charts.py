@@ -20,6 +20,7 @@ from benchmarks.report_grid import (
     GridRow,
     Selection,
     SelectionError,
+    find_row,
 )
 
 # Validated as a set for adjacent marks in both colour-vision and normal-vision terms;
@@ -46,9 +47,11 @@ DPI = 200
 # on a laptop.
 FONT_FAMILY = "Source Sans Pro"
 
+SCOPE_MIXED = "mixed"
 SCOPE_CAPTIONS = {
     "all": "over all {n} documents",
     "gold": "over the {n} documents whose gold records it",
+    SCOPE_MIXED: "over the documents each row covers",
 }
 
 
@@ -404,13 +407,10 @@ def chart_spec(
         corpus for corpus in common
         if chart.corpora is None or corpus in chart.corpora
     ]
-    key = (chart.field, chart.method, chart.scope)
-    overall = next(
-        (row for row in overall_rows if (row.field, row.method, row.scope) == key), None
-    )
+    overall = find_row(overall_rows, chart.field, chart.method, chart.scope)
     if overall is None:
         raise SelectionError(
-            f"Nothing to chart for {chart.field} ({chart.method}, {chart.scope})."
+            f"Nothing to chart for {chart.field} ({chart.method}, {chart.scope or 'headline'})."
             " A chart draws a row the tables show."
         )
     # A corpus subset that overlaps nothing is a chart with no bars rather than a
@@ -418,17 +418,11 @@ def chart_spec(
     if not corpora:
         return None
     per_corpus = [
-        next(
-            (
-                found for found in corpus_grids.get(corpus, [])
-                if (found.field, found.method, found.scope) == key
-            ),
-            None,
-        )
+        find_row(corpus_grids.get(corpus, []), chart.field, chart.method, chart.scope)
         for corpus in corpora
     ]
     return ChartSpec(
-        field=chart.field, method=chart.method, scope=chart.scope,
+        field=chart.field, method=chart.method, scope=overall.scope,
         n_docs=overall.n_docs, corpora=tuple(corpora), series=tuple(labels),
         values=tuple(
             tuple(found.values[index] if found else None for found in per_corpus)
@@ -619,7 +613,7 @@ def fields_chart_specs(
     """
     found = [_overall_row(overall_rows, key) for key in chart.rows]
     missing = [
-        f"{field} ({method}, {scope})"
+        f"{field} ({method}, {scope or 'headline'})"
         for (field, method, scope), row in zip(chart.rows, found) if row is None
     ]
     if missing:
@@ -628,11 +622,14 @@ def fields_chart_specs(
             + ". A chart draws a row the tables show."
         )
     rows = [row for row in found if row is not None]
+    scopes = {row.scope for row in rows}
+    one_document_set = len(scopes) == 1 and len({row.n_docs for row in rows}) == 1
     return [ChartSpec(
-        field=rows[0].field, method=rows[0].method, scope=rows[0].scope,
+        field=rows[0].field, method=rows[0].method,
+        scope=rows[0].scope if one_document_set else SCOPE_MIXED,
         n_docs=max(row.n_docs for row in rows),
         corpora=tuple(row.field for row in rows),
-        group_labels=tuple(_fields_chart_group(chart, row) for row in rows),
+        group_labels=tuple(_fields_chart_group(chart, row, not one_document_set) for row in rows),
         series=tuple(labels),
         values=tuple(
             tuple(row.values[index] for row in rows) for index in range(len(labels))
@@ -652,17 +649,16 @@ def _chart_name(chart: FieldsChartConfig) -> str:
 
 
 def _overall_row(rows: Sequence[GridRow], key) -> Optional[GridRow]:
-    return next(
-        (row for row in rows if (row.field, row.method, row.scope) == key), None
-    )
+    field, method, scope = key
+    return find_row(rows, field, method, scope)
 
 
-def _fields_chart_group(chart: FieldsChartConfig, row: GridRow) -> str:
+def _fields_chart_group(chart: FieldsChartConfig, row: GridRow, name_scope: bool) -> str:
     """The field, plus the method or scope only where the chart mixes them."""
     name = field_label(row.field)
     if len({method for _, method, _ in chart.rows}) > 1:
         name += f" ({row.method})"
-    if len({scope for _, _, scope in chart.rows}) > 1:
+    if name_scope:
         name += f" [{row.scope}]"
     return name
 
