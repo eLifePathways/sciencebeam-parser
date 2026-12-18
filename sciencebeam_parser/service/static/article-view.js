@@ -75,12 +75,14 @@ function appendLink(parent, value, href) {
 
 /* A citation keeps the document's text, links to the entry it targets, and
  * carries that entry's text to rest on. One without a target stays marked. */
+const TARGET_NAMES = { bibr: 'reference', fig: 'figure', figure: 'figure', table: 'table' };
+
 function appendCitation(parent, run, options) {
   const ids = run.reference.split(/\s+/).filter(Boolean);
   const marked = { label: run.label, path: run.path, id: ids.join(' #') };
   if (!ids.length) {
     const element = appendElement(parent, 'span', 'jats-citation jats-unlinked', marked);
-    element.setAttribute('title', 'links to no reference');
+    element.setAttribute('title', 'links to no ' + (TARGET_NAMES[run.targetType] || 'target'));
     appendText(element, run.text);
     return;
   }

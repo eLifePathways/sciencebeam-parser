@@ -61,7 +61,12 @@ function getJatsInline(node) {
   }
   if (node.name === 'xref') {
     return {
-      leaf: { reference: getAttribute(node, 'rid'), label: node.name, path: node.path }
+      leaf: {
+        reference: getAttribute(node, 'rid'),
+        targetType: getAttribute(node, 'ref-type'),
+        label: node.name,
+        path: node.path
+      }
     };
   }
   return null;

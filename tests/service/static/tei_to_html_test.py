@@ -598,7 +598,8 @@ CITED_TEI_XML = get_tei_xml(
         '<ref type="bibr" target="#b0">1</ref>, '
         '<ref type="bibr">2</ref>, '
         '<ref type="bibr" target="#b9">3</ref>; '
-        '<ref type="figure" target="#fig_0">Fig. 1</ref>).</p></div>'
+        '<ref type="figure" target="#fig_0">Fig. 1</ref>, '
+        '<ref type="figure">2A</ref>).</p></div>'
         '<figure xml:id="fig_0"><head>A figure</head><label>1</label></figure>'
     ),
     back=REFERENCE_BACK
@@ -616,12 +617,22 @@ class TestRenderedCitations:
 
     def test_should_keep_the_text_around_each_citation(self):
         text_only = get_text_without_labels(get_rendered_tei(CITED_TEI_XML))
-        assert 'As shown (1, 2, 3; Fig. 1).' in text_only
+        assert 'As shown (1, 2, 3; Fig. 1, 2A).' in text_only
 
     def test_should_mark_a_citation_without_a_target(self):
         html = get_rendered_tei(CITED_TEI_XML)
         assert 'class="jats-citation jats-unlinked"' in html
         assert 'links to no reference' in html
+
+    def test_should_say_a_figure_citation_without_a_target_links_to_no_figure(self):
+        assert 'title="links to no figure"' in get_rendered_tei(CITED_TEI_XML)
+
+    def test_should_leave_a_url_as_text(self):
+        html = get_rendered_tei(get_tei_xml(
+            body='<div><p>See <ref type="url">https://example.org/data</ref>.</p></div>'
+        ))
+        assert 'jats-citation' not in html
+        assert 'See https://example.org/data.' in get_text_without_labels(html)
 
     def test_should_say_a_target_that_is_not_in_the_document(self):
         html = get_rendered_tei(CITED_TEI_XML)
