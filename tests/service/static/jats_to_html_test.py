@@ -1201,6 +1201,23 @@ class TestAffiliationReferences:
         assert 'jats-separator' not in html
 
 
+class TestRenderedCitations:
+    def test_should_link_a_citation_to_the_reference_it_points_at(self):
+        html = get_rendered_article(get_article_xml(
+            body='<sec><p>As shown (<xref ref-type="bibr" rid="r1">1</xref>).</p></sec>',
+            back=(
+                '<ref-list><ref id="r1"><mixed-citation>Quill J. A cited title. 2020.'
+                '</mixed-citation></ref></ref-list>'
+            )
+        ))
+        anchors = re.findall(r'<a [^>]*class="jats-citation"[^>]*>', html)
+        anchor = anchors[0]
+        assert 'href="#r1"' in anchor
+        assert 'title="Quill J. A cited title. 2020."' in anchor
+        assert 'id="r1"' in html
+        assert 'As shown (1).' in get_text_without_labels(html)
+
+
 class TestElementIds:
     def test_should_say_which_one_an_element_with_an_id_is(self):
         html = get_rendered_article(get_article_xml(

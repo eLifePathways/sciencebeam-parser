@@ -53,7 +53,13 @@ function getTeiInline(node) {
     return { style: TEI_RUN_STYLES[getAttribute(node, 'rend')] || {} };
   }
   if (node.name === 'ref') {
-    return { leaf: { reference: getAttribute(node, 'target').replace(/^#/, '') } };
+    return {
+      leaf: {
+        reference: getAttribute(node, 'target').replace(/(^|\s)#/g, '$1'),
+        label: node.name,
+        path: node.path
+      }
+    };
   }
   return null;
 }

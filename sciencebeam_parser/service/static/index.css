@@ -414,6 +414,21 @@ details > summary > h3 {
 .jats-xref::before { content: '['; }
 .jats-xref::after { content: ']'; }
 
+.jats-citation {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.jats-citation:hover { text-decoration: underline; }
+
+.jats-citation.jats-unlinked {
+  color: var(--error);
+  text-decoration: underline dotted;
+}
+
+.jats-references > li:target,
+.jats-figure:target,
+.jats-table:target,
 .jats-affiliations > li:target {
   background: var(--value-bg);
   outline: 2px solid var(--accent);

@@ -60,7 +60,9 @@ function getJatsInline(node) {
     return { style: JATS_RUN_STYLES[node.name] };
   }
   if (node.name === 'xref') {
-    return { leaf: { reference: getAttribute(node, 'rid') } };
+    return {
+      leaf: { reference: getAttribute(node, 'rid'), label: node.name, path: node.path }
+    };
   }
   return null;
 }
