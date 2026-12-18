@@ -90,7 +90,9 @@ class ModelResponseRouterFactory:
         self.sequence_model_name = sequence_model_name
         self.pdfalto_wrapper = pdfalto_wrapper
         self.layout_document_limits = layout_document_limits
-        self.app_features_context = app_features_context
+        self.document_features_context = DocumentFeaturesContext(
+            app_features_context=app_features_context
+        )
         self.model_name = model_name
 
     def get_model(self, profile_bundle: ProfileBundle) -> Model:
@@ -104,9 +106,7 @@ class ModelResponseRouterFactory:
             profile_bundle: Annotated[ProfileBundle, Depends(get_profile_bundle)]
         ) -> dict:
             data_generator = self.get_model(profile_bundle).get_data_generator(
-                DocumentFeaturesContext(
-                    app_features_context=self.app_features_context
-                )
+                self.document_features_context
             )
             return {'feature_names': data_generator.feature_names}
 
@@ -211,9 +211,7 @@ class ModelResponseRouterFactory:
                 profile_bundle=profile_bundle
             )
             data_generator = model.get_data_generator(
-                DocumentFeaturesContext(
-                    app_features_context=self.app_features_context
-                )
+                self.document_features_context
             )
             data_lines = data_generator.iter_data_lines_for_layout_documents(
                 layout_document_iterable
@@ -309,7 +307,7 @@ class SegmentedModelRouterFactory(ModelResponseRouterFactory):
         segmentation_label_result = (
             segmentation_model.get_label_layout_document_result(
                 layout_document,
-                app_features_context=self.app_features_context
+                document_features_context=self.document_features_context
             )
         )
         for segmentation_label in segmentation_labels:
@@ -368,7 +366,7 @@ class NameHeaderModelRouterFactory(SegmentedModelRouterFactory):
         )
         labeled_layout_tokens = header_model.predict_labels_for_layout_document(
             header_layout_document,
-            app_features_context=self.app_features_context
+            document_features_context=self.document_features_context
         )
         LOGGER.debug('labeled_layout_tokens: %r', labeled_layout_tokens)
         semantic_raw_authors_list = list(
@@ -409,7 +407,7 @@ class AffiliationAddressModelRouterFactory(SegmentedModelRouterFactory):
         )
         labeled_layout_tokens = header_model.predict_labels_for_layout_document(
             header_layout_document,
-            app_features_context=self.app_features_context
+            document_features_context=self.document_features_context
         )
         LOGGER.debug('labeled_layout_tokens: %r', labeled_layout_tokens)
         semantic_raw_aff_address_list = list(
@@ -442,7 +440,7 @@ class CitationModelRouterFactory(SegmentedModelRouterFactory):
         )
         labeled_layout_tokens = reference_segmenter_model.predict_labels_for_layout_document(
             references_layout_document,
-            app_features_context=self.app_features_context
+            document_features_context=self.document_features_context
         )
         LOGGER.debug('labeled_layout_tokens: %r', labeled_layout_tokens)
         semantic_raw_references = list(
@@ -476,7 +474,7 @@ class NameCitationModelRouterFactory(SegmentedModelRouterFactory):
         )
         labeled_layout_tokens = reference_segmenter_model.predict_labels_for_layout_document(
             references_layout_document,
-            app_features_context=self.app_features_context
+            document_features_context=self.document_features_context
         )
         LOGGER.debug('labeled_layout_tokens: %r', labeled_layout_tokens)
         semantic_raw_references = list(
@@ -496,7 +494,7 @@ class NameCitationModelRouterFactory(SegmentedModelRouterFactory):
         citation_labeled_layout_tokens_list = (
             citation_model.predict_labels_for_layout_documents(
                 raw_reference_documents,
-                app_features_context=self.app_features_context
+                document_features_context=self.document_features_context
             )
         )
         raw_authors_by_reference = [
@@ -543,7 +541,7 @@ class FullTextChildModelRouterFactory(SegmentedModelRouterFactory):
         fulltext_labeled_layout_tokens_list = (
             fulltext_model.predict_labels_for_layout_documents(
                 fulltext_layout_documents,
-                app_features_context=self.app_features_context
+                document_features_context=self.document_features_context
             )
         )
         LOGGER.debug('fulltext_labeled_layout_tokens_list: %r', fulltext_labeled_layout_tokens_list)

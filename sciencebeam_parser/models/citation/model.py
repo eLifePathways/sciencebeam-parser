@@ -8,7 +8,6 @@ from sciencebeam_parser.models.citation.training_data import (
 )
 
 from sciencebeam_parser.models.data import (
-    AppFeaturesContext,
     DocumentFeaturesContext,
     FEATURE_FLAVOUR_GROBID,
     DEFAULT_FEATURE_FLAVOUR
@@ -85,7 +84,7 @@ class CitationModel(Model):
     def predict_labels_for_layout_documents(
         self,
         layout_documents: List[LayoutDocument],
-        app_features_context: AppFeaturesContext
+        document_features_context: DocumentFeaturesContext
     ) -> List[List[LabeledLayoutToken]]:
         retokenized_documents = self.retokenize_layout_documents(layout_documents)
         non_empty_documents = [
@@ -93,7 +92,7 @@ class CitationModel(Model):
         ]
         labeled_iterator = iter(super().predict_labels_for_layout_documents(
             non_empty_documents,
-            app_features_context=app_features_context
+            document_features_context=document_features_context
         ) if non_empty_documents else [])
         return [
             next(labeled_iterator) if _has_tokens(doc) else []

@@ -13,7 +13,11 @@ from typing import (
     Union
 )
 
-from sciencebeam_parser.models.data import AppFeaturesContext, DEFAULT_APP_FEATURES_CONTEXT
+from sciencebeam_parser.models.data import (
+    AppFeaturesContext,
+    DEFAULT_APP_FEATURES_CONTEXT,
+    DocumentFeaturesContext
+)
 from sciencebeam_parser.models.model import (
     LayoutDocumentLabelResult,
     Model,
@@ -190,7 +194,9 @@ class FullTextProcessor:
         app_features_context: AppFeaturesContext = DEFAULT_APP_FEATURES_CONTEXT
     ) -> None:
         self.fulltext_models = fulltext_models
-        self.app_features_context = app_features_context
+        self.document_features_context = DocumentFeaturesContext(
+            app_features_context=app_features_context
+        )
         if not config:
             config = FullTextProcessorConfig()
         validate_fragment_link_doi(
@@ -248,14 +254,14 @@ class FullTextProcessor:
             return get_layout_document_label_result_with_relabelled_lines(
                 self.segmentation_model.get_label_layout_document_result(
                     layout_document,
-                    app_features_context=self.app_features_context
+                    document_features_context=self.document_features_context
                 ),
                 [line for noise_block in noise_blocks for line in noise_block.block.lines],
                 NOISE_SEGMENTATION_LABEL
             )
         return self.segmentation_model.get_label_layout_document_result(
             remove_noise_blocks(layout_document, noise_blocks),
-            app_features_context=self.app_features_context
+            document_features_context=self.document_features_context
         )
 
     def get_semantic_document_for_layout_document(
@@ -370,7 +376,7 @@ class FullTextProcessor:
             return
         labeled_layout_tokens = self.header_model.predict_labels_for_layout_document(
             header_layout_document,
-            app_features_context=self.app_features_context
+            document_features_context=self.document_features_context
         )
         LOGGER.debug('labeled_layout_tokens: %r', labeled_layout_tokens)
         entity_blocks = list(self.header_model.iter_entity_layout_blocks_for_labeled_layout_tokens(
@@ -585,7 +591,7 @@ class FullTextProcessor:
                 ]
             labeled_layout_tokens_list = self.name_header_model.predict_labels_for_layout_documents(
                 raw_authors_layout_documents,
-                app_features_context=self.app_features_context
+                document_features_context=self.document_features_context
             )
             LOGGER.debug('labeled_layout_tokens_list (author): %r', labeled_layout_tokens_list)
             parsed_per_block = [
@@ -650,7 +656,7 @@ class FullTextProcessor:
                 self.affiliation_address_model
                 .predict_labels_for_layout_documents(
                     raw_aff_layout_documents,
-                    app_features_context=self.app_features_context
+                    document_features_context=self.document_features_context
                 )
             )
             LOGGER.debug('labeled_layout_tokens_list (aff): %r', labeled_layout_tokens_list)
@@ -683,7 +689,7 @@ class FullTextProcessor:
             return
         labeled_layout_tokens = self.reference_segmenter_model.predict_labels_for_layout_document(
             references_layout_document,
-            app_features_context=self.app_features_context
+            document_features_context=self.document_features_context
         )
         LOGGER.debug('labeled_layout_tokens: %r', labeled_layout_tokens)
         semantic_content_iterable = (
@@ -709,7 +715,7 @@ class FullTextProcessor:
             self.citation_model
             .predict_labels_for_layout_documents(
                 layout_documents,
-                app_features_context=self.app_features_context
+                document_features_context=self.document_features_context
             )
         )
         LOGGER.debug('labeled_layout_tokens_list: %r', labeled_layout_tokens_list)
@@ -817,7 +823,7 @@ class FullTextProcessor:
                     for name_tokens in name_tokens_list
                     if name_tokens
                 ],
-                app_features_context=self.app_features_context
+                document_features_context=self.document_features_context
             )
         )
         labeled_index = 0
@@ -924,7 +930,7 @@ class FullTextProcessor:
             model
             .predict_labels_for_layout_documents(
                 layout_documents,
-                app_features_context=self.app_features_context
+                document_features_context=self.document_features_context
             )
         )
         LOGGER.debug('labeled_layout_tokens_list: %r', labeled_layout_tokens_list)
@@ -1030,7 +1036,7 @@ class FullTextProcessor:
             return
         labeled_layout_tokens = self.fulltext_model.predict_labels_for_layout_document(
             layout_document,
-            app_features_context=self.app_features_context
+            document_features_context=self.document_features_context
         )
         LOGGER.debug('labeled_layout_tokens (%r): %r', section_name, labeled_layout_tokens)
         entity_blocks = self.fulltext_model.iter_entity_layout_blocks_for_labeled_layout_tokens(
