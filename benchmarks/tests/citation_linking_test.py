@@ -4,7 +4,7 @@ from typing import Optional, Sequence, Tuple
 
 from benchmarks.affiliation_linking import LINKED_SCORING_TYPE
 from benchmarks.citation_linking import (
-    CITATION_LINKED_FIELD,
+    CITATION_LINK_COUNTS_FIELD,
     count_citation_links,
     extract_citation_links,
     score_citation_links,
@@ -153,7 +153,7 @@ class TestScoreCitationLinks:
         records = score_citation_links(_jats(["r1", "r2"]), _tei(["b0", "b2"]), ["exact"])
         assert len(records) == 1
         record = records[0]
-        assert record["field_name"] == CITATION_LINKED_FIELD
+        assert record["field_name"] == CITATION_LINK_COUNTS_FIELD
         assert record["scoring_type"] == LINKED_SCORING_TYPE
         assert record["scoring_method"] == "exact"
         assert record["match_score"]["true_positive"] == 1

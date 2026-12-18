@@ -22,7 +22,7 @@ from benchmarks.affiliation_linking import LINKED_SCORING_TYPE, TEI_ROOT_TAG
 from benchmarks.paired_scoring import pair_one_to_one
 from benchmarks.reference_xpath import jats_ref_raw_text, tei_ref_raw_text
 
-CITATION_LINKED_FIELD = "citation_linked"
+CITATION_LINK_COUNTS_FIELD = "citation_link_counts"
 
 XML_ID = "{http://www.w3.org/XML/1998/namespace}id"
 
@@ -174,7 +174,7 @@ def score_citation_links(
     }
     return [
         {
-            "field_name": CITATION_LINKED_FIELD,
+            "field_name": CITATION_LINK_COUNTS_FIELD,
             "scoring_type": LINKED_SCORING_TYPE,
             "scoring_method": method,
             "match_score": match_score,

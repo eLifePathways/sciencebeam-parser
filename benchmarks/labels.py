@@ -62,7 +62,7 @@ FIELD_LABELS: Dict[str, str] = {
     "reference_issue": "Reference issues",
     "reference_year": "Reference years",
     "reference_type": "Reference types",
-    "citation_linked": "Citations (linked)",
+    "citation_link_counts": "Citations (link counts)",
 }
 
 

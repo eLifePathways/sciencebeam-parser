@@ -60,7 +60,7 @@ A field's scoring type says how a side holding more than one value resolves it:
 | `ulist` | optimally, in any order | must match |
 | `partial_ulist` | optimally, padding the shorter side | may differ |
 | `best_match` | the best gold/predicted pair anywhere in either list | may differ |
-| `linked` | `affiliation_linked` and `citation_linked` only, see below | — |
+| `linked` | `affiliation_linked` and `citation_link_counts` only, see below | — |
 | `count` | none: compares how many values each side holds | may differ |
 | `count_exact` | none: whether the two sides hold as many values | may differ |
 
@@ -149,9 +149,9 @@ the same methods as the other fields.
 
 ### Citation linking
 
-`citation_linked` scores whether each citation in the body, figure and table captions included, links to the reference it cites. A link is a citation and the reference it names: a gold `xref[@ref-type="bibr"]` and its `rid`, a TEI `ref[@type="bibr"]` and its `target`. A predicted reference stands for the gold reference it is paired with by text, as for the reference fields above, so a link to a reference extracted with slightly different text still counts.
+`citation_link_counts` scores how many citations link to each reference, counted per document over the body, figure and table captions included. A link is a citation and the reference it names: a gold `xref[@ref-type="bibr"]` and its `rid`, a TEI `ref[@type="bibr"]` and its `target`. A predicted reference stands for the gold reference it is paired with by text, as for the reference fields above, so a link to a reference extracted with slightly different text still counts.
 
-The links are compared as a multiset per document: a reference the gold cites three times and the prediction twice is two links right and one missed. Neither the citation's text nor the order of the citations is compared, so a gold `87` and a predicted `87` agree however the callout around them was divided. A citation without a target claims nothing, so it costs recall and not precision. The gold links a range such as `3–5` by its endpoints, so a link to a reference inside it, `4` here, is neither right nor wrong: once per range, beyond the links the gold makes to that reference elsewhere. Expanding a range and linking its endpoints alone score alike. A document whose gold links no citation, which is all of `scielo_mx`, adds nothing in either direction. Only `exact` applies.
+The counts are compared per reference: a reference the gold cites three times and the prediction twice is two links right and one missed. Where a citation sits is not compared, so a gold `87` and a predicted `87` agree however the callout around them was divided, and a link to the wrong reference at one place is offset by a link to that reference missed elsewhere. A citation without a target claims nothing, so it costs recall and not precision. The gold links a range such as `3–5` by its endpoints, so a link to a reference inside it, `4` here, is neither right nor wrong: once per range, beyond the links the gold makes to that reference elsewhere. Expanding a range and linking its endpoints alone score alike. A document whose gold links no citation, which is all of `scielo_mx`, adds nothing in either direction. Only `exact` applies.
 
 The field is scored in [`benchmarks/citation_linking.py`](../benchmarks/citation_linking.py).
 

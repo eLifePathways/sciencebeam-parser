@@ -214,7 +214,7 @@ fields:
   - reference_issue
   - reference_year
   - reference_type
-  - citation_linked
+  - citation_link_counts
 
 scoring:
   # What each scoring type and field means is in docs/benchmarks.md.
@@ -335,7 +335,7 @@ scoring:
       type: string
       pair_by: reference_pairing_text
       methods: [exact]
-    citation_linked:
+    citation_link_counts:
       methods: [exact]
 
 baselines:

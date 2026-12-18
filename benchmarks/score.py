@@ -24,7 +24,7 @@ from benchmarks.affiliation_linking import (
     LINKED_SCORING_TYPE,
     score_linked_affiliations,
 )
-from benchmarks.citation_linking import CITATION_LINKED_FIELD, score_citation_links
+from benchmarks.citation_linking import CITATION_LINK_COUNTS_FIELD, score_citation_links
 from benchmarks.fetch import included_corpora
 from benchmarks.gold_presence import (
     GOLD_PRESENCE_KEY,
@@ -55,7 +55,7 @@ from benchmarks.variant_match import (
 
 LOGGER = logging.getLogger(__name__)
 
-LINKED_FIELDS = {AFFILIATION_LINKED_FIELD, CITATION_LINKED_FIELD}
+LINKED_FIELDS = {AFFILIATION_LINKED_FIELD, CITATION_LINK_COUNTS_FIELD}
 
 
 def _score_pair(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
@@ -114,7 +114,7 @@ def _score_pair(  # pylint: disable=too-many-arguments,too-many-positional-argum
         ))
     if AFFILIATION_LINKED_FIELD in field_names:
         doc_scores += score_linked_affiliations(gold_xml, pred_xml, measures)
-    if CITATION_LINKED_FIELD in field_names:
+    if CITATION_LINK_COUNTS_FIELD in field_names:
         doc_scores += score_citation_links(gold_xml, pred_xml, measures)
     return doc_scores
 

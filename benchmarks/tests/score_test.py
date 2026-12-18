@@ -113,8 +113,8 @@ class TestBuildFieldScoringTypes:
         assert result == {"title": "string", "affiliation_linked": "linked"}
 
     def test_should_give_the_citation_field_the_linked_type(self):
-        result = _build_field_scoring_types(["citation_linked"], "string", {})
-        assert result == {"citation_linked": "linked"}
+        result = _build_field_scoring_types(["citation_link_counts"], "string", {})
+        assert result == {"citation_link_counts": "linked"}
 
 
 class TestDocScoresToDict:
@@ -855,7 +855,7 @@ class TestScoreLinkedAffiliationField:
         assert "| affiliation_linked | linked | 2 | 1.000 | 1.000 |" in report
 
 
-class TestScoreCitationLinkedField:
+class TestScoreCitationLinkCountsField:
     def test_should_score_the_citation_field_beside_the_fields_the_judge_reads(self):
         gold = (
             b'<article><body><p>As shown <xref ref-type="bibr" rid="r1">1</xref>.</p></body>'
@@ -869,10 +869,10 @@ class TestScoreCitationLinkedField:
             b'</note></biblStruct></listBibl></div></back></text></TEI>'
         )
         fields = _doc_scores_to_dict(_score_pair(
-            gold, predicted, ["citation_linked"], ["exact"], prepare_judge(),
+            gold, predicted, ["citation_link_counts"], ["exact"], prepare_judge(),
         ))
-        assert fields["citation_linked"]["scoring_type"] == "linked"
-        assert fields["citation_linked"]["exact"]["f1"] == 1.0
+        assert fields["citation_link_counts"]["scoring_type"] == "linked"
+        assert fields["citation_link_counts"]["exact"]["f1"] == 1.0
 
 
 class TestCoverageNote:
