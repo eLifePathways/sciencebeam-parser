@@ -95,6 +95,7 @@ HUB_PROFILE_BASE = 'grobid_crf'
 FEATURE_FLAVOUR_MODEL_NAMES = ('segmentation', 'header', 'reference_segmenter', 'citation')
 GROBID_TRAINED_PATH_PREFIXES = (
     'https://github.com/kermitt2/grobid/',
+    'https://github.com/grobidOrg/grobid/',
     'hf://sciencialab/'
 )
 
@@ -466,6 +467,7 @@ class TestShippedDelftHubProfile:
 GROBID_FEATURES_TRAINED_HERE = (
     ('reference_segmenter', '_grobid_090_grobid_only'),
     ('citation', '/2026-12-01_CustomBidLSTM_CRF_grobid_090_scielo_preprints_ore_flex'),
+    ('header', '/2026-12-17_CustomBidLSTM_CRF_grobid_261208_scielo_preprints_ore_b30_flex'),
 )
 
 

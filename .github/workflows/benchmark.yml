@@ -397,6 +397,9 @@ jobs:
           fi
           GCP_ENV=()
           if [ -n "${{ steps.gcp_auth.outputs.key_path }}" ]; then
+            # the parser runs as the image's own user, not the runner's
+            sudo chown "$(docker run --rm --entrypoint id ${{ steps.image_tag.outputs.value }} -u)" \
+              "${{ steps.gcp_auth.outputs.key_path }}"
             GCP_ENV=(
               -v "${{ steps.gcp_auth.outputs.key_path }}:/creds/gcp-key.json:ro"
               -e GOOGLE_APPLICATION_CREDENTIALS=/creds/gcp-key.json

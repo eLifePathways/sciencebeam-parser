@@ -1,4 +1,6 @@
-from benchmarks.report_legend import column_keys, render_legend
+from benchmarks.report_legend import column_keys, linked_label, render_legend
+
+PARSER = "https://github.com/eLifePathways/sciencebeam-parser"
 
 
 class TestColumnKeys:
@@ -56,3 +58,55 @@ class TestRenderLegend:
     def test_leaves_the_format_out_where_every_column_shares_it(self):
         lines = render_legend(["main", "pr"], primary=-1, formats=["tei", "tei"])
         assert "Scored on" not in "\n".join(lines)
+
+
+class TestLinkedLabel:
+    def test_links_a_pull_requests_image_to_the_pull_request_and_its_commit(self):
+        assert linked_label(
+            "sciencebeam-parser:pr-895-d767c107-20261217.1539 (grobid_dl)"
+        ) == (
+            f"sciencebeam-parser:[pr-895]({PARSER}/pull/895)"
+            f"-[d767c107]({PARSER}/commit/d767c107)-20261217.1539 (grobid_dl)"
+        )
+
+    def test_links_a_main_image_to_its_commit(self):
+        assert linked_label(
+            "sciencebeam-parser:main-ae8feea5-20261217.1448 (recommended)"
+        ) == (
+            f"sciencebeam-parser:main-[ae8feea5]({PARSER}/commit/ae8feea5)"
+            "-20261217.1448 (recommended)"
+        )
+
+    def test_links_a_dispatched_image_stored_as_main_to_its_commit(self):
+        assert linked_label(
+            "sciencebeam-parser:manual-9d0a62fa-20261109.0959 on main (delft_hub)"
+        ) == (
+            f"sciencebeam-parser:manual-[9d0a62fa]({PARSER}/commit/9d0a62fa)"
+            "-20261109.0959 on main (delft_hub)"
+        )
+
+    def test_links_a_grobid_version_to_its_release(self):
+        assert linked_label("grobid 0.9.1-crf (default)") == (
+            "grobid [0.9.1-crf](https://github.com/grobidOrg/grobid/releases/tag/0.9.1)"
+            " (default)"
+        )
+
+    def test_leaves_a_label_naming_nothing_with_a_page_as_it_is(self):
+        for label in [
+            "jats-agentic-annotation qwen3.5-9b-rl-v5full-s20 (default)",
+            "sciencebeam-parser:local (grobid_dl)",
+            "main",
+            "grobid",
+        ]:
+            assert linked_label(label) == label
+
+    def test_links_the_variant_in_the_legend_but_not_the_key(self):
+        lines = render_legend(
+            [
+                "grobid 0.9.1-crf (default)",
+                "sciencebeam-parser:pr-895-d767c107-20261217.1539 (grobid_dl)",
+            ],
+            primary=-1,
+        )
+        assert lines[2].startswith("| G | grobid [0.9.1-crf](")
+        assert lines[3].startswith("| SPP | sciencebeam-parser:[pr-895](")

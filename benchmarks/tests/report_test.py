@@ -187,7 +187,10 @@ class TestRenderComparisonReport:  # pylint: disable=too-many-public-methods
 
     def test_names_each_key_in_a_legend(self):
         report = _render_comparison_report(self._two())
-        assert "| G | GROBID 0.9.0-crf |" in report
+        assert (
+            "| G | GROBID [0.9.0-crf](https://github.com/grobidOrg/grobid/releases/tag/0.9.0) |"
+            in report
+        )
         assert "| S | ScienceBeam (PR) | reference (Δ X = this − X) |" in report
 
     def test_delta_column_for_non_primary_label(self):
@@ -251,7 +254,7 @@ class TestRenderComparisonReport:  # pylint: disable=too-many-public-methods
     def test_doc_counts_shown_for_each_tool(self):
         report = _render_comparison_report(self._two())
         assert "10 docs" in report
-        assert "GROBID 0.9.0-crf" in report
+        assert "GROBID [0.9.0-crf](" in report
 
     def test_three_summaries_show_two_delta_columns(self):
         summaries = [

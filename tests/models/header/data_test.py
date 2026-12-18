@@ -118,6 +118,23 @@ class TestBlockAndLineStatus:
             ('here', 'BLOCKEND', 'LINEEND')
         ]
 
+    def test_should_keep_start_statuses_on_the_last_token_of_a_block_with_grobid_flavour(self):
+        # as GROBID since grobidOrg/grobid#1691: a company name alone under the author
+        # names starts its line, and a block of a single token starts that block
+        doc = LayoutDocument.for_blocks([
+            LayoutBlock(lines=[
+                LayoutLine([LayoutToken('Jane'), LayoutToken('Doe')]),
+                LayoutLine([LayoutToken('NVIDIA')])
+            ]),
+            LayoutBlock(lines=[LayoutLine([LayoutToken('Title')])])
+        ])
+        assert _get_block_and_line_status(doc, feature_flavour=FEATURE_FLAVOUR_GROBID) == [
+            ('Jane', 'BLOCKSTART', 'LINESTART'),
+            ('Doe', 'BLOCKIN', 'LINEEND'),
+            ('NVIDIA', 'BLOCKEND', 'LINESTART'),
+            ('Title', 'BLOCKSTART', 'LINESTART')
+        ]
+
     def test_should_keep_feature_names_with_grobid_flavour(self):
         assert HeaderDataGenerator(
             DEFAULT_DOCUMENT_FEATURES_CONTEXT, feature_flavour=FEATURE_FLAVOUR_GROBID

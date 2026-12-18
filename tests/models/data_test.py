@@ -27,7 +27,6 @@ from sciencebeam_parser.models.data import (
     get_block_status_with_blockstart_for_single_token,
     get_grobid_header_block_status,
     get_grobid_citation_token_spans,
-    get_grobid_header_line_status,
     get_line_status_with_lineend_for_single_token,
     get_line_status_with_linestart_for_single_token,
     get_token_font_size_feature,
@@ -371,10 +370,13 @@ class TestGetBlockStatusWithBlockStartForSingleToken(_TestBaseGetBlockStatus):
 
 class TestGetGrobidHeaderStatus:
     """(line_index, line_count, token_index, token_count) -> (line, block) status,
-    as GROBID's HeaderParser gives them."""
+    as GROBID's HeaderParser gives them since grobidOrg/grobid#1691."""
 
-    def _get_status(self, *args):
-        return get_grobid_header_line_status(*args), get_grobid_header_block_status(*args)
+    def _get_status(self, line_index: int, line_count: int, token_index: int, token_count: int):
+        return (
+            get_line_status_with_linestart_for_single_token(token_index, token_count),
+            get_grobid_header_block_status(line_index, line_count, token_index, token_count)
+        )
 
     def test_should_start_block_on_its_first_token(self):
         assert self._get_status(0, 3, 0, 5) == ('LINESTART', 'BLOCKSTART')
@@ -382,14 +384,14 @@ class TestGetGrobidHeaderStatus:
     def test_should_start_block_on_a_first_line_of_a_single_token(self):
         assert self._get_status(0, 3, 0, 1) == ('LINESTART', 'BLOCKSTART')
 
-    def test_should_end_block_made_of_a_single_token(self):
-        assert self._get_status(0, 1, 0, 1) == ('LINEEND', 'BLOCKEND')
+    def test_should_start_block_made_of_a_single_token(self):
+        assert self._get_status(0, 1, 0, 1) == ('LINESTART', 'BLOCKSTART')
 
     def test_should_end_block_on_its_last_token(self):
         assert self._get_status(2, 3, 4, 5) == ('LINEEND', 'BLOCKEND')
 
-    def test_should_end_block_on_a_last_line_of_a_single_token(self):
-        assert self._get_status(2, 3, 0, 1) == ('LINEEND', 'BLOCKEND')
+    def test_should_end_block_on_a_last_line_of_a_single_token_starting_that_line(self):
+        assert self._get_status(2, 3, 0, 1) == ('LINESTART', 'BLOCKEND')
 
     def test_should_keep_linestart_for_a_single_token_line_within_block(self):
         assert self._get_status(1, 3, 0, 1) == ('LINESTART', 'BLOCKIN')

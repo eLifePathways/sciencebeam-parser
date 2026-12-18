@@ -172,6 +172,11 @@ Every entry under `baselines:` becomes a column plus a delta against the primary
 run. `generate: false` means it contributes what the store has and never
 generates.
 
+The legend at the top names the variant behind each column key, linked where its
+label names something with a page: a parser image the Benchmark workflow built
+links its pull request and its commit, and a GROBID version its release. For a pull
+request the commit is the merge GitHub tested, not the branch's head.
+
 **Overall** covers only corpora every column scored, so a column missing one
 drops it from the aggregate for all of them.
 

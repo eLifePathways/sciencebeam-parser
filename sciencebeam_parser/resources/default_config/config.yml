@@ -248,30 +248,30 @@ sequence_model_profiles:
       use_first_token_of_block: true
       feature_flavour: 'grobid'
     header:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/header'
+      path: 'https://github.com/grobidOrg/grobid/raw/23b71ba2cfda36fe6c11f7247bcd1c2967295eae/grobid-home/models/header'
       engine: 'wapiti'
       feature_flavour: 'grobid'
       persist_indentation_reference_across_blocks: true
     name_header:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/name/header'
+      path: 'https://github.com/grobidOrg/grobid/raw/0.9.1/grobid-home/models/name/header'
       engine: 'wapiti'
     name_citation:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/name/citation'
+      path: 'https://github.com/grobidOrg/grobid/raw/0.9.1/grobid-home/models/name/citation'
       engine: 'wapiti'
     affiliation_address:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/affiliation-address'
+      path: 'https://github.com/grobidOrg/grobid/raw/0.9.1/grobid-home/models/affiliation-address'
       engine: 'wapiti'
     fulltext:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/fulltext'
+      path: 'https://github.com/grobidOrg/grobid/raw/0.9.1/grobid-home/models/fulltext'
       engine: 'wapiti'
     figure:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/figure'
+      path: 'https://github.com/grobidOrg/grobid/raw/0.9.1/grobid-home/models/figure'
       engine: 'wapiti'
     table:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/table'
+      path: 'https://github.com/grobidOrg/grobid/raw/0.9.1/grobid-home/models/table'
       engine: 'wapiti'
     reference_segmenter:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/reference-segmenter'
+      path: 'https://github.com/grobidOrg/grobid/raw/0.9.1/grobid-home/models/reference-segmenter'
       engine: 'wapiti'
       feature_flavour: 'grobid'
     citation:
@@ -340,9 +340,9 @@ sequence_model_profiles:
   delft_header_scielo_preprints_ore:
     extends: grobid_crf
     header:
-      path: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/86795599d16fc238a7a7c233c55d289ced5270a7/header/delft/2026-11-06_CustomBidLSTM_CRF_grobid_090_scielo_preprints_ore_b30_flex'
+      path: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/699519a9e067f728b1769e688731ce647e2bca1b/header/delft/2026-12-17_CustomBidLSTM_CRF_grobid_261208_scielo_preprints_ore_b30_flex'
       engine: 'delft'
-      feature_flavour: 'sciencebeam'
+      feature_flavour: 'grobid'
     # GROBID's header name model retrained for coverage (grobidOrg/grobid#1641), then again
     # with Spanish and Portuguese names added (grobidOrg/grobid@3f3f463); the same model
     # file, published with its training record. It is run as GROBID runs it there: the
@@ -462,7 +462,7 @@ sequence_model_profiles:
   delft_hub:
     extends: grobid_crf
     header:
-      path: 'hf://sciencialab/grobid-model-header@dca8c2b5338300511dc254a73aae987c014e6cca/grobid-header-BidLSTM_CRF_FEATURES-no_embeddings'
+      path: 'hf://sciencialab/grobid-model-header@86efc47f4b4cbcbd6e218a181cfb78d4b4554556/grobid-header-BidLSTM_CRF_FEATURES-no_embeddings'
       engine: 'delft'
       feature_flavour: 'grobid'
       weight_file: 'model.safetensors'
@@ -822,6 +822,8 @@ licences:
     sources:
       - 'https://github.com/kermitt2/grobid/'
       - 'https://raw.githubusercontent.com/kermitt2/grobid/'
+      - 'https://github.com/grobidOrg/grobid/'
+      - 'https://raw.githubusercontent.com/grobidOrg/grobid/'
   grobid_hub_models:
     licence: 'Apache-2.0'
     # the repos carry no licence at the pinned revisions; GROBID's maintainer confirmed Apache-2.0
