@@ -65,10 +65,10 @@ dev = [
     "pytest-watcher>=0.4.3",
     "pytest-xdist>=3.8.0",
     "types-pyyaml>=6.0.12.12",
-    "types-setuptools==57.4.9",
+    "types-setuptools==84.2.0.20261204",
 ]
 ocr = [
-    "tesserocr==2.5.2",
+    "tesserocr==2.13.0",
 ]
 
 
