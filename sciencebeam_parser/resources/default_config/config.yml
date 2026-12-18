@@ -318,7 +318,7 @@ sequence_model_profiles:
   delft_header_scielo_preprints_ore:
     extends: grobid_crf
     header:
-      path: 'gs://sciencebeam-v2-models/delft/header/models/2026-12-17_CustomBidLSTM_CRF_grobid_261208_scielo_preprints_ore_b30_flex/header'
+      path: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/699519a9e067f728b1769e688731ce647e2bca1b/header/delft/2026-12-17_CustomBidLSTM_CRF_grobid_261208_scielo_preprints_ore_b30_flex'
       engine: 'delft'
       feature_flavour: 'grobid'
     # GROBID's header name model retrained for coverage (grobidOrg/grobid#1641), then again

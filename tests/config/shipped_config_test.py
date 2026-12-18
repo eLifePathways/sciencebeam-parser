@@ -467,7 +467,7 @@ class TestShippedDelftHubProfile:
 GROBID_FEATURES_TRAINED_HERE = (
     ('reference_segmenter', '_grobid_090_grobid_only'),
     ('citation', '/2026-12-01_CustomBidLSTM_CRF_grobid_090_scielo_preprints_ore_flex'),
-    ('header', '/2026-12-17_CustomBidLSTM_CRF_grobid_261208_scielo_preprints_ore_b30_flex/header'),
+    ('header', '/2026-12-17_CustomBidLSTM_CRF_grobid_261208_scielo_preprints_ore_b30_flex'),
 )
 
 
