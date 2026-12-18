@@ -1,0 +1,35 @@
+version: 2
+
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      # One pull request for everything the benchmark gate leaves alone. The
+      # excluded packages each get their own, to be benchmarked one at a time.
+      python:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - delft
+          - pdfalto
+          - pypdfium2
+          - sciencebeam-trainer-delft
+          - torch
+          - torchvision
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
