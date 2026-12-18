@@ -16,7 +16,6 @@ NUMBERED_CITATION_PATTERN = re.compile(
     re.ASCII
 )
 AUTHOR_NAME_PATTERN = re.compile(r'[A-Z][^\W\d_]+')
-YEAR_PATTERN = re.compile(r'[12][0-9]{3}[a-d]?')
 
 LABEL_LEADING_CHARS = '([{<,. \n'
 LABEL_TRAILING_CHARS = ')}]>,.: \n'
@@ -27,16 +26,12 @@ def get_label_for_matching(label: str) -> str:
 
 
 def is_numbered_label(label: str) -> bool:
+    """Grobid's test, under which a label with a year and a name counts as numbered too."""
     text = label.strip()
     return bool(
         NUMBERED_CITATION_PATTERN.fullmatch(text)
         or (NUMBERED_CITATION_PATTERN.search(text) and AUTHOR_NAME_PATTERN.search(text))
     )
-
-
-def is_author_label(label: str) -> bool:
-    text = label.strip()
-    return bool(YEAR_PATTERN.search(text) and AUTHOR_NAME_PATTERN.search(text))
 
 
 def get_first_author_surname(reference: SemanticReference) -> Optional[str]:
@@ -60,17 +55,10 @@ def get_reference_callouts(references: Iterable[SemanticReference]) -> Reference
         if label_text
     ]
     surnames = [get_first_author_surname(reference) for reference in references]
-    majority = len(references) // 2
-    callout_type = CalloutTypes.UNKNOWN
-    if sum(is_numbered_label(label) for label in labels) > majority:
-        callout_type = CalloutTypes.NUMBER
-    elif sum(
-        is_author_label(label) for label in labels if not is_numbered_label(label)
-    ) > majority:
-        callout_type = CalloutTypes.AUTHOR
+    is_numbered = sum(is_numbered_label(label) for label in labels) > len(references) // 2
     return ReferenceCallouts(
         known_texts=frozenset(
             text.strip() for text in [*labels, *surnames] if text and text.strip()
         ),
-        callout_type=callout_type
+        callout_type=CalloutTypes.NUMBER if is_numbered else CalloutTypes.UNKNOWN
     )
