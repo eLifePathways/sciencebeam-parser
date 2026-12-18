@@ -43,8 +43,8 @@ class FullTextDataGenerator(ContextAwareLayoutTokenModelDataGenerator):
                        lambda f: f.get_str_relative_page_position()),
             FeatureDef('is_bitmap_around',
                        lambda f: f.get_dummy_str_is_bitmap_around()),
-            FeatureDef('callout_type', lambda f: f.get_dummy_callout_type()),
+            FeatureDef('callout_type', lambda f: f.get_callout_type()),
             FeatureDef('is_callout_known',
-                       lambda f: f.get_dummy_str_is_callout_known()),
+                       lambda f: f.get_str_is_callout_known()),
             FeatureDef('is_superscript', lambda f: f.get_str_is_superscript()),
         ]
