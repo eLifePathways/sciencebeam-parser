@@ -226,30 +226,30 @@ sequence_model_profiles:
       use_first_token_of_block: true
       feature_flavour: 'grobid'
     header:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/header'
+      path: 'https://github.com/grobidOrg/grobid/raw/23b71ba2cfda36fe6c11f7247bcd1c2967295eae/grobid-home/models/header'
       engine: 'wapiti'
       feature_flavour: 'grobid'
       persist_indentation_reference_across_blocks: true
     name_header:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/name/header'
+      path: 'https://github.com/grobidOrg/grobid/raw/0.9.1/grobid-home/models/name/header'
       engine: 'wapiti'
     name_citation:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/name/citation'
+      path: 'https://github.com/grobidOrg/grobid/raw/0.9.1/grobid-home/models/name/citation'
       engine: 'wapiti'
     affiliation_address:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/affiliation-address'
+      path: 'https://github.com/grobidOrg/grobid/raw/0.9.1/grobid-home/models/affiliation-address'
       engine: 'wapiti'
     fulltext:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/fulltext'
+      path: 'https://github.com/grobidOrg/grobid/raw/0.9.1/grobid-home/models/fulltext'
       engine: 'wapiti'
     figure:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/figure'
+      path: 'https://github.com/grobidOrg/grobid/raw/0.9.1/grobid-home/models/figure'
       engine: 'wapiti'
     table:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/table'
+      path: 'https://github.com/grobidOrg/grobid/raw/0.9.1/grobid-home/models/table'
       engine: 'wapiti'
     reference_segmenter:
-      path: 'https://github.com/kermitt2/grobid/raw/0.9.1/grobid-home/models/reference-segmenter'
+      path: 'https://github.com/grobidOrg/grobid/raw/0.9.1/grobid-home/models/reference-segmenter'
       engine: 'wapiti'
       feature_flavour: 'grobid'
     citation:
