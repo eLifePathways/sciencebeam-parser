@@ -12,7 +12,7 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticRawReference,
     SemanticRawReferenceText
 )
-from sciencebeam_parser.models.data import DEFAULT_APP_FEATURES_CONTEXT
+from sciencebeam_parser.models.data import DEFAULT_DOCUMENT_FEATURES_CONTEXT
 from sciencebeam_parser.models.citation.model import CitationModel
 from sciencebeam_parser.models.model_impl import ModelImpl
 
@@ -60,7 +60,7 @@ class TestCitationModelSubdigitRetokenization:
         model, impl = _make_citation_model()
         model.predict_labels_for_layout_documents(
             [_doc_with_tokens('e1006572')],
-            DEFAULT_APP_FEATURES_CONTEXT
+            DEFAULT_DOCUMENT_FEATURES_CONTEXT
         )
         assert impl.received_texts == [['e', '1006572']]
 
@@ -68,7 +68,7 @@ class TestCitationModelSubdigitRetokenization:
         model, impl = _make_citation_model()
         model.predict_labels_for_layout_documents(
             [_doc_with_tokens('295X')],
-            DEFAULT_APP_FEATURES_CONTEXT
+            DEFAULT_DOCUMENT_FEATURES_CONTEXT
         )
         assert impl.received_texts == [['295', 'X']]
 
@@ -76,7 +76,7 @@ class TestCitationModelSubdigitRetokenization:
         model, impl = _make_citation_model()
         model.predict_labels_for_layout_documents(
             [_doc_with_tokens('Lancet')],
-            DEFAULT_APP_FEATURES_CONTEXT
+            DEFAULT_DOCUMENT_FEATURES_CONTEXT
         )
         assert impl.received_texts == [['Lancet']]
 
@@ -84,7 +84,7 @@ class TestCitationModelSubdigitRetokenization:
         model, impl = _make_citation_model(retokenize_subdigits=False)
         model.predict_labels_for_layout_documents(
             [_doc_with_tokens('e1006572')],
-            DEFAULT_APP_FEATURES_CONTEXT
+            DEFAULT_DOCUMENT_FEATURES_CONTEXT
         )
         assert impl.received_texts == [['e1006572']]
 
@@ -92,7 +92,7 @@ class TestCitationModelSubdigitRetokenization:
         model, impl = _make_citation_model(retokenize_subdigits=True)
         model.predict_labels_for_layout_documents(
             [_doc_with_tokens('e1006572')],
-            DEFAULT_APP_FEATURES_CONTEXT
+            DEFAULT_DOCUMENT_FEATURES_CONTEXT
         )
         assert impl.received_texts == [['e', '1006572']]
 
@@ -102,7 +102,7 @@ class TestCitationModelLeadingPunctuation:
         model, impl = _make_citation_model(feature_flavour='sciencebeam')
         model.predict_labels_for_layout_documents(
             [_doc_with_tokens('.', 'Doe', 'J', '.')],
-            DEFAULT_APP_FEATURES_CONTEXT
+            DEFAULT_DOCUMENT_FEATURES_CONTEXT
         )
         assert impl.received_texts == [['.', 'Doe', 'J', '.']]
 
@@ -110,7 +110,7 @@ class TestCitationModelLeadingPunctuation:
         model, impl = _make_citation_model()
         model.predict_labels_for_layout_documents(
             [_doc_with_tokens('.', '(', 'Doe', 'J', '.')],
-            DEFAULT_APP_FEATURES_CONTEXT
+            DEFAULT_DOCUMENT_FEATURES_CONTEXT
         )
         assert impl.received_texts == [['Doe', 'J', '.']]
 
@@ -118,7 +118,7 @@ class TestCitationModelLeadingPunctuation:
         model, impl = _make_citation_model(feature_flavour='grobid')
         result = model.predict_labels_for_layout_documents(
             [_doc_with_tokens('Doe'), _doc_with_tokens('.', ','), _doc_with_tokens('Roe')],
-            DEFAULT_APP_FEATURES_CONTEXT
+            DEFAULT_DOCUMENT_FEATURES_CONTEXT
         )
         assert impl.received_texts == [['Doe'], ['Roe']]
         assert [[t.layout_token.text for t in doc] for doc in result] == [['Doe'], [], ['Roe']]

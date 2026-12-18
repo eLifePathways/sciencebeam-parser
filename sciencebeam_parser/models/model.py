@@ -27,7 +27,6 @@ from sciencebeam_parser.document.layout_document import (
 )
 from sciencebeam_parser.models.data import (
     NEW_DOCUMENT_MARKER,
-    AppFeaturesContext,
     DocumentFeaturesContext,
     LabeledLayoutModelData,
     LabeledLayoutToken,
@@ -388,13 +387,13 @@ class Model(ABC, Preloadable):
     def iter_label_layout_documents(
         self,
         layout_documents: List[LayoutDocument],
-        app_features_context: AppFeaturesContext
+        document_features_context: DocumentFeaturesContext
     ) -> Iterable[List[LayoutModelLabel]]:
         doc_layout_model_labels: List[LayoutModelLabel] = []
         result_doc_count = 0
         for layout_model_label in self._iter_label_layout_documents(
             layout_documents,
-            app_features_context=app_features_context
+            document_features_context=document_features_context
         ):
             if isinstance(layout_model_label, NewDocumentMarker):
                 yield doc_layout_model_labels
@@ -408,11 +407,11 @@ class Model(ABC, Preloadable):
     def iter_label_layout_document(
         self,
         layout_document: LayoutDocument,
-        app_features_context: AppFeaturesContext
+        document_features_context: DocumentFeaturesContext
     ) -> Iterable[LayoutModelLabel]:
         for layout_model_label in self._iter_label_layout_documents(
             [layout_document],
-            app_features_context=app_features_context
+            document_features_context=document_features_context
         ):
             assert isinstance(layout_model_label, LayoutModelLabel)
             yield layout_model_label
@@ -420,12 +419,10 @@ class Model(ABC, Preloadable):
     def _iter_label_layout_documents(  # pylint: disable=too-many-locals
         self,
         layout_documents: Iterable[LayoutDocument],
-        app_features_context: AppFeaturesContext
+        document_features_context: DocumentFeaturesContext
     ) -> Iterable[Union[LayoutModelLabel, NewDocumentMarker]]:
         data_generator = self.get_data_generator(
-            document_features_context=DocumentFeaturesContext(
-                app_features_context=app_features_context
-            )
+            document_features_context=document_features_context
         )
         model_data_lists = [
             list(data_generator.iter_model_data_for_layout_document(
@@ -458,43 +455,43 @@ class Model(ABC, Preloadable):
     def get_label_layout_document_result(
         self,
         layout_document: LayoutDocument,
-        app_features_context: AppFeaturesContext
+        document_features_context: DocumentFeaturesContext
     ) -> LayoutDocumentLabelResult:
         return LayoutDocumentLabelResult(
             layout_document=layout_document,
             layout_model_label_iterable=self.iter_label_layout_document(
                 layout_document,
-                app_features_context=app_features_context
+                document_features_context=document_features_context
             )
         )
 
     def iter_predict_labels_for_layout_document(
         self,
         layout_document: LayoutDocument,
-        app_features_context: AppFeaturesContext
+        document_features_context: DocumentFeaturesContext
     ) -> Iterable[LabeledLayoutToken]:
         # Note: this should get merged with Model.iter_label_layout_document
         yield from iter_labeled_layout_token_for_layout_model_label(
             self.iter_label_layout_document(
                 layout_document,
-                app_features_context=app_features_context
+                document_features_context=document_features_context
             )
         )
 
     def predict_labels_for_layout_document(
         self,
         layout_document: LayoutDocument,
-        app_features_context: AppFeaturesContext
+        document_features_context: DocumentFeaturesContext
     ) -> List[LabeledLayoutToken]:
         return list(self.iter_predict_labels_for_layout_document(
             layout_document,
-            app_features_context=app_features_context
+            document_features_context=document_features_context
         ))
 
     def predict_labels_for_layout_documents(
         self,
         layout_documents: List[LayoutDocument],
-        app_features_context: AppFeaturesContext
+        document_features_context: DocumentFeaturesContext
     ) -> List[List[LabeledLayoutToken]]:
         return [
             list(iter_labeled_layout_token_for_layout_model_label(
@@ -502,7 +499,7 @@ class Model(ABC, Preloadable):
             ))
             for layout_model_labels in self.iter_label_layout_documents(
                 layout_documents,
-                app_features_context=app_features_context
+                document_features_context=document_features_context
             )
         ]
 

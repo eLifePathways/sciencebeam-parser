@@ -177,8 +177,24 @@ class AppFeaturesContext(NamedTuple):
 DEFAULT_APP_FEATURES_CONTEXT = AppFeaturesContext()
 
 
+class CalloutTypes:
+    UNKNOWN = 'UNKNOWN'
+    NUMBER = 'NUMBER'
+    AUTHOR = 'AUTHOR'
+
+
+class ReferenceCallouts(NamedTuple):
+    """What a document's references say its callouts look like."""
+    known_texts: FrozenSet[str] = frozenset()
+    callout_type: str = CalloutTypes.UNKNOWN
+
+
+NO_REFERENCE_CALLOUTS = ReferenceCallouts()
+
+
 class DocumentFeaturesContext(NamedTuple):
     app_features_context: AppFeaturesContext = DEFAULT_APP_FEATURES_CONTEXT
+    reference_callouts: ReferenceCallouts = NO_REFERENCE_CALLOUTS
 
 
 DEFAULT_DOCUMENT_FEATURES_CONTEXT = DocumentFeaturesContext()
@@ -1063,11 +1079,12 @@ class ContextAwareLayoutTokenFeatures(  # pylint: disable=too-many-public-method
     def get_dummy_str_is_vector_around(self) -> str:
         return '0'
 
-    def get_dummy_callout_type(self) -> str:
-        return 'UNKNOWN'  # one of UNKNOWN, NUMBER, AUTHOR
+    def get_callout_type(self) -> str:
+        return self.document_features_context.reference_callouts.callout_type
 
-    def get_dummy_str_is_callout_known(self) -> str:
-        return '0'
+    def get_str_is_callout_known(self) -> str:
+        known_texts = self.document_features_context.reference_callouts.known_texts
+        return '1' if self.token_text in known_texts else '0'
 
 
 class ContextAwareLayoutTokenModelDataGenerator(ModelDataGenerator):
