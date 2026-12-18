@@ -820,6 +820,8 @@ licences:
     sources:
       - 'https://github.com/kermitt2/grobid/'
       - 'https://raw.githubusercontent.com/kermitt2/grobid/'
+      - 'https://github.com/grobidOrg/grobid/'
+      - 'https://raw.githubusercontent.com/grobidOrg/grobid/'
   grobid_hub_models:
     licence: 'Apache-2.0'
     # the repos carry no licence at the pinned revisions; GROBID's maintainer confirmed Apache-2.0

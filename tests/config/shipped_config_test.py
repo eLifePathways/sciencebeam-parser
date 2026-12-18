@@ -95,6 +95,7 @@ HUB_PROFILE_BASE = 'grobid_crf'
 FEATURE_FLAVOUR_MODEL_NAMES = ('segmentation', 'header', 'reference_segmenter', 'citation')
 GROBID_TRAINED_PATH_PREFIXES = (
     'https://github.com/kermitt2/grobid/',
+    'https://github.com/grobidOrg/grobid/',
     'hf://sciencialab/'
 )
 
