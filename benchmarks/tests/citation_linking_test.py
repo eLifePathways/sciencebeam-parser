@@ -60,12 +60,12 @@ def _counts(gold: bytes, predicted: bytes) -> Tuple[int, int, int]:
 
 class TestExtractCitationLinks:
     def test_should_give_the_reference_index_each_jats_citation_names(self):
-        texts, links = extract_citation_links(_jats(["r3", "r1"]))
+        texts, links, _ = extract_citation_links(_jats(["r3", "r1"]))
         assert texts == REFERENCES
         assert links == [2, 0]
 
     def test_should_give_the_reference_index_each_tei_citation_names(self):
-        texts, links = extract_citation_links(_tei(["b1", "b2"]))
+        texts, links, _ = extract_citation_links(_tei(["b1", "b2"]))
         assert texts == REFERENCES
         assert links == [1, 2]
 
@@ -86,6 +86,26 @@ class TestExtractCitationLinks:
     def test_should_take_each_identifier_of_a_citation_naming_several(self):
         gold = _jats([]).replace(b"out .", b'out <xref ref-type="bibr" rid="r1 r2">1,2</xref>.')
         assert extract_citation_links(gold)[1] == [0, 1]
+
+    def test_should_give_the_references_inside_a_range_linked_by_its_endpoints(self):
+        gold = _jats([]).replace(b"out .", JATS_RANGE)
+        assert extract_citation_links(gold).range_interior == [1]
+
+    def test_should_give_a_range_whose_dash_sits_in_its_own_element(self):
+        gold = _jats([]).replace(
+            b"out .",
+            b'out <sup><xref ref-type="bibr" rid="r1">1</xref></sup><sup>-</sup>'
+            b'<sup><xref ref-type="bibr" rid="r3">3</xref></sup>.'
+        )
+        assert extract_citation_links(gold).range_interior == [1]
+
+    def test_should_give_no_range_for_citations_a_comma_separates(self):
+        assert extract_citation_links(_jats(["r1", "r3"])).range_interior == []
+
+
+JATS_RANGE = (
+    'out <xref ref-type="bibr" rid="r1">1</xref>\u2013<xref ref-type="bibr" rid="r3">3</xref>.'
+).encode("utf-8")
 
 
 class TestCountCitationLinks:
@@ -111,6 +131,18 @@ class TestCountCitationLinks:
     def test_should_count_a_link_to_a_reference_without_a_gold_partner_as_wrong(self):
         predicted = _tei(["b3"], references=[*REFERENCES, "Vey F. An extra reference. 2020."])
         assert _counts(_jats(["r1"]), predicted) == (0, 1, 1)
+
+    def test_should_count_a_link_inside_a_gold_range_as_neither_right_nor_wrong(self):
+        gold = _jats([]).replace(b"out .", JATS_RANGE)
+        assert _counts(gold, _tei(["b0", "b1", "b2"])) == (2, 0, 0)
+
+    def test_should_count_a_range_linked_by_its_endpoints_as_right(self):
+        gold = _jats([]).replace(b"out .", JATS_RANGE)
+        assert _counts(gold, _tei(["b0", "b2"])) == (2, 0, 0)
+
+    def test_should_count_a_link_inside_a_gold_range_once_per_range(self):
+        gold = _jats([]).replace(b"out .", JATS_RANGE)
+        assert _counts(gold, _tei(["b0", "b1", "b1", "b2"])) == (2, 1, 0)
 
     def test_should_count_nothing_where_the_gold_links_no_citation(self):
         assert _counts(_jats([]), _tei(["b0", "b1"])) == (0, 0, 0)
