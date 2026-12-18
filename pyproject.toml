@@ -13,7 +13,7 @@ dependencies = [
     "pyyaml>=6.0.3",
     "sciencebeam-judge>=0.0.26",
     "starlette>=1.6.0",
-    "pdfalto==0.6.3",
+    "pdfalto==0.7.0",
     "pypdfium2>=5.0.3"
 ]
 
