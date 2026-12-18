@@ -63,9 +63,9 @@ jobs:
       BENCHMARK_RUN: benchmarks/runs/${{ github.sha }}/comparison
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: '3.11'
 
@@ -93,7 +93,7 @@ jobs:
           echo "BENCHMARK_COMPARISON=${COMPARISON}" >> "$GITHUB_ENV"
 
       - name: Checkout predictions repo
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           repository: elifepathways/sciencebeam-eval-predictions
           path: sciencebeam-eval-predictions
@@ -140,7 +140,7 @@ jobs:
 
       - name: Upload the comparison
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: benchmark-comparison-${{ github.sha }}
           path: |
