@@ -264,6 +264,25 @@ class ReferenceCitationLinker:
             return None
         return self.text_matcher.get_id_by_text(' '.join([*names, year_text]))
 
+    def _get_range_ids(self, parts: Sequence[CitationPart]) -> List[str]:
+        """Every reference a range such as `5-8` cites, where both its ends name one."""
+        if len(parts) != 3 or not (parts[0].is_number and parts[2].is_number):
+            return []
+        dash = parts[1].text.strip()
+        if parts[1].is_citation or not dash or any(char not in DASHES for char in dash):
+            return []
+        first, last = parts[0].text, parts[2].text
+        if not (first.isdigit() and last.isdigit() and int(first) < int(last)):
+            return []
+        if not (self.label_matcher.get_id_by_text(first)
+                and self.label_matcher.get_id_by_text(last)):
+            return []
+        content_ids = (
+            self.label_matcher.get_id_by_text(str(number))
+            for number in range(int(first), int(last) + 1)
+        )
+        return [content_id for content_id in content_ids if content_id]
+
     def get_citations(
         self,
         citation: SemanticReferenceCitation,
@@ -274,7 +293,21 @@ class ReferenceCitationLinker:
         parts = split_citation_tokens(list(citation.merged_block.iter_all_tokens()))
         names, year = context.names, context.year
         result: List[SemanticContentWrapper] = []
-        for part in parts:
+        index = 0
+        while index < len(parts):
+            range_parts = parts[index:index + 3]
+            range_ids = self._get_range_ids(range_parts)
+            if range_ids:
+                result.append(SemanticReferenceCitation(
+                    layout_block=LayoutBlock.for_tokens([
+                        token for range_part in range_parts for token in range_part.tokens
+                    ]),
+                    target_content_ids=range_ids
+                ))
+                index += 3
+                continue
+            part = parts[index]
+            index += 1
             block = LayoutBlock.for_tokens(part.tokens)
             if not part.is_citation:
                 result.append(SemanticTextContentWrapper(content=block))
@@ -297,7 +330,7 @@ class ReferenceCitationLinker:
                 year = (get_years(text) or [year])[-1]
             result.append(SemanticReferenceCitation(
                 layout_block=block,
-                target_content_id=content_id
+                target_content_ids=[content_id] if content_id else []
             ))
         return result, CitationContext(names, year)
 

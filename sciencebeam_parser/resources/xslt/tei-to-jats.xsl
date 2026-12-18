@@ -781,7 +781,7 @@
       <xsl:when test="@type = 'bibr' and @target">
         <xref ref-type="bibr">
           <xsl:attribute name='rid'>
-            <xsl:value-of select="substring-after(@target, '#')"/>
+            <xsl:value-of select="normalize-space(translate(@target, '#', ''))"/>
           </xsl:attribute>
           <xsl:value-of select="."/>
         </xref>
@@ -789,7 +789,7 @@
       <xsl:when test="@type = 'figure' and @target">
         <xref ref-type="fig">
           <xsl:attribute name='rid'>
-            <xsl:value-of select="substring-after(@target, '#')"/>
+            <xsl:value-of select="normalize-space(translate(@target, '#', ''))"/>
           </xsl:attribute>
           <xsl:value-of select="."/>
         </xref>
@@ -797,7 +797,7 @@
       <xsl:when test="@type = 'table' and @target">
         <xref ref-type="table">
           <xsl:attribute name='rid'>
-            <xsl:value-of select="substring-after(@target, '#')"/>
+            <xsl:value-of select="normalize-space(translate(@target, '#', ''))"/>
           </xsl:attribute>
           <xsl:value-of select="."/>
         </xref>

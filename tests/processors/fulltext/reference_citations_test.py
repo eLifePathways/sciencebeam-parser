@@ -49,7 +49,7 @@ def _link(
         NUMBERED_TEXT_BY_ID if text_by_id is None else text_by_id
     ))
     return [
-        (content.get_text(), content.target_content_id)
+        (content.get_text(), ' '.join(content.target_content_ids) or None)
         for content in paragraph
         if isinstance(content, SemanticReferenceCitation)
     ]
@@ -174,8 +174,23 @@ class TestLinkNumberCitations:
     def test_should_link_each_number_of_a_list_to_its_own_reference(self):
         assert _link('[2, 3]') == [('2', 'b1'), ('3', 'b2')]
 
-    def test_should_link_only_the_endpoints_of_a_range(self):
-        assert _link('1-3') == [('1', 'b0'), ('3', 'b2')]
+    def test_should_link_a_range_as_one_citation_to_every_reference_in_it(self):
+        assert _link('[1-3]') == [('1-3', 'b0 b1 b2')]
+
+    def test_should_link_a_range_set_with_an_en_dash_and_spaces(self):
+        assert _link('2 \u2013 4') == [('2 \u2013 4', 'b1 b2 b3')]
+
+    def test_should_skip_a_label_inside_a_range_naming_no_reference(self):
+        assert _link('1-3', label_by_id={'b0': '1.', 'b2': '3.'}) == [('1-3', 'b0 b2')]
+
+    def test_should_link_the_numbers_of_a_range_apart_where_an_end_names_no_reference(self):
+        assert _link('3-9') == [('3', 'b2'), ('9', None)]
+
+    def test_should_link_the_numbers_of_a_descending_range_apart(self):
+        assert _link('3-1') == [('3', 'b2'), ('1', 'b0')]
+
+    def test_should_link_a_range_beside_a_single_number(self):
+        assert _link('[1-2, 4]') == [('1-2', 'b0 b1'), ('4', 'b3')]
 
     def test_should_leave_a_number_naming_no_label_unlinked(self):
         assert _link('2, 9') == [('2', 'b1'), ('9', None)]
@@ -244,10 +259,10 @@ class TestLinkAuthorYearCitations:
         paragraph.add_content(SemanticReferenceCitation(layout_block=LayoutBlock.for_text('2018')))
         link_reference_citations(paragraph, ReferenceCitationLinker({}, AUTHOR_YEAR_TEXT_BY_ID))
         assert [
-            content.target_content_id
+            content.target_content_ids
             for content in paragraph
             if isinstance(content, SemanticReferenceCitation)
-        ] == ['b1', 'b2']
+        ] == [['b1'], ['b2']]
 
     def test_should_take_a_year_with_a_table_as_naming_no_author(self):
         assert _link_author_year('(2015, Table 2)', preceding_text='as Brennick ') == [

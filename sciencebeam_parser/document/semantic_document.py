@@ -566,7 +566,7 @@ class SemanticGraphic(SemanticSimpleContentWrapper):
 
 @dataclass
 class SemanticCitation(SemanticSimpleContentWrapper):
-    target_content_id: Optional[str] = None
+    target_content_ids: List[str] = field(default_factory=list)
 
 
 class SemanticFigureCitation(SemanticCitation):

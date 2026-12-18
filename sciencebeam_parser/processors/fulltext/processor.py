@@ -554,7 +554,7 @@ class FullTextProcessor:
         for citation in semantic_content_iterable:
             content_id = content_id_matcher.get_id_by_text(citation.get_text())
             if content_id:
-                citation.target_content_id = content_id
+                citation.target_content_ids = [content_id]
 
     def _process_raw_authors(
         self,
