@@ -760,7 +760,7 @@ class TestFullTextProcessorAffiliation:
             semantic_document.iter_by_type_recursively(SemanticReferenceCitation)
         )
         assert len(ref_citations) == 1
-        assert ref_citations[0].target_content_id == 'b0'
+        assert ref_citations[0].target_content_ids == ['b0']
 
     def test_should_take_the_reference_doi_from_a_link_over_it(
         self, fulltext_models_mock: MockFullTextModels
@@ -1198,7 +1198,7 @@ class TestFullTextProcessorAffiliation:
         )
         assert len(figure_citation_list) == 1
         assert figure_citation_list[0].get_text() == citation_block.text
-        assert figure_citation_list[0].target_content_id == 'fig_0'
+        assert figure_citation_list[0].target_content_ids == ['fig_0']
         semantic_graphic_list = list(figure.iter_by_type(SemanticGraphic))
         assert semantic_graphic_list
         assert semantic_graphic_list[0].layout_graphic == graphic
@@ -1368,7 +1368,7 @@ class TestFullTextProcessorAffiliation:
         )
         assert len(table_citation_list) == 1
         assert table_citation_list[0].get_text() == citation_block.text
-        assert table_citation_list[0].target_content_id == 'tab_0'
+        assert table_citation_list[0].target_content_ids == ['tab_0']
 
     def test_should_keep_a_file_for_every_graphic_when_extracting_assets(
         self, fulltext_models_mock: MockFullTextModels,

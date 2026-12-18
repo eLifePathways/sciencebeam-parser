@@ -1346,6 +1346,14 @@ class TestTeiToJatsXslt:
             assert _get_text(jats, 'body/sec/p/xref/@ref-type') == 'bibr'
             assert _get_text(jats, 'body/sec/p/xref/@rid') == 'b0'
 
+        def test_should_point_a_bibr_ref_to_each_of_its_targets(self, tei_to_jats_xslt_fn):
+            jats = etree.fromstring(tei_to_jats_xslt_fn(
+                _tei(body=TEI_E.body(TEI_E.div(
+                    TEI_E.p(TEI_E.ref('2-4', type='bibr', target='#b1 #b2 #b3'))
+                )))
+            ))
+            assert _get_text(jats, 'body/sec/p/xref/@rid') == 'b1 b2 b3'
+
         def test_should_extract_bibr_ref_without_target_as_text(self, tei_to_jats_xslt_fn):
             jats = etree.fromstring(tei_to_jats_xslt_fn(
                 _tei(body=TEI_E.body(TEI_E.div(

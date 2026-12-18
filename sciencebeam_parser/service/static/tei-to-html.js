@@ -52,8 +52,15 @@ function getTeiInline(node) {
   if (node.name === 'hi') {
     return { style: TEI_RUN_STYLES[getAttribute(node, 'rend')] || {} };
   }
-  if (node.name === 'ref') {
-    return { leaf: { reference: getAttribute(node, 'target').replace(/^#/, '') } };
+  if (node.name === 'ref' && getAttribute(node, 'type') !== 'url') {
+    return {
+      leaf: {
+        reference: getAttribute(node, 'target').replace(/(^|\s)#/g, '$1'),
+        targetType: getAttribute(node, 'type'),
+        label: node.name,
+        path: node.path
+      }
+    };
   }
   return null;
 }

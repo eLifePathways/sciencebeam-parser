@@ -517,7 +517,7 @@ class TestGetTeiForSemanticDocument:  # pylint: disable=too-many-public-methods
                 SemanticTextContentWrapper(layout_block=LayoutBlock.for_text('See')),
                 SemanticFigureCitation(
                     layout_block=LayoutBlock.for_text('Fig 1'),
-                    target_content_id='fig_0'
+                    target_content_ids=['fig_0']
                 )
             ]),
             SemanticFigure([
@@ -543,7 +543,7 @@ class TestGetTeiForSemanticDocument:  # pylint: disable=too-many-public-methods
                 SemanticTextContentWrapper(layout_block=LayoutBlock.for_text('See')),
                 SemanticTableCitation(
                     layout_block=LayoutBlock.for_text('Tab 1'),
-                    target_content_id='tab_0'
+                    target_content_ids=['tab_0']
                 )
             ]),
             SemanticTable([
@@ -562,6 +562,21 @@ class TestGetTeiForSemanticDocument:  # pylint: disable=too-many-public-methods
             '//tei:body/tei:div/tei:p/tei:ref[@type="table"]/@target'
         ) == ['#tab_0']
 
+    def test_should_point_a_citation_to_each_of_its_targets(self):
+        semantic_document = SemanticDocument()
+        semantic_document.body_section.add_content(SemanticSection([
+            SemanticParagraph([
+                SemanticReferenceCitation(
+                    layout_block=LayoutBlock.for_text('1-2'),
+                    target_content_ids=['b0', 'b1']
+                )
+            ])
+        ]))
+        tei_document = get_tei_for_semantic_document(semantic_document)
+        assert tei_document.get_xpath_text_content_list(
+            '//tei:body/tei:div/tei:p/tei:ref[@type="bibr"]/@target'
+        ) == ['#b0 #b1']
+
     def test_should_add_asset_citation_for_resolved_reference(self):
         semantic_document = SemanticDocument()
         semantic_document.body_section.add_content(SemanticSection([
@@ -569,7 +584,7 @@ class TestGetTeiForSemanticDocument:  # pylint: disable=too-many-public-methods
                 SemanticTextContentWrapper(layout_block=LayoutBlock.for_text('See')),
                 SemanticReferenceCitation(
                     layout_block=LayoutBlock.for_text('Ref 1'),
-                    target_content_id='b0'
+                    target_content_ids=['b0']
                 )
             ]),
             SemanticReferenceList([

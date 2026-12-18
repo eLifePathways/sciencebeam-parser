@@ -73,7 +73,29 @@ function appendLink(parent, value, href) {
   return link;
 }
 
-function appendRuns(parent, runs) {
+/* A citation keeps the document's text, links to the entry it targets, and
+ * carries that entry's text to rest on. One without a target stays marked. */
+const TARGET_NAMES = { bibr: 'reference', fig: 'figure', figure: 'figure', table: 'table' };
+
+function appendCitation(parent, run, options) {
+  const ids = run.reference.split(/\s+/).filter(Boolean);
+  const marked = { label: run.label, path: run.path, id: ids.join(' #') };
+  if (!ids.length) {
+    const element = appendElement(parent, 'span', 'jats-citation jats-unlinked', marked);
+    element.setAttribute('title', 'links to no ' + (TARGET_NAMES[run.targetType] || 'target'));
+    appendText(element, run.text);
+    return;
+  }
+  const anchor = appendElement(parent, 'a', 'jats-citation', marked);
+  anchor.setAttribute('href', '#' + ids[0]);
+  const targetTextById = (options && options.targetTextById) || {};
+  anchor.setAttribute('title', ids.map(
+    (id) => targetTextById[id] || 'nothing with id ' + id
+  ).join('\n'));
+  appendText(anchor, run.text);
+}
+
+function appendRuns(parent, runs, options) {
   runs.forEach((run) => {
     let target = parent;
     if (run.bold) {
@@ -88,7 +110,11 @@ function appendRuns(parent, runs) {
     if (run.superscript) {
       target = appendElement(target, 'sup', '');
     }
-    appendText(target, run.text);
+    if (typeof run.reference === 'string') {
+      appendCitation(target, run, options);
+    } else {
+      appendText(target, run.text);
+    }
   });
 }
 
@@ -100,14 +126,11 @@ function appendValueText(element, value) {
   }
 }
 
-function appendParagraph(parent, paragraph, className) {
-  appendRuns(
-    appendElement(parent, 'p', className || '', paragraph),
-    paragraph.runs
-  );
+function appendParagraph(parent, paragraph, options) {
+  appendRuns(appendElement(parent, 'p', '', paragraph), paragraph.runs, options);
 }
 
-function appendCaption(parent, block) {
+function appendCaption(parent, block, options) {
   const figcaption = appendElement(parent, 'figcaption', 'jats-caption');
   appendValue(figcaption, block.heading, 'span', 'jats-label');
   const caption = block.caption
@@ -117,7 +140,7 @@ function appendCaption(parent, block) {
     appendText(caption, ' ');
     appendValue(caption, block.title, 'span', 'jats-caption-title');
   }
-  block.paragraphs.forEach((paragraph) => appendParagraph(caption, paragraph));
+  block.paragraphs.forEach((paragraph) => appendParagraph(caption, paragraph, options));
 }
 
 function appendGraphic(parent, graphic, options) {
@@ -139,15 +162,23 @@ function appendGraphic(parent, graphic, options) {
   appendElement(element, 'span', 'jats-graphic-name').textContent = graphic.href;
 }
 
+function setTargetId(element, marked) {
+  if (marked.id) {
+    element.setAttribute('id', marked.id);
+  }
+}
+
 function appendFigure(parent, block, options) {
   const figure = appendElement(parent, 'figure', 'jats-figure', block);
-  appendCaption(figure, block);
+  setTargetId(figure, block);
+  appendCaption(figure, block, options);
   block.graphics.forEach((graphic) => appendGraphic(figure, graphic, options));
 }
 
 function appendTable(parent, block, options) {
   const figure = appendElement(parent, 'figure', 'jats-table', block);
-  appendCaption(figure, block);
+  setTargetId(figure, block);
+  appendCaption(figure, block, options);
   (block.graphics || []).forEach((graphic) => appendGraphic(figure, graphic, options));
   if (!block.rows.length) {
     return;
@@ -157,7 +188,7 @@ function appendTable(parent, block, options) {
   block.rows.forEach((row) => {
     const tableRow = appendElement(tbody, 'tr', '');
     row.forEach((cell) => appendRuns(
-      appendElement(tableRow, 'td', '', cell), cell.runs
+      appendElement(tableRow, 'td', '', cell), cell.runs, options
     ));
   });
 }
@@ -165,7 +196,7 @@ function appendTable(parent, block, options) {
 function appendBlocks(parent, blocks, level, options) {
   blocks.forEach((block) => {
     if (block.type === 'paragraph') {
-      appendParagraph(parent, block);
+      appendParagraph(parent, block, options);
     } else if (block.type === 'figure') {
       appendFigure(parent, block, options);
     } else if (block.type === 'table') {
@@ -416,9 +447,48 @@ function appendCitationContent(parent, content) {
   });
 }
 
+function getReferenceText(reference) {
+  const parts = reference.content
+    ? [reference.content.map((value) => value.text).join('')]
+    : [
+      reference.authors.map((nameParts) => nameParts.map((part) => part.text).join(' '))
+        .join(', '),
+      ...[reference.articleTitle, reference.source, reference.year]
+        .map((value) => value && value.text)
+    ];
+  return parts.filter(Boolean).join('. ').replace(/\s+/g, ' ').trim();
+}
+
+function getFigureText(block) {
+  return [block.heading, block.title].map((value) => value && value.text)
+    .filter(Boolean).join(' ');
+}
+
+/* What a citation can point at, by id: a reference, a figure or a table. */
+function getTargetTextById(viewModel) {
+  const textById = {};
+  const addBlocks = (blocks) => blocks.forEach((block) => {
+    if ((block.type === 'figure' || block.type === 'table') && block.id) {
+      textById[block.id] = getFigureText(block) || block.id;
+    } else if (block.type === 'section') {
+      addBlocks(block.blocks);
+    }
+  });
+  addBlocks(viewModel.sections);
+  addBlocks(viewModel.acknowledgements);
+  addBlocks(viewModel.appendices);
+  viewModel.references.forEach((reference) => {
+    if (reference.id) {
+      textById[reference.id] = getReferenceText(reference) || reference.id;
+    }
+  });
+  return textById;
+}
+
 function appendReference(parent, references, index) {
   const reference = references[index];
   const item = appendElement(parent, 'li', '', reference);
+  setTargetId(item, reference);
   if (references.some((other) => other.heading)) {
     appendItemLabel(item, references, index);
   }
@@ -470,7 +540,9 @@ function appendTitle(parent, value, tagName) {
 
 
 export function renderArticleViewModel(viewModel, document, options) {
-  const renderOptions = options || {};
+  const renderOptions = {
+    ...(options || {}), targetTextById: getTargetTextById(viewModel)
+  };
   const article = document.createElement('article');
   article.className = 'jats-article';
   appendValue(article, viewModel.journal, 'p', 'jats-journal');
@@ -508,7 +580,7 @@ export function renderArticleViewModel(viewModel, document, options) {
         .textContent = abstract.language;
     }
     abstract.paragraphs.forEach(
-      (paragraph) => appendParagraph(section, paragraph)
+      (paragraph) => appendParagraph(section, paragraph, renderOptions)
     );
   });
   appendBlocks(article, viewModel.sections, 2, renderOptions);

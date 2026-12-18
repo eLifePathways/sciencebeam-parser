@@ -55,7 +55,6 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticRawReferenceText,
     SemanticRawTable,
     SemanticReference,
-    SemanticReferenceCitation,
     SemanticReferenceList,
     SemanticSection,
     SemanticSectionTypes,
@@ -101,10 +100,12 @@ from sciencebeam_parser.models.citation.extract import (
 from sciencebeam_parser.processors.fulltext.reference_links import (
     give_fragment_link_dois_to_previous_references
 )
+from sciencebeam_parser.processors.fulltext.reference_citations import (
+    ReferenceCitationLinker,
+    link_reference_citations
+)
 from sciencebeam_parser.processors.ref_matching import (
-    ChainedContentIdMatcher,
     ContentIdMatcher,
-    PartialContentIdMatcher,
     SimpleContentIdMatcher
 )
 from sciencebeam_parser.processors.document_page_image import (
@@ -322,18 +323,13 @@ class FullTextProcessor:
                     semantic_document=document
                 )
             references = list(document.iter_by_type_recursively(SemanticReference))
-            ref_citations = list(document.iter_by_type_recursively(SemanticReferenceCitation))
             self._assign_content_ids(references, iter(iter_ids('b')))
-            self._assign_target_content_ids(ref_citations, ChainedContentIdMatcher([
-                SimpleContentIdMatcher(
-                    self._get_semantic_content_text_by_content_id(references, SemanticLabel)
-                ),
-                PartialContentIdMatcher(
-                    self._get_semantic_content_text_by_content_id(
-                        references, SemanticRawReferenceText
-                    )
+            link_reference_citations(document, ReferenceCitationLinker(
+                self._get_semantic_content_text_by_content_id(references, SemanticLabel),
+                self._get_semantic_content_text_by_content_id(
+                    references, SemanticRawReferenceText
                 )
-            ]))
+            ))
         if self.config.extract.figure_fields:
             self._extract_figure_fields_from_raw_figures(semantic_document=document)
             figures = list(document.iter_by_type_recursively(SemanticFigure))
@@ -558,7 +554,7 @@ class FullTextProcessor:
         for citation in semantic_content_iterable:
             content_id = content_id_matcher.get_id_by_text(citation.get_text())
             if content_id:
-                citation.target_content_id = content_id
+                citation.target_content_ids = [content_id]
 
     def _process_raw_authors(
         self,

@@ -24,6 +24,7 @@ from benchmarks.affiliation_linking import (
     LINKED_SCORING_TYPE,
     score_linked_affiliations,
 )
+from benchmarks.citation_linking import CITATION_LINK_COUNTS_FIELD, score_citation_links
 from benchmarks.fetch import included_corpora
 from benchmarks.gold_presence import (
     GOLD_PRESENCE_KEY,
@@ -54,6 +55,8 @@ from benchmarks.variant_match import (
 
 LOGGER = logging.getLogger(__name__)
 
+LINKED_FIELDS = {AFFILIATION_LINKED_FIELD, CITATION_LINK_COUNTS_FIELD}
+
 
 def _score_pair(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
     gold_xml: bytes,
@@ -68,7 +71,7 @@ def _score_pair(  # pylint: disable=too-many-arguments,too-many-positional-argum
 ) -> List[dict]:
     # A link between two values is not something the judge's mapping can select, so the
     # field is scored apart from the ones it reads.
-    value_field_names = [f for f in field_names if f != AFFILIATION_LINKED_FIELD]
+    value_field_names = [f for f in field_names if f not in LINKED_FIELDS]
     pair_by = {
         field: pair_field for field, pair_field in (field_pair_by or {}).items()
         if field in value_field_names
@@ -111,6 +114,8 @@ def _score_pair(  # pylint: disable=too-many-arguments,too-many-positional-argum
         ))
     if AFFILIATION_LINKED_FIELD in field_names:
         doc_scores += score_linked_affiliations(gold_xml, pred_xml, measures)
+    if CITATION_LINK_COUNTS_FIELD in field_names:
+        doc_scores += score_citation_links(gold_xml, pred_xml, measures)
     return doc_scores
 
 
@@ -209,7 +214,7 @@ def _build_field_scoring_types(
         # Scored one way only, so its type is not the config's to set: the default
         # would otherwise label it `string` and the report would look it up as that.
         f: (
-            LINKED_SCORING_TYPE if f == AFFILIATION_LINKED_FIELD
+            LINKED_SCORING_TYPE if f in LINKED_FIELDS
             else per_field.get(f, {}).get("type", default_type)
         )
         for f in field_names

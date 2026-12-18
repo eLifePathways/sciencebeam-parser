@@ -112,6 +112,10 @@ class TestBuildFieldScoringTypes:
         )
         assert result == {"title": "string", "affiliation_linked": "linked"}
 
+    def test_should_give_the_citation_field_the_linked_type(self):
+        result = _build_field_scoring_types(["citation_link_counts"], "string", {})
+        assert result == {"citation_link_counts": "linked"}
+
 
 class TestDocScoresToDict:
     def _make_score(self, field, method, tp, fp=0, fn=0, scoring_type="string"):
@@ -849,6 +853,26 @@ class TestScoreLinkedAffiliationField:
             ) == 1.0
         report = (run_dir / "report.md").read_text()
         assert "| affiliation_linked | linked | 2 | 1.000 | 1.000 |" in report
+
+
+class TestScoreCitationLinkCountsField:
+    def test_should_score_the_citation_field_beside_the_fields_the_judge_reads(self):
+        gold = (
+            b'<article><body><p>As shown <xref ref-type="bibr" rid="r1">1</xref>.</p></body>'
+            b'<back><ref-list><ref id="r1"><mixed-citation>Quill A. Lantern beetles. 2011.'
+            b'</mixed-citation></ref></ref-list></back></article>'
+        )
+        predicted = (
+            b'<TEI xmlns="http://www.tei-c.org/ns/1.0"><text><body><p>As shown '
+            b'<ref type="bibr" target="#b0">1</ref>.</p></body><back><div><listBibl>'
+            b'<biblStruct xml:id="b0"><note type="raw_reference">Quill A. Lantern beetles. 2011.'
+            b'</note></biblStruct></listBibl></div></back></text></TEI>'
+        )
+        fields = _doc_scores_to_dict(_score_pair(
+            gold, predicted, ["citation_link_counts"], ["exact"], prepare_judge(),
+        ))
+        assert fields["citation_link_counts"]["scoring_type"] == "linked"
+        assert fields["citation_link_counts"]["exact"]["f1"] == 1.0
 
 
 class TestCoverageNote:

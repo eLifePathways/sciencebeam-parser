@@ -592,6 +592,66 @@ class TestElementPaths:
         assert {path: n for path, n in found.items() if n != 1} == {}
 
 
+CITED_TEI_XML = get_tei_xml(
+    body=(
+        '<div><p>As shown ('
+        '<ref type="bibr" target="#b0">1</ref>, '
+        '<ref type="bibr">2</ref>, '
+        '<ref type="bibr" target="#b9">3</ref>; '
+        '<ref type="figure" target="#fig_0">Fig. 1</ref>, '
+        '<ref type="figure">2A</ref>).</p></div>'
+        '<figure xml:id="fig_0"><head>A figure</head><label>1</label></figure>'
+    ),
+    back=REFERENCE_BACK
+)
+
+
+class TestRenderedCitations:
+    def test_should_link_a_citation_to_the_reference_it_targets(self):
+        html = get_rendered_tei(CITED_TEI_XML)
+        anchors = re.findall(r'<a [^>]*class="jats-citation"[^>]*>', html)
+        anchor = anchors[0]
+        assert 'href="#b0"' in anchor
+        assert 'title="J Smith, A Jones. The cited title. A Journal. 2020"' in anchor
+        assert '<li data-jats="biblStruct" id="b0">' in html
+
+    def test_should_keep_the_text_around_each_citation(self):
+        text_only = get_text_without_labels(get_rendered_tei(CITED_TEI_XML))
+        assert 'As shown (1, 2, 3; Fig. 1, 2A).' in text_only
+
+    def test_should_mark_a_citation_without_a_target(self):
+        html = get_rendered_tei(CITED_TEI_XML)
+        assert 'class="jats-citation jats-unlinked"' in html
+        assert 'links to no reference' in html
+
+    def test_should_say_a_figure_citation_without_a_target_links_to_no_figure(self):
+        assert 'title="links to no figure"' in get_rendered_tei(CITED_TEI_XML)
+
+    def test_should_leave_a_url_as_text(self):
+        html = get_rendered_tei(get_tei_xml(
+            body='<div><p>See <ref type="url">https://example.org/data</ref>.</p></div>'
+        ))
+        assert 'jats-citation' not in html
+        assert 'See https://example.org/data.' in get_text_without_labels(html)
+
+    def test_should_say_a_target_that_is_not_in_the_document(self):
+        html = get_rendered_tei(CITED_TEI_XML)
+        assert 'title="nothing with id b9"' in html
+
+    def test_should_link_a_figure_citation_to_the_figure(self):
+        html = get_rendered_tei(CITED_TEI_XML)
+        assert 'href="#fig_0"' in html
+        assert 'id="fig_0"' in html
+
+    def test_should_link_every_target_a_citation_holds(self):
+        html = get_rendered_tei(get_tei_xml(
+            body='<div><p><ref type="bibr" target="#b0 #b1">1-2</ref></p></div>',
+            back=REFERENCE_BACK
+        ))
+        assert 'href="#b0"' in html
+        assert '<span class="jats-tag-id">#b0 #b1</span>' in html
+
+
 class TestRenderedTei:
     def test_should_mark_each_value_with_the_element_it_came_from(self):
         html = get_rendered_tei(FULL_TEI_XML)

@@ -41,8 +41,10 @@ class CitationTeiElementFactory(SingleElementTeiElementFactory):
         attributes = {}
         if citation_type:
             attributes['type'] = citation_type
-        if citation.target_content_id:
-            attributes['target'] = '#' + citation.target_content_id
+        if citation.target_content_ids:
+            attributes['target'] = ' '.join(
+                '#' + content_id for content_id in citation.target_content_ids
+            )
         return TEI_E(
             'ref',
             attributes,
