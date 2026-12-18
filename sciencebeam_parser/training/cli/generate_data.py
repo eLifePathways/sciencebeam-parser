@@ -62,7 +62,9 @@ from sciencebeam_parser.models.training_data import (
     AbstractTeiTrainingDataGenerator,
     TeiTrainingDataGenerator
 )
+from sciencebeam_parser.processors.fulltext.config import FullTextProcessorConfig
 from sciencebeam_parser.processors.fulltext.models import FullTextModels
+from sciencebeam_parser.processors.fulltext.processor import FullTextProcessor
 from sciencebeam_parser.config.config import AppConfig
 from sciencebeam_parser.training.generation_profile import (
     DEFAULT_GENERATION_PROFILE,
@@ -125,6 +127,7 @@ class ModelResultCache:
     model_data_lists_by_key_map: Dict[
         str, Sequence[Sequence[LabeledLayoutModelData]]
     ] = field(default_factory=dict)
+    fulltext_document_features_context: Optional[DocumentFeaturesContext] = None
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -315,6 +318,7 @@ class TrainingDataDocumentContext(NamedTuple):
     use_directory_structure: bool
     model_result_cache: ModelResultCache
     gzip_enabled: bool
+    fulltext_processor_config: FullTextProcessorConfig = FullTextProcessorConfig()
     jats_annotated_document: Optional[JatsAnnotatedLayoutDocument] = None
     jats_segmentation_labels: Optional[Dict[int, str]] = None
     jats_reference_sub_field_names: Sequence[FrozenSet[str]] = ()
@@ -473,6 +477,32 @@ def get_segmentation_label_result(
     return get_layout_document_label_result_for_labeled_model_data_list(
         labeled_model_data_iterable=segmentation_label_model_data_lists[0],
         layout_document=layout_document
+    )
+
+
+def get_fulltext_document_context(
+    layout_document: LayoutDocument,
+    document_context: TrainingDataDocumentContext
+) -> TrainingDataDocumentContext:
+    """The document context with the callouts the document's references know."""
+    cache = document_context.model_result_cache
+    if cache.fulltext_document_features_context is None:
+        fulltext_processor = FullTextProcessor(
+            document_context.fulltext_models,
+            document_context.fulltext_processor_config,
+            app_features_context=document_context.document_features_context.app_features_context
+        )
+        reference_lists = fulltext_processor.get_reference_lists(
+            get_segmentation_label_result(layout_document, document_context=document_context),
+            links=list(layout_document.iter_all_links())
+        )
+        cache.fulltext_document_features_context = (
+            fulltext_processor.get_document_features_context_for_reference_lists(
+                reference_lists
+            )
+        )
+    return document_context._replace(
+        document_features_context=cache.fulltext_document_features_context
     )
 
 
@@ -1280,7 +1310,21 @@ class NameCitationModelTrainingDataGenerator(AbstractDocumentModelTrainingDataGe
         ]
 
 
-class FullTextModelTrainingDataGenerator(AbstractDocumentModelTrainingDataGenerator):
+class AbstractFullTextDocumentModelTrainingDataGenerator(  # pylint: disable=abstract-method
+    AbstractDocumentModelTrainingDataGenerator
+):
+    def iter_model_data_list(
+        self,
+        layout_document: LayoutDocument,
+        document_context: TrainingDataDocumentContext
+    ) -> Iterable[Sequence[LayoutModelData]]:
+        return super().iter_model_data_list(
+            layout_document,
+            document_context=get_fulltext_document_context(layout_document, document_context)
+        )
+
+
+class FullTextModelTrainingDataGenerator(AbstractFullTextDocumentModelTrainingDataGenerator):
     model_name = 'fulltext'
 
     def get_main_model(self, document_context: TrainingDataDocumentContext) -> Model:
@@ -1316,7 +1360,7 @@ class FullTextModelTrainingDataGenerator(AbstractDocumentModelTrainingDataGenera
         return [body_layout_document]
 
 
-class FigureModelTrainingDataGenerator(AbstractDocumentModelTrainingDataGenerator):
+class FigureModelTrainingDataGenerator(AbstractFullTextDocumentModelTrainingDataGenerator):
     model_name = 'figure'
 
     def get_main_model(self, document_context: TrainingDataDocumentContext) -> Model:
@@ -1359,7 +1403,7 @@ class FigureModelTrainingDataGenerator(AbstractDocumentModelTrainingDataGenerato
         ]
 
 
-class TableModelTrainingDataGenerator(AbstractDocumentModelTrainingDataGenerator):
+class TableModelTrainingDataGenerator(AbstractFullTextDocumentModelTrainingDataGenerator):
     model_name = 'table'
 
     def get_main_model(self, document_context: TrainingDataDocumentContext) -> Model:
@@ -2135,6 +2179,7 @@ def generate_training_data_for_layout_document(
     gzip_enabled: bool = False,
     jats_xml_filename: Optional[str] = None,
     enabled_models: Optional[frozenset] = None,
+    fulltext_processor_config: FullTextProcessorConfig = FullTextProcessorConfig(),
 ) -> DocumentQualityRecord:
     jats_result = JatsAnnotationResult(status=JatsStatus.MISSING)
     jats_seg_labels: Optional[Dict[int, str]] = None
@@ -2174,6 +2219,7 @@ def generate_training_data_for_layout_document(
         use_directory_structure=use_directory_structure,
         model_result_cache=ModelResultCache(),
         gzip_enabled=gzip_enabled,
+        fulltext_processor_config=fulltext_processor_config,
         jats_annotated_document=jats_result.annotated_document,
         jats_segmentation_labels=jats_seg_labels,
         jats_reference_sub_field_names=jats_result.reference_sub_field_names,
@@ -2263,6 +2309,7 @@ def generate_training_data_for_source_filename(
         gzip_enabled=gzip_enabled,
         jats_xml_filename=jats_xml_filename,
         enabled_models=enabled_models,
+        fulltext_processor_config=sciencebeam_parser.fulltext_processor_config,
     )
 
 

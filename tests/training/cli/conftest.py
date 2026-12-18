@@ -2,6 +2,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from sciencebeam_parser.models.data import DEFAULT_APP_FEATURES_CONTEXT
+from sciencebeam_parser.processors.fulltext.config import FullTextProcessorConfig
 from tests.processors.fulltext.model_mocks import MockFullTextModels
 
 
@@ -16,6 +18,8 @@ def _sciencebeam_parser_mock(
 ) -> MagicMock:
     mock = MagicMock(name='ScienceBeamParser')
     mock.fulltext_models = fulltext_models_mock
+    mock.fulltext_processor_config = FullTextProcessorConfig()
+    mock.app_features_context = DEFAULT_APP_FEATURES_CONTEXT
     return mock
 
 

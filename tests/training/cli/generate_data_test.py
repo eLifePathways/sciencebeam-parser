@@ -26,6 +26,7 @@ from sciencebeam_parser.models.data import LabeledLayoutModelData, LayoutModelDa
 from sciencebeam_parser.document.tei.common import get_tei_xpath_text_content_list
 from sciencebeam_parser.models.data import DEFAULT_DOCUMENT_FEATURES_CONTEXT
 from sciencebeam_parser.models.training_data import TeiTrainingDataGenerator
+from sciencebeam_parser.models.fulltext.data import FullTextDataGenerator
 from sciencebeam_parser.models.fulltext.training_data import FullTextTeiTrainingDataGenerator
 from sciencebeam_parser.models.reference_segmenter.training_data import (
     ReferenceSegmenterTeiTrainingDataGenerator
@@ -839,6 +840,45 @@ class TestGenerateTrainingDataForLayoutDocument:
         )
         assert not expected_figure_tei_path.exists()
         assert not expected_figure_data_path.exists()
+
+    def test_should_give_fulltext_data_the_callouts_the_references_know(
+        self,
+        tmp_path: Path,
+        sample_layout_document: SampleLayoutDocument,
+        fulltext_models_mock: MockFullTextModels
+    ):
+        configure_fulltext_models_mock_with_sample_document(
+            fulltext_models_mock,
+            sample_layout_document
+        )
+        output_path = tmp_path / 'output'
+        output_path.mkdir()
+        generate_training_data_for_layout_document(
+            layout_document=sample_layout_document.layout_document,
+            output_path=str(output_path),
+            source_filename=SOURCE_FILENAME_1,
+            document_features_context=DEFAULT_DOCUMENT_FEATURES_CONTEXT,
+            fulltext_models=fulltext_models_mock,
+            use_model=True,
+            use_directory_structure=False
+        )
+        data_path = _get_expected_file_path_with_suffix(
+            output_path,
+            SOURCE_FILENAME_1,
+            FullTextTeiTrainingDataGenerator().get_default_data_filename_suffix()
+        )
+        feature_names = FullTextDataGenerator(DEFAULT_DOCUMENT_FEATURES_CONTEXT).feature_names
+        rows = [
+            line.split()
+            for line in data_path.read_text(encoding='utf-8').splitlines()
+            if line.strip()
+        ]
+        known_index = feature_names.index('is_callout_known')
+        callout_type_index = feature_names.index('callout_type')
+        assert {row[0]: row[known_index] for row in rows} == {
+            'Section': '0', 'Paragraph': '0', 'Figure': '0', 'Table': '0', '1': '1'
+        }
+        assert {row[callout_type_index] for row in rows} == {'NUMBER'}
 
 
 @log_on_exception
