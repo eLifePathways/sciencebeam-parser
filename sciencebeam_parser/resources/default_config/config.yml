@@ -615,16 +615,6 @@ profiles:
       fulltext:
         noise_filter:
           enabled: false
-  wapiti_header_grobid_master:
-    label: 'GROBID CRF header from GROBID master'
-    description: 'GROBID with the header wapiti model GROBID retrained on its fixed line and block statuses (grobidOrg/grobid#1691).'
-    sequence_models: wapiti_header_grobid_master
-    processors:
-      fulltext:
-        noise_filter:
-          enabled: false
-        references:
-          kept_by_any_of: [title, journal, book_title, authors, collaboration, doi]
   wapiti_all_scielo_preprints_ore:
     label: 'Wapiti retrained models, SciELO preprints and ORE'
     description: 'GROBID with segmentation and both reference models retrained as wapiti CRFs on SciELO preprints and ORE.'
