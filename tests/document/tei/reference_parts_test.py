@@ -216,6 +216,17 @@ class TestGetTeiRawReferenceNoteElement:
             '<note type="raw_reference">doi: <seg type="doi">10.1234/\nabc</seg></note>'
         )
 
+    def test_should_tag_a_pmid_and_a_pmcid(self):
+        note = _note([
+            parse_pubnum(_block('PMID: 12345678')),
+            SemanticNote(layout_block=_block(';')),
+            parse_pubnum(_block('PMCID: PMC1234567'))
+        ], _block('PMID: 12345678; PMCID: PMC1234567'))
+        assert note == (
+            '<note type="raw_reference">PMID: <seg type="pmid">12345678</seg>;'
+            ' PMCID: <seg type="pmcid">PMC1234567</seg></note>'
+        )
+
     def test_should_split_formatting_where_a_part_ends_inside_it(self):
         raw_block = LayoutBlock.merge_blocks([
             LayoutBlock.for_text('Fungi.', tail_whitespace=' '),

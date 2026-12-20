@@ -544,6 +544,9 @@
           <xsl:value-of select="$doi"/>
         </pub-id>
       </xsl:if>
+      <xsl:for-each select="(tei:analytic | tei:monogr)/tei:idno[@type='PMID' or @type='PMCID']">
+        <pub-id pub-id-type="{translate(@type, 'PMCID', 'pmcid')}"><xsl:value-of select="."/></pub-id>
+      </xsl:for-each>
     </element-citation>
   </xsl:template>
 
@@ -557,6 +560,14 @@
         <xsl:text> </xsl:text>
         <pub-id pub-id-type="doi"><xsl:value-of select="$doi"/></pub-id>
       </xsl:if>
+      <xsl:variable name="note" select="tei:note[@type='raw_reference']"/>
+      <xsl:for-each select="(tei:analytic | tei:monogr)/tei:idno[@type='PMID' or @type='PMCID']">
+        <xsl:variable name="pub-id-type" select="translate(@type, 'PMCID', 'pmcid')"/>
+        <xsl:if test="not($note//tei:seg[@type=$pub-id-type])">
+          <xsl:text> </xsl:text>
+          <pub-id pub-id-type="{$pub-id-type}"><xsl:value-of select="."/></pub-id>
+        </xsl:if>
+      </xsl:for-each>
     </mixed-citation>
   </xsl:template>
 
@@ -660,6 +671,10 @@
 
   <xsl:template match="tei:seg[@type='doi']" mode="cite">
     <pub-id pub-id-type="doi"><xsl:value-of select="translate(., $whitespace, '')"/></pub-id>
+  </xsl:template>
+
+  <xsl:template match="tei:seg[@type='pmid' or @type='pmcid']" mode="cite">
+    <pub-id pub-id-type="{@type}"><xsl:value-of select="translate(., $whitespace, '')"/></pub-id>
   </xsl:template>
 
   <xsl:template match="tei:seg[@type='url']" mode="cite">

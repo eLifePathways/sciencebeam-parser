@@ -69,6 +69,12 @@ SEG_TYPE_BY_CONTENT_TYPE: Mapping[Type[SemanticContentWrapper], str] = {
     SemanticExternalUrl: 'url'
 }
 
+SEG_TYPE_BY_EXTERNAL_IDENTIFIER_TYPE: Mapping[str, str] = {
+    SemanticExternalIdentifierTypes.DOI: 'doi',
+    SemanticExternalIdentifierTypes.PMID: 'pmid',
+    SemanticExternalIdentifierTypes.PMCID: 'pmcid'
+}
+
 
 @dataclass
 class _Part:
@@ -127,11 +133,12 @@ def _iter_value_parts(
             ('from', semantic_content.from_page_span),
             ('to', semantic_content.to_page_span)
         ]
-    elif (
-        isinstance(semantic_content, SemanticExternalIdentifier)
-        and semantic_content.external_identifier_type == SemanticExternalIdentifierTypes.DOI
-    ):
-        spans = [('doi', semantic_content.value_span)]
+    elif isinstance(semantic_content, SemanticExternalIdentifier):
+        seg_type = SEG_TYPE_BY_EXTERNAL_IDENTIFIER_TYPE.get(
+            semantic_content.external_identifier_type or ''
+        )
+        if seg_type:
+            spans = [(seg_type, semantic_content.value_span)]
     for seg_type, span in spans:
         if span is not None:
             yield _Part(seg_type, start + span.start, start + span.end)

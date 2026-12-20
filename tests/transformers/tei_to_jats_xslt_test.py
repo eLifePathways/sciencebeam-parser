@@ -2187,6 +2187,55 @@ class TestTeiToJatsXslt:
                 ' doi: <pub-id pub-id-type="doi">10.1234/fern</pub-id></mixed-citation>'
             )
 
+        def test_should_write_a_pmid_and_a_pmcid_set_in_the_reference(
+            self, tei_to_jats_xslt_fn
+        ):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _set_reference(
+                'Ferns. PMID: 12345678; PMCID: PMC1234567',
+                _text(SemanticTitle, 'Ferns'), _text(SemanticNote, '.'),
+                parse_pubnum(LayoutBlock.for_text('PMID: 12345678')),
+                _text(SemanticNote, ';'),
+                parse_pubnum(LayoutBlock.for_text('PMCID: PMC1234567'))
+            )) == (
+                '<article-title>Ferns</article-title>.'
+                ' PMID: <pub-id pub-id-type="pmid">12345678</pub-id>;'
+                ' PMCID: <pub-id pub-id-type="pmcid">PMC1234567</pub-id></mixed-citation>'
+            )
+
+        def test_should_write_a_pmid_not_set_in_the_reference_after_it(
+            self, tei_to_jats_xslt_fn
+        ):
+            assert _mixed_citation_of(tei_to_jats_xslt_fn, _set_reference(
+                'Ferns. PubMed',
+                _text(SemanticTitle, 'Ferns'), _text(SemanticNote, '. PubMed'),
+                SemanticExternalIdentifier(
+                    layout_block=LayoutBlock.for_text('PubMed'),
+                    value='12345678',
+                    external_identifier_type=SemanticExternalIdentifierTypes.PMID
+                )
+            )) == (
+                '<article-title>Ferns</article-title>. PubMed'
+                ' <pub-id pub-id-type="pmid">12345678</pub-id></mixed-citation>'
+            )
+
+    class TestReferencePubMedIdentifiers:
+        def test_should_carry_the_pmid_and_pmcid_the_parser_produced(
+            self, tei_to_jats_xslt_fn
+        ):
+            semantic_reference = SemanticReference(content_id='b0')
+            semantic_reference.add_content(parse_pubnum(LayoutBlock.for_text('PMID: 12345678')))
+            semantic_reference.add_content(
+                parse_pubnum(LayoutBlock.for_text('PMCID: PMC1234567'))
+            )
+            jats = etree.fromstring(tei_to_jats_xslt_fn(_tei(references=[
+                get_tei_reference_element(
+                    semantic_reference, context=DEFAULT_TEI_ELEMENT_FACTORY_CONTEXT
+                )
+            ])))
+            element_citation = _get_item(jats, 'back/ref-list/ref/element-citation')
+            assert _get_text(element_citation, 'pub-id[@pub-id-type="pmid"]') == '12345678'
+            assert _get_text(element_citation, 'pub-id[@pub-id-type="pmcid"]') == 'PMC1234567'
+
     class TestPublicationType:
         @pytest.mark.parametrize('children,publication_type', [
             ([
