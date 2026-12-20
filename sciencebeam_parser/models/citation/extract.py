@@ -28,7 +28,7 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticVolume,
     T_SemanticContentFactory
 )
-from sciencebeam_parser.document.layout_document import LayoutBlock, LayoutLink
+from sciencebeam_parser.document.layout_document import LayoutBlock, LayoutLink, LayoutToken
 from sciencebeam_parser.models.citation.doi import find_printed_doi_span
 from sciencebeam_parser.models.citation.links import set_reference_doi_from_links
 from sciencebeam_parser.models.citation.labels import IDENTIFIER_LABEL, NOTE_CITATION_LABELS
@@ -53,6 +53,15 @@ ARXIV_PATTERN = (
 
 # https://en.wikipedia.org/wiki/Publisher_Item_Identifier
 PII_PATTERN = r'\b([S,B]\W*(?:[0-9xX]\W*){15,}[0-9xX])'
+
+FURTHER_IDENTIFIER_START_PATTERN = re.compile(
+    r'(?:PMID|PMCID|PubMed|doi\b|10\.\d{4,9}/)', flags=re.IGNORECASE
+)
+
+PUBMED_IDENTIFIER_TYPES = {
+    SemanticExternalIdentifierTypes.PMID,
+    SemanticExternalIdentifierTypes.PMCID
+}
 
 
 SIMPLE_SEMANTIC_CONTENT_CLASS_BY_TAG: Mapping[str, T_SemanticContentFactory] = {
@@ -236,13 +245,57 @@ def _detect_external_identifier(
         return (
             SemanticExternalIdentifierTypes.ARXIV, m.group(group), NonWhitespaceSpan(*m.span(group))
         )
-    m = re.match(PMID_PATTERN, value)
+    m = re.match(PMID_PATTERN, value, flags=re.IGNORECASE)
     if m:
         return SemanticExternalIdentifierTypes.PMID, m.group(1), NonWhitespaceSpan(*m.span(1))
     m = re.search(PII_PATTERN, value)
     if m:
         return SemanticExternalIdentifierTypes.PII, m.group(1), NonWhitespaceSpan(*m.span(1))
     return None, value, NonWhitespaceSpan(0, len(value))
+
+
+def _get_external_identifier_type(tokens: Sequence[LayoutToken]) -> Optional[str]:
+    return _detect_external_identifier(LayoutBlock.for_tokens(list(tokens)).text)[0]
+
+
+def split_further_pubmed_identifiers(layout_block: LayoutBlock) -> List[LayoutBlock]:
+    """The block, split before each identifier set after a space where one side is a PMID or
+    PMCID and the other side is not the same type, such as a PMID after a DOI."""
+    tokens = list(layout_block.iter_all_tokens())
+    blocks: List[LayoutBlock] = []
+    start = 0
+    for index in range(1, len(tokens)):
+        if not tokens[index - 1].whitespace:
+            continue
+        if not FURTHER_IDENTIFIER_START_PATTERN.match(
+            remove_whitespace(LayoutBlock.for_tokens(tokens[index:]).text)
+        ):
+            continue
+        identifier_types = {
+            _get_external_identifier_type(tokens[start:index]),
+            _get_external_identifier_type(tokens[index:])
+        }
+        if len(identifier_types) == 2 and identifier_types & PUBMED_IDENTIFIER_TYPES:
+            blocks.append(LayoutBlock.for_tokens(tokens[start:index]))
+            start = index
+    blocks.append(LayoutBlock.for_tokens(tokens[start:]))
+    return blocks
+
+
+def split_identifier_entities(
+    entity_tokens: Sequence[Tuple[str, LayoutBlock]]
+) -> List[Tuple[str, LayoutBlock]]:
+    """A URL or identifier entity holding a further PubMed identifier, or one before a DOI,
+    becomes one entity each, the further ones labelled as identifiers."""
+    split: List[Tuple[str, LayoutBlock]] = []
+    for name, layout_block in entity_tokens:
+        if name not in (IDENTIFIER_LABEL, '<web>'):
+            split.append((name, layout_block))
+            continue
+        first_block, *further_blocks = split_further_pubmed_identifiers(layout_block)
+        split.append((name, first_block))
+        split.extend((IDENTIFIER_LABEL, further_block) for further_block in further_blocks)
+    return split
 
 
 def get_detected_external_identifier_type_and_value_for_text(
@@ -412,7 +465,9 @@ class CitationSemanticExtractor(SimpleModelSemanticExtractor):
         select_dois: str = DEFAULT_REFERENCE_DOIS_MODE,
         **kwargs
     ) -> Iterable[SemanticContentWrapper]:
-        entity_tokens = join_page_ranges_split_at_the_dash(list(entity_tokens))
+        entity_tokens = split_identifier_entities(
+            join_page_ranges_split_at_the_dash(list(entity_tokens))
+        )
         LOGGER.debug('entity_tokens: %s', entity_tokens)
         ids_iterator = iter(iter_ids('b'))
 
