@@ -419,6 +419,71 @@ class TestSplitIdentifiers:
         ]
 
 
+def _parts_of(*entity_tokens: Tuple[str, str]) -> List[Tuple[str, str]]:
+    ref = next(iter(CitationSemanticExtractor().iter_semantic_content_for_entity_blocks([
+        (name, LayoutBlock.for_text(text)) for name, text in entity_tokens
+    ])))
+    assert isinstance(ref, SemanticReference)
+    return [
+        (
+            str(semantic_content.external_identifier_type)
+            if isinstance(semantic_content, SemanticExternalIdentifier)
+            else type(semantic_content).__name__,
+            semantic_content.get_text()
+        )
+        for semantic_content in ref
+    ]
+
+
+class TestPubMedIdentifiersFromUnlabelledText:
+    @pytest.mark.parametrize('text,identifier_text', [
+        ('. [PubMed: 25667170]', 'PubMed: 25667170'),
+        ('. PubMed PMID: 25296721.', 'PMID: 25296721'),
+        ('. PMid:13271655.', 'PMid:13271655'),
+        ('. PubMed ID: 25296721', 'PubMed ID: 25296721')
+    ])
+    def test_should_find_a_labelled_pmid(self, text: str, identifier_text: str):
+        assert _identifiers_of(('<title>', 'Ferns'), ('O', text)) == [
+            (SemanticExternalIdentifierTypes.PMID, identifier_text.rsplit(':', 1)[-1].strip())
+        ]
+        assert (SemanticExternalIdentifierTypes.PMID, identifier_text) in _parts_of(
+            ('<title>', 'Ferns'), ('O', text)
+        )
+
+    def test_should_keep_the_text_around_the_identifier_as_notes(self):
+        assert _parts_of(('<title>', 'Ferns'), ('O', '. [PubMed: 25667170] Free text')) == [
+            ('SemanticTitle', 'Ferns'),
+            ('SemanticNote', '. ['),
+            (SemanticExternalIdentifierTypes.PMID, 'PubMed: 25667170'),
+            ('SemanticNote', '] Free text')
+        ]
+
+    def test_should_find_a_pmid_and_a_pmcid(self):
+        assert _identifiers_of(
+            ('<title>', 'Ferns'), ('O', '. PMID: 12345678; PMCID: PMC1234567.')
+        ) == [
+            (SemanticExternalIdentifierTypes.PMID, '12345678'),
+            (SemanticExternalIdentifierTypes.PMCID, 'PMC1234567')
+        ]
+
+    def test_should_not_add_a_pmid_where_the_model_labelled_one(self):
+        assert _identifiers_of(
+            ('<pubnum>', 'PMID: 12345678'), ('O', '. PubMed: 87654321')
+        ) == [(SemanticExternalIdentifierTypes.PMID, '12345678')]
+
+    @pytest.mark.parametrize('text', [
+        'PubMed Abstract',
+        'https://pubmed.ncbi.nlm.nih.gov/25667170/',
+        'Retrieved from PubMed 2019',
+        '25667170'
+    ])
+    def test_should_not_take_a_number_without_a_label_before_it(self, text: str):
+        assert not _identifiers_of(('<title>', 'Ferns'), ('O', text))
+
+    def test_should_only_search_unlabelled_text(self):
+        assert not _identifiers_of(('<title>', 'PMID: 12345678 and ferns'))
+
+
 class TestReferenceSegmenterSemanticExtractor:
     def test_should_extract_single_raw_reference(self):
         semantic_content_list = list(

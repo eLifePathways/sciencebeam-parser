@@ -1,6 +1,6 @@
 import logging
 import re
-from typing import Callable, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Callable, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 from sciencebeam_parser.utils.misc import iter_ids
 from sciencebeam_parser.utils.text import remove_whitespace
@@ -298,6 +298,83 @@ def split_identifier_entities(
     return split
 
 
+PUBMED_LABEL_TOKENS = {'pmid', 'pmcid', 'pubmed'}
+
+PUBMED_LABEL_SEPARATOR_TOKENS = {':', '#', 'id'}
+
+PUBMED_IDENTIFIER_VALUE_TOKEN_PATTERN = re.compile(r'(?:PMC)?\d{5,8}', flags=re.IGNORECASE)
+
+UNLABELLED_NOTE_TYPE = 'O'
+
+
+def _find_labelled_pubmed_identifier(
+    tokens: Sequence[LayoutToken],
+    excluded_types: Set[str]
+) -> Optional[Tuple[int, int]]:
+    """Where a labelled PMID or PMCID is set in the tokens, as a token range."""
+    for start, token in enumerate(tokens):
+        if token.text.lower() not in PUBMED_LABEL_TOKENS:
+            continue
+        for end in range(start + 1, min(start + 5, len(tokens))):
+            if PUBMED_IDENTIFIER_VALUE_TOKEN_PATTERN.fullmatch(tokens[end].text):
+                identifier_type = _get_external_identifier_type(tokens[start:end + 1])
+                if (
+                    identifier_type in PUBMED_IDENTIFIER_TYPES
+                    and identifier_type not in excluded_types
+                ):
+                    return start, end + 1
+                break
+            if tokens[end].text.lower() not in PUBMED_LABEL_SEPARATOR_TOKENS:
+                break
+    return None
+
+
+def _iter_unlabelled_note_with_pubmed_identifiers(
+    note: SemanticNote,
+    excluded_types: Set[str]
+) -> Iterable[SemanticContentWrapper]:
+    tokens = list(note.iter_tokens())
+    while True:
+        found = _find_labelled_pubmed_identifier(tokens, excluded_types)
+        if found is None:
+            break
+        start, end = found
+        if start:
+            yield SemanticNote(
+                layout_block=LayoutBlock.for_tokens(tokens[:start]), note_type=note.note_type
+            )
+        identifier = parse_pubnum(LayoutBlock.for_tokens(tokens[start:end]))
+        assert identifier.external_identifier_type
+        excluded_types.add(identifier.external_identifier_type)
+        yield identifier
+        tokens = tokens[end:]
+    if tokens:
+        yield SemanticNote(layout_block=LayoutBlock.for_tokens(tokens), note_type=note.note_type)
+
+
+def add_pubmed_identifiers_from_unlabelled_text(ref: SemanticReference) -> None:
+    """Turn a labelled PMID or PMCID left in the unlabelled text into an identifier,
+    where the reference has none of that type."""
+    excluded_types = {
+        semantic_content.external_identifier_type
+        for semantic_content in ref.mixed_content
+        if isinstance(semantic_content, SemanticExternalIdentifier)
+        and semantic_content.external_identifier_type
+    }
+    mixed_content: List[SemanticContentWrapper] = []
+    for semantic_content in ref.mixed_content:
+        if (
+            isinstance(semantic_content, SemanticNote)
+            and semantic_content.note_type == UNLABELLED_NOTE_TYPE
+        ):
+            mixed_content.extend(
+                _iter_unlabelled_note_with_pubmed_identifiers(semantic_content, excluded_types)
+            )
+        else:
+            mixed_content.append(semantic_content)
+    ref.mixed_content = mixed_content
+
+
 def get_detected_external_identifier_type_and_value_for_text(
     text: str
 ) -> Tuple[Optional[str], str]:
@@ -491,6 +568,8 @@ class CitationSemanticExtractor(SimpleModelSemanticExtractor):
                 name, layout_block=layout_block
             )
             ref.add_content(semantic_content)
+        if ref is not None:
+            add_pubmed_identifiers_from_unlabelled_text(ref)
         if ref is not None and semantic_raw_reference is not None and (
             is_reference_valid(ref, reference_kept_by_any_of)
             or (
