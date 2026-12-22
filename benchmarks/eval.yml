@@ -213,6 +213,7 @@ fields:
   - reference_volume
   - reference_issue
   - reference_year
+  - reference_pmid
   - reference_type
   - citation_link_counts
 
@@ -328,6 +329,10 @@ scoring:
       pair_by: reference_pairing_text
       methods: [exact]
     reference_year:
+      type: string
+      pair_by: reference_pairing_text
+      methods: [exact]
+    reference_pmid:
       type: string
       pair_by: reference_pairing_text
       methods: [exact]

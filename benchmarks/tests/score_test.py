@@ -1288,7 +1288,7 @@ class TestScoringTheDivisionOfTheReferenceList:
 PAGED_GOLD_JATS = f"""<article><back><ref-list>
 <ref><label>1</label><mixed-citation>Quill A. Tidal rhythms in imaginary estuaries.
 J Invented Sci. <year>2001</year>;<volume>3</volume>(<issue>2</issue>):
-<fpage>1</fpage>-<lpage>9</lpage>.
+<fpage>1</fpage>-<lpage>9</lpage>. PMID: <pub-id pub-id-type="pmid">12345678</pub-id>
 </mixed-citation></ref>
 <ref><label>2</label><mixed-citation>{REFERENCE_THREE}</mixed-citation></ref>
 <ref><label>3</label><mixed-citation>Harrow B, Lantern C. Foraging by moonlight in an invented
@@ -1312,7 +1312,7 @@ class TestScoringAReferencesFieldsThroughItsReference:
 
     FIELDS = [
         "reference_fpage", "reference_lpage", "reference_volume", "reference_issue",
-        "reference_year",
+        "reference_year", "reference_pmid",
     ]
 
     def _scores(self, predicted: bytes) -> dict:
@@ -1345,6 +1345,21 @@ class TestScoringAReferencesFieldsThroughItsReference:
         assert scores["reference_volume"] == (2, 0, 0)
         assert scores["reference_year"] == (2, 0, 0)
         assert scores["reference_issue"] == (0, 0, 1)
+
+    def test_should_score_a_pmid_only_where_the_gold_gives_one(self):
+        reference_one = _tei_paged_reference(REFERENCE_ONE, "2001", "3", ("1", "9"))
+        reference_two = _tei_paged_reference(REFERENCE_TWO, "2004", "7", ("10", "19"))
+        without_pmid = (
+            '<TEI xmlns="http://www.tei-c.org/ns/1.0"><text><back><div><listBibl>'
+            + reference_one + reference_two
+            + "</listBibl></div></back></text></TEI>"
+        ).encode()
+        with_pmid = without_pmid.replace(
+            b'<biblStruct><monogr>', b'<biblStruct><analytic><idno type="PMID">12345678</idno>'
+            b'</analytic><monogr>', 1
+        )
+        assert self._scores(without_pmid)["reference_pmid"] == (0, 0, 1)
+        assert self._scores(with_pmid)["reference_pmid"] == (1, 0, 0)
 
     def test_should_count_a_missed_reference_once_rather_than_shift_those_after_it(self):
         predicted = (
