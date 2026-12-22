@@ -18,6 +18,17 @@ class ArtefactNotInImageError(RuntimeError):
     pass
 
 
+def _is_unwritable_error_within(error: Optional[BaseException], directory: str) -> bool:
+    if not isinstance(error, OSError) or error.errno not in (errno.EROFS, errno.EACCES):
+        return False
+    if error.filename is None:
+        return True
+    real_directory = os.path.realpath(directory)
+    return os.path.commonpath(
+        [os.path.realpath(str(error.filename)), real_directory]
+    ) == real_directory
+
+
 @contextmanager
 def raising_artefact_not_in_image_when_unwritable(artefact: str, directory: str) -> Iterator[None]:
     try:
@@ -25,7 +36,7 @@ def raising_artefact_not_in_image_when_unwritable(artefact: str, directory: str)
     except OSError as exc:
         # transformers raises a PermissionError again as a plain OSError, with the original as cause
         if not any(
-            isinstance(error, OSError) and error.errno in (errno.EROFS, errno.EACCES)
+            _is_unwritable_error_within(error, directory)
             for error in (exc, exc.__cause__)
         ):
             raise
