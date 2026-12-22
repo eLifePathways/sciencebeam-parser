@@ -5,6 +5,8 @@ import pytest
 from sciencebeam_parser.models.llm.decode import (
     clip_regions_to_core,
     get_line_windows,
+    halve_window,
+    LineWindow,
     LlmMalformedResponseError,
     decode_regions_response,
     get_regions_response_schema,
@@ -357,6 +359,22 @@ class TestLineWindows:
             for line in range(w.core_start, w.core_end)
         ]
         assert covered == list(range(937))
+
+
+class TestHalveWindow:
+    def test_should_give_the_first_half_the_smaller_core_and_each_its_context(self):
+        assert halve_window(LineWindow(0, 1335, 0, 1335), 1335, 40) == (
+            LineWindow(0, 707, 0, 667), LineWindow(627, 1335, 667, 1335)
+        )
+
+    def test_should_not_halve_a_core_whose_halves_would_be_under_the_overlap(self):
+        assert halve_window(LineWindow(0, 79, 0, 79), 79, 40) is None
+
+    def test_should_halve_down_to_single_lines_without_overlap(self):
+        assert halve_window(LineWindow(3, 5, 3, 5), 10, 0) == (
+            LineWindow(3, 4, 3, 4), LineWindow(4, 5, 4, 5)
+        )
+        assert halve_window(LineWindow(3, 4, 3, 4), 10, 0) is None
 
 
 class TestClipRegionsToCore:

@@ -2,7 +2,7 @@ import json
 import re
 import unicodedata
 from itertools import groupby
-from typing import Any, List, Mapping, NamedTuple, Sequence, Tuple
+from typing import Any, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 
 LINE_START = 'LINESTART'
@@ -561,19 +561,41 @@ class LineWindow(NamedTuple):
     core_end: int
 
 
+def get_window_for_core(
+    core_start: int, core_end: int, line_count: int, overlap: int
+) -> LineWindow:
+    return LineWindow(
+        max(0, core_start - overlap),
+        min(line_count, core_end + overlap),
+        core_start,
+        core_end
+    )
+
+
 def get_line_windows(line_count: int, size: int, overlap: int) -> List[LineWindow]:
     if not size or line_count <= size:
         return [LineWindow(0, line_count, 0, line_count)]
-    windows: List[LineWindow] = []
-    for core_start in range(0, line_count, size):
-        core_end = min(core_start + size, line_count)
-        windows.append(LineWindow(
-            max(0, core_start - overlap),
-            min(line_count, core_end + overlap),
-            core_start,
-            core_end
-        ))
-    return windows
+    return [
+        get_window_for_core(
+            core_start, min(core_start + size, line_count), line_count, overlap
+        )
+        for core_start in range(0, line_count, size)
+    ]
+
+
+def halve_window(
+    window: LineWindow, line_count: int, overlap: int
+) -> Optional[Tuple[LineWindow, LineWindow]]:
+    """The window's core in two, or None when a half would be under `overlap` lines."""
+    core_size = window.core_end - window.core_start
+    first_size = core_size // 2
+    if first_size < max(1, overlap):
+        return None
+    middle = window.core_start + first_size
+    return (
+        get_window_for_core(window.core_start, middle, line_count, overlap),
+        get_window_for_core(middle, window.core_end, line_count, overlap)
+    )
 
 
 def widen_window(window: LineWindow, line_count: int, overlap: int) -> LineWindow:

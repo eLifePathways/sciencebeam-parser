@@ -256,17 +256,26 @@ class LlmTruncatedResponseError(LlmRequestError):
     pass
 
 
-def get_response_content(response_json: Mapping[str, Any]) -> str:
+def get_response_content(
+    response_json: Mapping[str, Any],
+    max_output_tokens: Optional[int] = None
+) -> str:
+    """The answer's content; raises `LlmTruncatedResponseError` when the answer
+    stopped for length or used all of `max_output_tokens`, whatever reason it gave.
+    """
     choices = response_json.get('choices')
     if not choices:
         raise LlmRequestError(f'response has no choices: {str(response_json)[:200]}')
     choice = choices[0]
     content = choice.get('message', {}).get('content')
     finish_reason = choice.get('finish_reason') or choice.get('native_finish_reason')
-    if finish_reason == 'length':
-        completion_tokens = (
-            response_json.get('usage', {}).get('completion_tokens')
-        )
+    completion_tokens = (response_json.get('usage') or {}).get('completion_tokens')
+    used_all_output_tokens = bool(
+        max_output_tokens
+        and isinstance(completion_tokens, int)
+        and completion_tokens >= max_output_tokens
+    )
+    if finish_reason == 'length' or used_all_output_tokens:
         raise LlmTruncatedResponseError(
             'response hit the output token limit'
             f' (finish_reason={finish_reason!r},'
