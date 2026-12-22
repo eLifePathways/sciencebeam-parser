@@ -2,6 +2,7 @@ import logging
 import re
 from typing import Callable, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
+from sciencebeam_parser.utils.labels import OTHER_LABELS
 from sciencebeam_parser.utils.misc import iter_ids
 from sciencebeam_parser.utils.text import remove_whitespace
 from sciencebeam_parser.document.semantic_document import (
@@ -40,7 +41,10 @@ LOGGER = logging.getLogger(__name__)
 
 # copied and adapted from:
 # https://github.com/kermitt2/grobid/blob/0.6.2/grobid-core/src/main/java/org/grobid/core/utilities/TextUtilities.java#L66
-PMID_PATTERN = r"(?:(?:PMID)|(?:Pub(?:\s)?Med(?:\s)?(?:ID)?))(?:\s)?(?:\:)?(?:\s)*(\d{1,8})"
+PMID_PATTERN = (
+    r"(?:(?:(?:Pub(?:\s)?Med(?:\s)?)?PMID)|(?:Pub(?:\s)?Med(?:\s)?(?:ID)?))"
+    r"(?:\s)?(?:\:)?(?:\s)*(\d{1,8})"
+)
 
 PMCID_PATTERN = r"(?:PMC)(\d{1,})"
 
@@ -258,9 +262,14 @@ def _get_external_identifier_type(tokens: Sequence[LayoutToken]) -> Optional[str
     return _detect_external_identifier(LayoutBlock.for_tokens(list(tokens)).text)[0]
 
 
+def _has_digit(tokens: Sequence[LayoutToken]) -> bool:
+    return any(character.isdigit() for token in tokens for character in token.text)
+
+
 def split_further_pubmed_identifiers(layout_block: LayoutBlock) -> List[LayoutBlock]:
     """The block, split before each identifier set after a space where one side is a PMID or
-    PMCID and the other side is not the same type, such as a PMID after a DOI."""
+    PMCID and the other side is not the same type, such as a PMID after a DOI.
+    A label before an identifier, such as 'PubMed' in 'PubMed PMID: 1234', stays with it."""
     tokens = list(layout_block.iter_all_tokens())
     blocks: List[LayoutBlock] = []
     start = 0
@@ -271,10 +280,10 @@ def split_further_pubmed_identifiers(layout_block: LayoutBlock) -> List[LayoutBl
             remove_whitespace(LayoutBlock.for_tokens(tokens[index:]).text)
         ):
             continue
-        identifier_types = {
-            _get_external_identifier_type(tokens[start:index]),
-            _get_external_identifier_type(tokens[index:])
-        }
+        left_type = _get_external_identifier_type(tokens[start:index])
+        if left_type is None and not _has_digit(tokens[start:index]):
+            continue
+        identifier_types = {left_type, _get_external_identifier_type(tokens[index:])}
         if len(identifier_types) == 2 and identifier_types & PUBMED_IDENTIFIER_TYPES:
             blocks.append(LayoutBlock.for_tokens(tokens[start:index]))
             start = index
@@ -304,7 +313,17 @@ PUBMED_LABEL_SEPARATOR_TOKENS = {':', '#', 'id'}
 
 PUBMED_IDENTIFIER_VALUE_TOKEN_PATTERN = re.compile(r'(?:PMC)?\d{5,8}', flags=re.IGNORECASE)
 
-UNLABELLED_NOTE_TYPE = 'O'
+
+def _get_end_of_split_pmcid_value(tokens: Sequence[LayoutToken], index: int) -> int:
+    """The index of the digits after a 'PMC' token, which tokenising splits off."""
+    if (
+        tokens[index].text.lower() == 'pmc'
+        and not tokens[index].whitespace
+        and index + 1 < len(tokens)
+        and tokens[index + 1].text.isdigit()
+    ):
+        return index + 1
+    return index
 
 
 def _find_labelled_pubmed_identifier(
@@ -316,13 +335,16 @@ def _find_labelled_pubmed_identifier(
         if token.text.lower() not in PUBMED_LABEL_TOKENS:
             continue
         for end in range(start + 1, min(start + 5, len(tokens))):
-            if PUBMED_IDENTIFIER_VALUE_TOKEN_PATTERN.fullmatch(tokens[end].text):
-                identifier_type = _get_external_identifier_type(tokens[start:end + 1])
+            value_end = _get_end_of_split_pmcid_value(tokens, end) + 1
+            if PUBMED_IDENTIFIER_VALUE_TOKEN_PATTERN.fullmatch(
+                LayoutBlock.for_tokens(list(tokens[end:value_end])).text
+            ):
+                identifier_type = _get_external_identifier_type(tokens[start:value_end])
                 if (
                     identifier_type in PUBMED_IDENTIFIER_TYPES
                     and identifier_type not in excluded_types
                 ):
-                    return start, end + 1
+                    return start, value_end
                 break
             if tokens[end].text.lower() not in PUBMED_LABEL_SEPARATOR_TOKENS:
                 break
@@ -365,7 +387,7 @@ def add_pubmed_identifiers_from_unlabelled_text(ref: SemanticReference) -> None:
     for semantic_content in ref.mixed_content:
         if (
             isinstance(semantic_content, SemanticNote)
-            and semantic_content.note_type == UNLABELLED_NOTE_TYPE
+            and semantic_content.note_type in OTHER_LABELS
         ):
             mixed_content.extend(
                 _iter_unlabelled_note_with_pubmed_identifiers(semantic_content, excluded_types)

@@ -5,6 +5,7 @@ import pytest
 
 from sciencebeam_parser.document.layout_document import (
     LayoutBlock,
+    LayoutDocument,
     LayoutLine,
     LayoutLink,
     LayoutPageCoordinates
@@ -32,6 +33,7 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticTitle,
     SemanticVolume
 )
+from sciencebeam_parser.utils.tokenizer import get_subdigit_tokenized_tokens
 from sciencebeam_parser.models.citation.extract import (
     CitationSemanticExtractor,
     ReferenceDoisMode,
@@ -413,6 +415,20 @@ class TestSplitIdentifiers:
             (SemanticExternalIdentifierTypes.DOI, '10.1097/ALN.0000000000001660')
         ]
 
+    def test_should_keep_a_pubmed_label_with_the_identifier_after_it(self):
+        assert _identifiers_of((
+            '<pubnum>', 'PubMed PMID: 25296721; PubMed Central PMCID: PMC4213456'
+        )) == [
+            (SemanticExternalIdentifierTypes.PMID, '25296721'),
+            (SemanticExternalIdentifierTypes.PMCID, 'PMC4213456')
+        ]
+
+    def test_should_split_a_labelled_pmid_from_a_doi_before_it(self):
+        assert _parts_of(('<pubnum>', 'doi:10.1234/fern PubMed PMID: 12345678')) == [
+            (SemanticExternalIdentifierTypes.DOI, 'doi:10.1234/fern'),
+            (SemanticExternalIdentifierTypes.PMID, 'PubMed PMID: 12345678')
+        ]
+
     def test_should_not_split_a_pmid_from_its_label(self):
         assert _identifiers_of(('<pubnum>', 'PubMed ID: 12345678')) == [
             (SemanticExternalIdentifierTypes.PMID, '12345678')
@@ -457,6 +473,27 @@ class TestPubMedIdentifiersFromUnlabelledText:
             (SemanticExternalIdentifierTypes.PMID, 'PubMed: 25667170'),
             ('SemanticNote', '] Free text')
         ]
+
+    def test_should_find_a_pmid_in_text_labelled_other(self):
+        assert _identifiers_of(('<title>', 'Ferns'), ('<other>', '. PMID: 12345678.')) == [
+            (SemanticExternalIdentifierTypes.PMID, '12345678')
+        ]
+
+    def test_should_find_a_pmcid_split_from_its_digits(self):
+        layout_block = LayoutBlock.for_tokens(list(LayoutDocument.for_blocks([
+            LayoutBlock.for_text('. PMCID: PMC1234567.')
+        ]).retokenize(tokenize_fn=get_subdigit_tokenized_tokens).iter_all_tokens()))
+        assert [token.text for token in layout_block.iter_all_tokens()][3:5] == [
+            'PMC', '1234567'
+        ]
+        ref = next(iter(CitationSemanticExtractor().iter_semantic_content_for_entity_blocks([
+            ('<title>', LayoutBlock.for_text('Ferns')), ('O', layout_block)
+        ])))
+        assert isinstance(ref, SemanticReference)
+        assert [
+            (semantic_content.external_identifier_type, semantic_content.value)
+            for semantic_content in ref.iter_by_type(SemanticExternalIdentifier)
+        ] == [(SemanticExternalIdentifierTypes.PMCID, 'PMC1234567')]
 
     def test_should_find_a_pmid_and_a_pmcid(self):
         assert _identifiers_of(
