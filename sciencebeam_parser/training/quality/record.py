@@ -18,6 +18,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Sequence
 
+from sciencebeam_parser.training.quality.confidence import ReferenceConfidence
 from sciencebeam_parser.utils.io import auto_uploading_output_file
 
 
@@ -112,6 +113,7 @@ class ModelQualityRecord:
     field_counts: Optional[Dict[str, Dict[str, int]]] = None
     number_counts: Optional[Dict[str, Dict[str, int]]] = None
     numbers_apart_count: Optional[int] = None
+    references: Optional[Sequence[ReferenceConfidence]] = None
     labelled_content_hash: Optional[str] = None
 
     def to_json_dict(self) -> Dict[str, Any]:
@@ -128,6 +130,10 @@ class ModelQualityRecord:
             json_dict['number_counts'] = self.number_counts
         if self.numbers_apart_count is not None:
             json_dict['numbers_apart_count'] = self.numbers_apart_count
+        if self.references is not None:
+            json_dict['references'] = [
+                reference.to_json_dict() for reference in self.references
+            ]
         return json_dict
 
 

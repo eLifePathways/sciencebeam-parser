@@ -116,6 +116,36 @@ class TestGenerateTrainingDataCli:
         assert "60" in argv
         assert "--debug" in argv
 
+    def test_forwards_the_corpus_reference_link_texts(self, tmp_path: Path):
+        config = tmp_path / "training-source.yml"
+        config.write_text(
+            textwrap.dedent("""\
+                cc_by_corpora: [ore, scielo]
+                reference_link_texts:
+                  ore: [Full Text, Abstract Page]
+            """),
+            encoding="utf-8",
+        )
+        source = tmp_path / "source"
+        output = tmp_path / "output"
+        output.mkdir()
+        _make_corpus_dir(source, "train", "ore")
+        _make_corpus_dir(source, "train", "scielo")
+
+        with patch(GENERATE_DATA) as mock_gen:
+            main([
+                "--config", str(config),
+                "--source-data", str(source),
+                "--output-path", str(output),
+            ])
+
+        ore_argv, scielo_argv = [call.args[0] for call in mock_gen.call_args_list]
+        link_texts_index = ore_argv.index("--reference-link-texts")
+        assert ore_argv[link_texts_index + 1:link_texts_index + 3] == [
+            "Full Text", "Abstract Page"
+        ]
+        assert "--reference-link-texts" not in scielo_argv
+
     def test_skips_corpus_with_missing_source_directory(self, tmp_path: Path):
         config = _write_config(tmp_path, ["ore", "missing"])
         source = tmp_path / "source"

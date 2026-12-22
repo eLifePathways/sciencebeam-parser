@@ -61,8 +61,11 @@ from sciencebeam_parser.training.grobid_column_layout import (
 from sciencebeam_parser.training.quality.assembly import (
     AssembledDocumentRecord,
     GeneratedDocumentRecord,
+    ReferenceExclusion,
     get_assembly_summary_by_corpus,
     get_document_ids_without_generated_output,
+    get_excluded_sequence_indices,
+    get_reference_exclusion,
     read_generated_document_records,
     write_assembly_records
 )
@@ -380,6 +383,7 @@ class DelftDocumentResult(NamedTuple):
     labeled_layout_tokens_list: Sequence[Sequence[LabeledLayoutToken]]
     pairing_results: Sequence[PairingResult] = ()
     unrecognised_path_counts: Optional[CounterType[str]] = None
+    excluded_sequence_count: Optional[int] = None
 
     @property
     def matched_row_ratio(self) -> Optional[float]:
@@ -416,7 +420,8 @@ def get_delft_training_data_for_document(  # pylint: disable=too-many-locals
     training_tei_parser: TrainingTeiParser,
     data_generator: ModelDataGenerator,
     column_layout: GrobidColumnLayout,
-    include_extra_columns: bool = False
+    include_extra_columns: bool = False,
+    reference_exclusion: Optional[ReferenceExclusion] = None
 ) -> DelftDocumentResult:
     with auto_download_input_file(
         tei_file,
@@ -547,6 +552,19 @@ def get_delft_training_data_for_document(  # pylint: disable=too-many-locals
         ],
         marks_other_span_start=column_layout.marks_other_span_start
     )
+    excluded_indices = get_excluded_sequence_indices(
+        tei_file, reference_exclusion, len(translated_tag_result)
+    )
+    if excluded_indices:
+        translated_tag_result = [
+            sequence for index, sequence in enumerate(translated_tag_result)
+            if index not in excluded_indices
+        ]
+        selectable_features = [
+            sequence for index, sequence in enumerate(selectable_features)
+            if index not in excluded_indices
+        ]
+    excluded_sequence_count = len(excluded_indices) if excluded_indices is not None else None
     LOGGER.debug('translated_tag_result: %r', translated_tag_result)
     LOGGER.debug('features: %r', selectable_features)
     # a document every row of which was dropped has no features to read a column
@@ -561,7 +579,8 @@ def get_delft_training_data_for_document(  # pylint: disable=too-many-locals
     )
     if first_feature_row is None:
         return DelftDocumentResult(
-            [], labeled_layout_tokens_list, pairing_results, unrecognised_path_counts
+            [], labeled_layout_tokens_list, pairing_results, unrecognised_path_counts,
+            excluded_sequence_count
         )
     feature_indices = get_validated_training_data_feature_indices(
         column_layout,
@@ -579,7 +598,8 @@ def get_delft_training_data_for_document(  # pylint: disable=too-many-locals
         )),
         labeled_layout_tokens_list,
         pairing_results,
-        unrecognised_path_counts
+        unrecognised_path_counts,
+        excluded_sequence_count
     )
 
 
@@ -688,6 +708,7 @@ def get_assembled_document_record(
         ),
         generated=generated,
         verdict=verdict,
+        excluded_reference_count=result.excluded_sequence_count,
     )
 
 
@@ -855,16 +876,21 @@ def generate_delft_training_data(  # pylint: disable=too-many-locals
     ) as data_fp:
         written_document_count = 0
         for tei_file, raw_file in zip(tei_file_list, raw_file_list):
+            document_id = get_document_id_for_tei_file(tei_file, tei_filename_suffix)
+            reference_exclusion = get_reference_exclusion(
+                generated_record_by_document_id.get(document_id), model_name, quality_config
+            )
             result = get_delft_training_data_for_document(
                 tei_file=tei_file,
                 raw_file=raw_file,
                 training_tei_parser=training_tei_parser,
                 data_generator=data_generator,
                 column_layout=column_layout,
-                include_extra_columns=include_extra_columns
+                include_extra_columns=include_extra_columns,
+                reference_exclusion=reference_exclusion
             )
             record = get_assembled_document_record(
-                document_id=get_document_id_for_tei_file(tei_file, tei_filename_suffix),
+                document_id=document_id,
                 model_name=model_name,
                 result=result,
                 generated_record_by_document_id=generated_record_by_document_id,
@@ -873,6 +899,8 @@ def generate_delft_training_data(  # pylint: disable=too-many-locals
             )
             assembled_records.append(record)
             if record.verdict is not None and record.verdict.is_excluded:
+                continue
+            if not result.data_lines:
                 continue
             # The blank line separates documents, so it follows what was written
             # rather than the position in the source list.

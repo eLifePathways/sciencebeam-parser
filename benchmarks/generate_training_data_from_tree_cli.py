@@ -162,12 +162,14 @@ def main(argv=None):
         LOGGER.info("Generating training data for corpus %r -> %s", corpus, corpus_output)
 
         model_names = args.models or declared_by_corpus.get(corpus)
+        link_texts = cfg.get("reference_link_texts", {}).get(corpus, [])
         corpus_argv = [
             "--source-path", *get_source_paths(corpus_source),
             "--source-xml-path", str(corpus_source / "*.jats.xml"),
             "--output-path", str(corpus_output),
             "--use-directory-structure",
             *(["--models", *model_names] if model_names else []),
+            *(["--reference-link-texts", *link_texts] if link_texts else []),
             *extra_argv,
         ]
         try:

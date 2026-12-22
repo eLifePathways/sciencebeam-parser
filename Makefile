@@ -503,12 +503,18 @@ dev-generate-delft-training-data:
 	@mkdir -p "$(DELFT_TRAINING_DATA_OUTPUT)"
 	@for corpus in $$(ls "$(TRAINING_DATA_OUTPUT)/$(SOURCE_TRAINING_SPLIT)"); do \
 		model_dir="$(TRAINING_DATA_OUTPUT)/$(SOURCE_TRAINING_SPLIT)/$$corpus/$(DELFT_TRAINING_DATA_MODEL)"; \
-		test -d "$$model_dir/corpus/tei" || continue; \
+		if [ -d "$$model_dir/corpus/tei" ]; then \
+			tei_dir="$$model_dir/corpus/tei"; \
+		elif ls "$$model_dir/corpus/"*.tei.xml* >/dev/null 2>&1; then \
+			tei_dir="$$model_dir/corpus"; \
+		else \
+			continue; \
+		fi; \
 		echo "converting $$corpus"; \
 		$(PYTHON) -m sciencebeam_parser.training.cli.generate_delft_data \
 			--model-name $(DELFT_TRAINING_DATA_MODEL) \
-			--tei-source-path "$$model_dir/corpus/tei/*.tei.xml*" \
-			--raw-source-path "$$model_dir/corpus/raw" \
+			--tei-source-path "$$tei_dir/*.tei.xml*" \
+			$$(test -d "$$model_dir/corpus/raw" && echo --raw-source-path "$$model_dir/corpus/raw") \
 			--quality-record-path "$$model_dir/quality/*.quality.json" \
 			--require-config-path "$(SOURCE_TRAINING_CONFIG)" \
 			--delft-output-path \

@@ -86,7 +86,12 @@ from sciencebeam_parser.training.jats.field_vocab import (
 from sciencebeam_parser.training.jats.field_extractor import (
     JatsFieldExtractor,
     iter_reference_sub_field_names,
-    iter_reference_sub_field_texts
+    iter_reference_sub_field_texts,
+    iter_reference_surnames
+)
+from sciencebeam_parser.training.quality.confidence import (
+    ReferenceConfidence,
+    get_reference_confidences
 )
 from sciencebeam_parser.training.quality.counting import (
     ENTITY_ELEMENT_NAME_BY_MODEL,
@@ -224,6 +229,17 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         )
     )
     parser.add_argument(
+        '--reference-link-texts',
+        type=str,
+        nargs='+',
+        default=[],
+        metavar='TEXT',
+        help=(
+            'Link anchors the corpus sets after its references; a citation reference'
+            ' counts them as neither labelled nor unlabelled text.'
+        )
+    )
+    parser.add_argument(
         '--models',
         type=str,
         nargs='+',
@@ -323,7 +339,9 @@ class TrainingDataDocumentContext(NamedTuple):
     jats_segmentation_labels: Optional[Dict[int, str]] = None
     jats_reference_sub_field_names: Sequence[FrozenSet[str]] = ()
     jats_reference_sub_field_texts: Sequence[Mapping[str, str]] = ()
+    jats_reference_surnames: Sequence[Sequence[str]] = ()
     jats_declared_field_counts: Optional[Mapping[str, int]] = None
+    reference_link_texts: Sequence[str] = ()
 
     @property
     def source_name(self) -> str:
@@ -608,6 +626,13 @@ class AbstractModelTrainingDataGenerator(ABC):
         """Per JATS field, what was declared, located and marked in this model's data."""
         return None
 
+    def get_quality_references(  # pylint: disable=unused-argument
+        self,
+        model_data_list_list: Sequence[Sequence[LayoutModelData]],
+        document_context: TrainingDataDocumentContext
+    ) -> Optional[List[ReferenceConfidence]]:
+        return None
+
     def generate_data_for_layout_document(
         self,
         layout_document: LayoutDocument,
@@ -721,6 +746,7 @@ class AbstractModelTrainingDataGenerator(ABC):
                 model_data_list_list, document_context
             ),
             numbers_apart_count=self.get_quality_numbers_apart_count(model_data_list_list),
+            references=self.get_quality_references(model_data_list_list, document_context),
             labelled_content_hash=labelled_content_hash,
         )
 
@@ -1993,6 +2019,22 @@ class CitationModelTrainingDataGenerator(AbstractDocumentModelTrainingDataGenera
     ) -> Optional[int]:
         return count_references_with_numbers_apart(model_data_list_list)
 
+    def get_quality_references(
+        self,
+        model_data_list_list: Sequence[Sequence[LayoutModelData]],
+        document_context: TrainingDataDocumentContext
+    ) -> Optional[List[ReferenceConfidence]]:
+        annotated = document_context.jats_annotated_document
+        if annotated is None or not document_context.jats_reference_sub_field_texts:
+            return None
+        return get_reference_confidences(
+            model_data_list_list,
+            annotated,
+            document_context.jats_reference_sub_field_texts,
+            document_context.jats_reference_surnames,
+            document_context.reference_link_texts,
+        )
+
     def get_jats_label_fn(self) -> Optional[JatsLabelFn]:
         previous_identifier: Optional[Tuple[int, Optional[str]]] = None
 
@@ -2105,6 +2147,7 @@ class JatsAnnotationResult(NamedTuple):
     annotated_document: Optional[JatsAnnotatedLayoutDocument] = None
     reference_sub_field_names: Sequence[FrozenSet[str]] = ()
     reference_sub_field_texts: Sequence[Mapping[str, str]] = ()
+    reference_surnames: Sequence[Sequence[str]] = ()
     declared_field_counts: Optional[Mapping[str, int]] = None
 
     @property
@@ -2141,6 +2184,7 @@ def _build_jats_annotations(
         annotated_document=LayoutDocumentJatsAligner().align(layout_document, field_values),
         reference_sub_field_names=list(iter_reference_sub_field_names(root)),
         reference_sub_field_texts=list(iter_reference_sub_field_texts(root)),
+        reference_surnames=list(iter_reference_surnames(root)),
         declared_field_counts=declared_field_counts,
     )
 
@@ -2167,7 +2211,7 @@ def _get_document_quality_record(
     )
 
 
-def generate_training_data_for_layout_document(
+def generate_training_data_for_layout_document(  # pylint: disable=too-many-locals
     layout_document: LayoutDocument,
     *,
     output_path: str,
@@ -2180,6 +2224,7 @@ def generate_training_data_for_layout_document(
     jats_xml_filename: Optional[str] = None,
     enabled_models: Optional[frozenset] = None,
     fulltext_processor_config: FullTextProcessorConfig = FullTextProcessorConfig(),
+    reference_link_texts: Sequence[str] = (),
 ) -> DocumentQualityRecord:
     jats_result = JatsAnnotationResult(status=JatsStatus.MISSING)
     jats_seg_labels: Optional[Dict[int, str]] = None
@@ -2224,7 +2269,9 @@ def generate_training_data_for_layout_document(
         jats_segmentation_labels=jats_seg_labels,
         jats_reference_sub_field_names=jats_result.reference_sub_field_names,
         jats_reference_sub_field_texts=jats_result.reference_sub_field_texts,
+        jats_reference_surnames=jats_result.reference_surnames,
         jats_declared_field_counts=jats_result.declared_field_counts,
+        reference_link_texts=reference_link_texts,
     )
     return _get_document_quality_record(
         document_context=document_context,
@@ -2283,6 +2330,7 @@ def generate_training_data_for_source_filename(
     gzip_enabled: bool,
     xml_file_list: Optional[Sequence[str]] = None,
     enabled_models: Optional[frozenset] = None,
+    reference_link_texts: Sequence[str] = (),
 ) -> DocumentQualityRecord:
     LOGGER.debug('use_model: %r', use_model)
     layout_document = get_layout_document_for_source_filename(
@@ -2310,6 +2358,7 @@ def generate_training_data_for_source_filename(
         jats_xml_filename=jats_xml_filename,
         enabled_models=enabled_models,
         fulltext_processor_config=sciencebeam_parser.fulltext_processor_config,
+        reference_link_texts=reference_link_texts,
     )
 
 
@@ -2407,6 +2456,7 @@ def _worker_process(kwargs: dict) -> Optional[DocumentQualityRecord]:
             gzip_enabled=kwargs['gzip_enabled'],
             xml_file_list=kwargs['xml_file_list'],
             enabled_models=kwargs['enabled_models'],
+            reference_link_texts=kwargs['reference_link_texts'],
         )
     except Exception:  # pylint: disable=broad-except
         LOGGER.exception('Failed to process %r', kwargs['source_filename'])
@@ -2497,6 +2547,7 @@ def _run_serial(
         'gzip_enabled': args.gzip,
         'xml_file_list': xml_file_list,
         'enabled_models': args.enabled_models,
+        'reference_link_texts': args.reference_link_texts,
     }
 
     if document_timeout == 0:
@@ -2562,6 +2613,7 @@ def _run_parallel_workers(
         'gzip_enabled': args.gzip,
         'xml_file_list': xml_file_list,
         'enabled_models': args.enabled_models,
+        'reference_link_texts': args.reference_link_texts,
     }
     # pylint: disable-next=consider-using-with
     pool = multiprocessing.Pool(

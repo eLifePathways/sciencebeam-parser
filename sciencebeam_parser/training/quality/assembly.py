@@ -9,9 +9,10 @@ import json
 import logging
 import os
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence
 
-from sciencebeam_parser.training.quality.gate import QualityVerdict
+from sciencebeam_parser.training.quality.counting import get_canonical_model_name
+from sciencebeam_parser.training.quality.gate import QualityVerdict, TrainingQualityConfig
 from sciencebeam_parser.training.quality.review import ReviewStanding, read_review_standing
 from sciencebeam_parser.utils.io import auto_uploading_output_file, glob
 
@@ -57,12 +58,64 @@ class GeneratedDocumentRecord:
         return self.json_dict.get('field_counts')
 
     @property
+    def reference_exclusion(self) -> Optional['ReferenceExclusion']:
+        """The references generation judged, or None where it judged none."""
+        references = self.json_dict.get('references')
+        if references is None:
+            return None
+        return ReferenceExclusion(
+            judged_count=len(references),
+            indices=frozenset(
+                index for index, reference in enumerate(references) if reference['issues']
+            )
+        )
+
+    @property
     def has_generated_output(self) -> bool:
         """Whether generation wrote a file for this document at all.
 
         A row with no `written` at all is a document that failed or timed out.
         """
         return self.json_dict.get('written') is True
+
+
+@dataclass(frozen=True)
+class ReferenceExclusion:
+    """How many references generation judged, and which of them to leave out."""
+    judged_count: int
+    indices: FrozenSet[int]
+
+
+def get_reference_exclusion(
+    generated: Optional[GeneratedDocumentRecord],
+    model_name: str,
+    quality_config: Optional[TrainingQualityConfig]
+) -> Optional[ReferenceExclusion]:
+    """The references to leave out, or None where the gate leaves out none."""
+    if generated is None or quality_config is None or not quality_config.get_thresholds_for_model(
+        get_canonical_model_name(model_name)
+    ).exclude_low_confidence_references:
+        return None
+    if generated.review == ReviewStanding.ACCEPTED:
+        return None
+    return generated.reference_exclusion
+
+
+def get_excluded_sequence_indices(
+    tei_file: str,
+    reference_exclusion: Optional[ReferenceExclusion],
+    sequence_count: int
+) -> Optional[FrozenSet[int]]:
+    """The sequences to leave out, or None where the exclusion does not apply."""
+    if reference_exclusion is None:
+        return None
+    if reference_exclusion.judged_count != sequence_count:
+        LOGGER.warning(
+            '%s: generation judged %d references and the TEI holds %d, so none is left out',
+            tei_file, reference_exclusion.judged_count, sequence_count
+        )
+        return None
+    return reference_exclusion.indices
 
 
 def get_corpus_name_for_record_file_path(record_file_path: str) -> Optional[str]:
@@ -121,6 +174,7 @@ class AssembledDocumentRecord:
     generated: Optional[GeneratedDocumentRecord] = None
     verdict: Optional['QualityVerdict'] = None
     review: str = ReviewStanding.UNREVIEWED
+    excluded_reference_count: Optional[int] = None
 
     @property
     def entity_element_count(self) -> Optional[int]:
@@ -162,6 +216,8 @@ class AssembledDocumentRecord:
             json_dict['entity_start_count'] = self.entity_start_count
         if self.label_start_counts:
             json_dict['label_start_counts'] = self.label_start_counts
+        if self.excluded_reference_count is not None:
+            json_dict['excluded_reference_count'] = self.excluded_reference_count
         if self.generated is not None:
             json_dict['generated'] = dict(self.generated.json_dict)
         if self.verdict is not None:
@@ -187,6 +243,7 @@ class CorpusAssemblySummary:
     documents_with_unmatched_rows: List[str] = field(default_factory=list)
     unrecognised_path_count: int = 0
     documents_with_unrecognised_paths: List[str] = field(default_factory=list)
+    excluded_reference_count: Optional[int] = None
 
     def __str__(self) -> str:
         parts = [
@@ -229,6 +286,10 @@ class CorpusAssemblySummary:
                 f'{self.unrecognised_path_count} lines labelled by an enclosing '
                 f'element, over {len(self.documents_with_unrecognised_paths)} documents'
             )
+        if self.excluded_reference_count is not None:
+            parts.append(
+                f'{self.excluded_reference_count} low-confidence references left out'
+            )
         return '; '.join(parts)
 
 
@@ -248,6 +309,10 @@ def get_assembly_summary_by_corpus(
             )
             summary.entity_element_count = (
                 (summary.entity_element_count or 0) + (record.entity_element_count or 0)
+            )
+        if record.excluded_reference_count is not None:
+            summary.excluded_reference_count = (
+                (summary.excluded_reference_count or 0) + record.excluded_reference_count
             )
         summary.matched_row_count += record.matched_row_count
         summary.unmatched_row_count += record.unmatched_row_count
