@@ -308,18 +308,28 @@ def _iter_strings(value) -> List[str]:
 
 
 class TestShippedGrobidRelease:
-    def test_should_name_in_its_label_the_grobid_release_its_models_and_lexicons_come_from(self):
-        tags = {
+    def test_should_name_in_its_label_each_grobid_revision_its_models_and_lexicons_come_from(self):
+        revisions = {
             match.group(1)
             for value in _iter_strings([
                 get_shipped_config()['sequence_model_profiles']['grobid_crf'],
                 get_shipped_config()['lookup']
             ])
-            for match in [re.search(r'/kermitt2/grobid/(?:raw/)?([^/]+)/grobid-home/', value)]
+            for match in [re.search(
+                r'/(?:kermitt2|grobidOrg)/grobid/(?:raw/)?([^/]+)/grobid-home/', value
+            )]
             if match
         }
-        label = get_shipped_config()['profiles']['grobid_crf']['label']
-        assert tags == {label.rsplit(' ', 1)[-1]}
+        label_words = re.findall(r'[\w.]+', get_shipped_config()['profiles']['grobid_crf']['label'])
+        unnamed = {
+            revision for revision in revisions
+            if not any(
+                revision == word or (len(word) >= 7 and revision.startswith(word))
+                for word in label_words
+            )
+        }
+        assert revisions
+        assert not unnamed
 
 
 class TestShippedProfilesOnlyChangeWhatIsPerRequest:

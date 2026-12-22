@@ -491,7 +491,7 @@ profiles:
     description: 'DeLFT models trained on bioRxiv and eLife articles, with wapiti name models from GROBID.'
     sequence_models: biorxiv_elife
   grobid_crf:
-    label: 'GROBID CRF 0.9.1'
+    label: 'GROBID CRF 0.9.1, header from 23b71ba2c'
     description: 'The wapiti CRF models GROBID ships for every region, as a baseline.'
     sequence_models: grobid_crf
     processors:

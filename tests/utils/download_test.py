@@ -182,6 +182,24 @@ class TestRaisingArtefactNotInImageWhenUnwritable:
                 except PermissionError as exc:
                     raise OSError('PermissionError when downloading owner1/model1') from exc
 
+    def test_should_name_the_artefact_when_a_file_in_the_directory_is_unwritable(self):
+        with pytest.raises(ArtefactNotInImageError, match='model1'):
+            with raising_artefact_not_in_image_when_unwritable('https://host/model1', '/artefacts'):
+                raise PermissionError(errno.EACCES, 'Permission denied', '/artefacts/model1.bin')
+
+    def test_should_pass_on_a_permission_error_on_a_file_outside_the_directory(self):
+        with pytest.raises(PermissionError, match='key1.json'):
+            with raising_artefact_not_in_image_when_unwritable('gs://bucket1/model1', '/artefacts'):
+                raise PermissionError(errno.EACCES, 'Permission denied', '/creds/key1.json')
+
+    def test_should_pass_on_a_cause_on_a_file_outside_the_directory(self):
+        with pytest.raises(OSError, match='key1.json'):
+            with raising_artefact_not_in_image_when_unwritable('owner1/model1', '/artefacts'):
+                try:
+                    raise PermissionError(errno.EACCES, 'Permission denied', '/creds/key1.json')
+                except PermissionError as exc:
+                    raise OSError('Failed to load /creds/key1.json') from exc
+
 
 class TestReadOnlyAwareDownloadManager:
     def test_should_name_the_artefact_when_the_download_dir_is_read_only(
