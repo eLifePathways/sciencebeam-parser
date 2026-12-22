@@ -7,7 +7,8 @@ from lxml import etree
 from sciencebeam_parser.training.jats.field_extractor import (
     JatsFieldExtractor,
     iter_reference_sub_field_names,
-    iter_reference_sub_field_texts
+    iter_reference_sub_field_texts,
+    iter_reference_surnames
 )
 from sciencebeam_parser.training.jats.field_vocab import JatsFieldNames, JatsSubFieldNames
 
@@ -937,6 +938,43 @@ class TestIterReferenceSubFieldTexts:
                 JatsSubFieldNames.REFERENCE_YEAR: '2020',
             },
         ]
+
+
+class TestIterReferenceSurnames:
+    def test_yields_the_authors_surnames_per_reference(self):
+        surnames = list(iter_reference_surnames(_parse_jats(
+            '<article><back><ref-list>'
+            '<ref><element-citation>'
+            '<person-group person-group-type="author">'
+            '<name><surname>Pemberton</surname><given-names>A</given-names></name>'
+            '<name><surname>van  Quist</surname></name>'
+            '</person-group>'
+            '<article-title>Tidal bay</article-title>'
+            '</element-citation></ref>'
+            '<ref><element-citation><article-title>Sediment drift</article-title>'
+            '</element-citation></ref>'
+            '</ref-list></back></article>'
+        )))
+        assert surnames == [['Pemberton', 'van Quist'], []]
+
+    def test_leaves_out_editors_and_inventors(self):
+        surnames = list(iter_reference_surnames(_parse_jats(
+            '<article><back><ref-list>'
+            '<ref><element-citation>'
+            '<person-group person-group-type="author">'
+            '<name><surname>Pemberton</surname></name>'
+            '</person-group>'
+            '<person-group person-group-type="editor">'
+            '<name><surname>Marlow</surname></name>'
+            '</person-group>'
+            '<person-group person-group-type="inventor">'
+            '<name><surname>Fenwick</surname></name>'
+            '</person-group>'
+            '<chapter-title>Tidal bay</chapter-title>'
+            '</element-citation></ref>'
+            '</ref-list></back></article>'
+        )))
+        assert surnames == [['Pemberton']]
 
 
 class TestIterReferenceSubFieldNames:

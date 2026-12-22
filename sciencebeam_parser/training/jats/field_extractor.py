@@ -308,6 +308,18 @@ def iter_reference_sub_field_texts(
         yield text_by_sub_field
 
 
+def iter_reference_surnames(root: etree._Element) -> Iterator[List[str]]:
+    """Yield the surnames of each reference's authors, in JATS order."""
+    for ref_el in root.xpath('back/ref-list/ref'):
+        if not _reference_parent_text(ref_el):
+            continue
+        surnames = (
+            ' '.join(element_text(el).split())
+            for el in ref_el.xpath('.//person-group[@person-group-type="author"]/name/surname')
+        )
+        yield [surname for surname in surnames if surname]
+
+
 def _local_tag(el: etree._Element) -> str:
     tag = el.tag
     if isinstance(tag, str) and tag.startswith('{'):

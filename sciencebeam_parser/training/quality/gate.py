@@ -70,6 +70,7 @@ class ModelQualityThresholds:
     min_entity_ratio: Optional[float] = None
     label_floors: Mapping[str, float] = field(default_factory=dict)
     field_floors: Mapping[str, float] = field(default_factory=dict)
+    exclude_low_confidence_references: bool = False
 
     @property
     def has_cardinality_check(self) -> bool:

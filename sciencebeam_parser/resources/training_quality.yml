@@ -97,6 +97,7 @@ models:
     # 1205 of 1679 references, so a floor on the identifier would reject nearly
     # every one of its documents.  A rate that moves is the finding.
     label_floors: {}
+    exclude_low_confidence_references: true
 
   segmentation:
     cardinality: none
