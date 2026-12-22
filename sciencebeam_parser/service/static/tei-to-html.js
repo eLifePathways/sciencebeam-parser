@@ -272,9 +272,12 @@ function getReference(node) {
   const authorParent = analytic && getAuthorElements(analytic).length
     ? analytic
     : monogr;
-  const doi = [analytic, monogr]
-    .map((parent) => parent && getChildByAttribute(parent, 'idno', 'type', 'DOI'))
-    .find(Boolean) || null;
+  const getIdno = (idnoType) => {
+    const value = getNodeValue([analytic, monogr]
+      .map((parent) => parent && getChildByAttribute(parent, 'idno', 'type', idnoType))
+      .find(Boolean) || null, 'idno');
+    return value ? { ...value, labelType: idnoType } : null;
+  };
   const reference = {
     label: node.name,
     path: node.path,
@@ -290,7 +293,9 @@ function getReference(node) {
     year: imprint
       ? getNodeValue(getFirstChildElement(imprint, 'date'), 'date')
       : null,
-    doi: getNodeValue(doi, 'idno'),
+    doi: getIdno('DOI'),
+    pmid: getIdno('PMID'),
+    pmcid: getIdno('PMCID'),
     url: getUrl(getChildByAttribute(node, 'ref', 'type', 'url')),
     ...getReferencePages(imprint || node)
   };

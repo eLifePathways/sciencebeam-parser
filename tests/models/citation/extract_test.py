@@ -1,10 +1,11 @@
 import logging
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 import pytest
 
 from sciencebeam_parser.document.layout_document import (
     LayoutBlock,
+    LayoutDocument,
     LayoutLine,
     LayoutLink,
     LayoutPageCoordinates
@@ -32,6 +33,7 @@ from sciencebeam_parser.document.semantic_document import (
     SemanticTitle,
     SemanticVolume
 )
+from sciencebeam_parser.utils.tokenizer import get_subdigit_tokenized_tokens
 from sciencebeam_parser.models.citation.extract import (
     CitationSemanticExtractor,
     ReferenceDoisMode,
@@ -236,6 +238,11 @@ class TestParsePubNum:
         assert external_identifier.external_identifier_type == SemanticExternalIdentifierTypes.PMID
         assert external_identifier.value == '1234567'
 
+    def test_should_detect_pmid_with_a_label_in_any_case(self):
+        external_identifier = parse_pubnum(LayoutBlock.for_text('PMid:13271655.'))
+        assert external_identifier.external_identifier_type == SemanticExternalIdentifierTypes.PMID
+        assert external_identifier.value == '13271655'
+
     def test_should_detect_pmid_with_pubmed_colon_label(self):
         external_identifier = parse_pubnum(LayoutBlock.for_text('PubMed: 1234567'))
         assert external_identifier.external_identifier_type == SemanticExternalIdentifierTypes.PMID
@@ -349,6 +356,169 @@ class TestParseDate:
 
 
 GROBID_REFERENCE_FIELDS = ['title', 'journal', 'book_title', 'authors', 'collaboration', 'doi']
+
+
+def _identifiers_of(
+    *entity_tokens: Tuple[str, str]
+) -> List[Tuple[Optional[str], Optional[str]]]:
+    ref = next(iter(CitationSemanticExtractor().iter_semantic_content_for_entity_blocks([
+        (name, LayoutBlock.for_text(text)) for name, text in entity_tokens
+    ])))
+    assert isinstance(ref, SemanticReference)
+    return [
+        (
+            semantic_content.external_identifier_type
+            if isinstance(semantic_content, SemanticExternalIdentifier)
+            else 'url',
+            semantic_content.value
+        )
+        for semantic_content in ref
+        if isinstance(semantic_content, (SemanticExternalIdentifier, SemanticExternalUrl))
+    ]
+
+
+class TestSplitIdentifiers:
+    def test_should_split_a_pmid_from_a_doi_url_before_it(self):
+        assert _identifiers_of(
+            ('<web>', 'https://doi.org/10.1234/fern PMID: 12345678')
+        ) == [
+            (SemanticExternalIdentifierTypes.DOI, '10.1234/fern'),
+            (SemanticExternalIdentifierTypes.PMID, '12345678')
+        ]
+
+    def test_should_split_a_doi_from_a_pmid_before_it(self):
+        assert _identifiers_of(('<pubnum>', 'PMID: 12345678 doi:10.1234/fern')) == [
+            (SemanticExternalIdentifierTypes.PMID, '12345678'),
+            (SemanticExternalIdentifierTypes.DOI, '10.1234/fern')
+        ]
+
+    @pytest.mark.parametrize('text', [
+        'PMID: 12345678; PMCID: PMC1234567',
+        'PMID: 12345678 PMCID: PMC1234567'
+    ])
+    def test_should_split_a_pmcid_from_a_pmid(self, text: str):
+        assert _identifiers_of(('<pubnum>', text)) == [
+            (SemanticExternalIdentifierTypes.PMID, '12345678'),
+            (SemanticExternalIdentifierTypes.PMCID, 'PMC1234567')
+        ]
+
+    def test_should_split_a_pmid_from_a_pubmed_url_before_it(self):
+        assert _identifiers_of(
+            ('<web>', 'https://pubmed.ncbi.nlm.nih.gov/12345678/ PMID: 12345678')
+        ) == [
+            ('url', 'https://pubmed.ncbi.nlm.nih.gov/12345678/'),
+            (SemanticExternalIdentifierTypes.PMID, '12345678')
+        ]
+
+    def test_should_not_split_a_doi_broken_before_its_digits(self):
+        assert _identifiers_of(('<pubnum>', 'doi:10.1097/ALN. 0000000000001660')) == [
+            (SemanticExternalIdentifierTypes.DOI, '10.1097/ALN.0000000000001660')
+        ]
+
+    def test_should_keep_a_pubmed_label_with_the_identifier_after_it(self):
+        assert _identifiers_of((
+            '<pubnum>', 'PubMed PMID: 25296721; PubMed Central PMCID: PMC4213456'
+        )) == [
+            (SemanticExternalIdentifierTypes.PMID, '25296721'),
+            (SemanticExternalIdentifierTypes.PMCID, 'PMC4213456')
+        ]
+
+    def test_should_split_a_labelled_pmid_from_a_doi_before_it(self):
+        assert _parts_of(('<pubnum>', 'doi:10.1234/fern PubMed PMID: 12345678')) == [
+            (SemanticExternalIdentifierTypes.DOI, 'doi:10.1234/fern'),
+            (SemanticExternalIdentifierTypes.PMID, 'PubMed PMID: 12345678')
+        ]
+
+    def test_should_not_split_a_pmid_from_its_label(self):
+        assert _identifiers_of(('<pubnum>', 'PubMed ID: 12345678')) == [
+            (SemanticExternalIdentifierTypes.PMID, '12345678')
+        ]
+
+
+def _parts_of(*entity_tokens: Tuple[str, str]) -> List[Tuple[str, str]]:
+    ref = next(iter(CitationSemanticExtractor().iter_semantic_content_for_entity_blocks([
+        (name, LayoutBlock.for_text(text)) for name, text in entity_tokens
+    ])))
+    assert isinstance(ref, SemanticReference)
+    return [
+        (
+            str(semantic_content.external_identifier_type)
+            if isinstance(semantic_content, SemanticExternalIdentifier)
+            else type(semantic_content).__name__,
+            semantic_content.get_text()
+        )
+        for semantic_content in ref
+    ]
+
+
+class TestPubMedIdentifiersFromUnlabelledText:
+    @pytest.mark.parametrize('text,identifier_text', [
+        ('. [PubMed: 25667170]', 'PubMed: 25667170'),
+        ('. PubMed PMID: 25296721.', 'PMID: 25296721'),
+        ('. PMid:13271655.', 'PMid:13271655'),
+        ('. PubMed ID: 25296721', 'PubMed ID: 25296721')
+    ])
+    def test_should_find_a_labelled_pmid(self, text: str, identifier_text: str):
+        assert _identifiers_of(('<title>', 'Ferns'), ('O', text)) == [
+            (SemanticExternalIdentifierTypes.PMID, identifier_text.rsplit(':', 1)[-1].strip())
+        ]
+        assert (SemanticExternalIdentifierTypes.PMID, identifier_text) in _parts_of(
+            ('<title>', 'Ferns'), ('O', text)
+        )
+
+    def test_should_keep_the_text_around_the_identifier_as_notes(self):
+        assert _parts_of(('<title>', 'Ferns'), ('O', '. [PubMed: 25667170] Free text')) == [
+            ('SemanticTitle', 'Ferns'),
+            ('SemanticNote', '. ['),
+            (SemanticExternalIdentifierTypes.PMID, 'PubMed: 25667170'),
+            ('SemanticNote', '] Free text')
+        ]
+
+    def test_should_find_a_pmid_in_text_labelled_other(self):
+        assert _identifiers_of(('<title>', 'Ferns'), ('<other>', '. PMID: 12345678.')) == [
+            (SemanticExternalIdentifierTypes.PMID, '12345678')
+        ]
+
+    def test_should_find_a_pmcid_split_from_its_digits(self):
+        layout_block = LayoutBlock.for_tokens(list(LayoutDocument.for_blocks([
+            LayoutBlock.for_text('. PMCID: PMC1234567.')
+        ]).retokenize(tokenize_fn=get_subdigit_tokenized_tokens).iter_all_tokens()))
+        assert [token.text for token in layout_block.iter_all_tokens()][3:5] == [
+            'PMC', '1234567'
+        ]
+        ref = next(iter(CitationSemanticExtractor().iter_semantic_content_for_entity_blocks([
+            ('<title>', LayoutBlock.for_text('Ferns')), ('O', layout_block)
+        ])))
+        assert isinstance(ref, SemanticReference)
+        assert [
+            (semantic_content.external_identifier_type, semantic_content.value)
+            for semantic_content in ref.iter_by_type(SemanticExternalIdentifier)
+        ] == [(SemanticExternalIdentifierTypes.PMCID, 'PMC1234567')]
+
+    def test_should_find_a_pmid_and_a_pmcid(self):
+        assert _identifiers_of(
+            ('<title>', 'Ferns'), ('O', '. PMID: 12345678; PMCID: PMC1234567.')
+        ) == [
+            (SemanticExternalIdentifierTypes.PMID, '12345678'),
+            (SemanticExternalIdentifierTypes.PMCID, 'PMC1234567')
+        ]
+
+    def test_should_not_add_a_pmid_where_the_model_labelled_one(self):
+        assert _identifiers_of(
+            ('<pubnum>', 'PMID: 12345678'), ('O', '. PubMed: 87654321')
+        ) == [(SemanticExternalIdentifierTypes.PMID, '12345678')]
+
+    @pytest.mark.parametrize('text', [
+        'PubMed Abstract',
+        'https://pubmed.ncbi.nlm.nih.gov/25667170/',
+        'Retrieved from PubMed 2019',
+        '25667170'
+    ])
+    def test_should_not_take_a_number_without_a_label_before_it(self, text: str):
+        assert not _identifiers_of(('<title>', 'Ferns'), ('O', text))
+
+    def test_should_only_search_unlabelled_text(self):
+        assert not _identifiers_of(('<title>', 'PMID: 12345678 and ferns'))
 
 
 class TestReferenceSegmenterSemanticExtractor:
