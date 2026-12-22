@@ -1,7 +1,7 @@
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
-from typing import List, Optional, Tuple
+from typing import List, NamedTuple, Optional, Tuple
 
 from sciencebeam_parser.models.llm.cache import CachingLlmClient, get_response_cache
 from sciencebeam_parser.models.llm.client import (
@@ -26,6 +26,8 @@ from sciencebeam_parser.models.llm.decode import (
     decode_regions,
     get_line_numbers,
     get_line_windows,
+    halve_window,
+    LineWindow,
     widen_window,
     get_regions_response_schema,
     iter_labels_for_regions,
@@ -51,6 +53,13 @@ from sciencebeam_parser.utils.telemetry import get_trace_id
 
 
 LOGGER = logging.getLogger(__name__)
+
+
+class WindowAnswer(NamedTuple):
+    window: LineWindow
+    regions: Optional[List[Tuple[int, int, str]]]
+    touching: int
+
 
 LINE_STATUS_FEATURE_NAME = 'line_status'
 WHOLE_LINE_TEXT_FEATURE_NAME = 'whole_line_text'
@@ -254,7 +263,7 @@ class LlmModelImpl(ModelImpl):
 
     def _get_content(self, response_json, token_count: int) -> str:
         try:
-            return get_response_content(response_json)
+            return get_response_content(response_json, self.config.max_output_tokens)
         except LlmTruncatedResponseError as exc:
             # Re-raised as its own class rather than the base one, so a caller can
             # tell a response that ran out of room from one that failed outright.
@@ -393,45 +402,10 @@ class LlmModelImpl(ModelImpl):
         return list(zip(tokens, labels))
 
     def _predict_regions_over_windows(
-        self, line_texts: List[str], windows: List
+        self, line_texts: List[str], windows: List[LineWindow]
     ) -> Tuple[List[Tuple[int, int, str]], int]:
-        def run(window):
-            # One window must not cost the document. A core whose window fails
-            # is carried by whatever ran before it, which is what a document
-            # mostly does anyway -- regions are long and few. The count is
-            # reported rather than absorbed, because a run where this fires
-            # often is not measuring the model.
-            try:
-                return self._retrying_on_malformed(
-                    f'{window.core_end - window.core_start}-line window',
-                    lambda attempt: self._regions_for_window(
-                        line_texts, window, (attempt,)
-                    )
-                )
-            except (LlmResponseError, LlmTruncatedResponseError) as exc:
-                # Asking again with the same input is known to buy nothing --
-                # a rejected response reproduces exactly. Asking with more
-                # context either side does not: the answer is stable for a
-                # given input and turns on a line of it, so a wider window is
-                # a different question rather than the same one repeated.
-                wider = widen_window(window, len(line_texts), self.config.window_overlap)
-                if wider != window:
-                    try:
-                        return self._retrying_on_malformed(
-                            f'{window.core_end - window.core_start}-line window, wider',
-                            lambda attempt: self._regions_for_window(
-                                line_texts, wider, (attempt,)
-                            )
-                        )
-                    except (LlmResponseError, LlmTruncatedResponseError):
-                        pass
-                LOGGER.warning(
-                    'llm %s: window covering lines %d..%d failed (%s);'
-                    ' carrying the region before it',
-                    self.config.task, window.core_start, window.core_end,
-                    type(exc).__name__
-                )
-                return None, 0
+        def run(window: LineWindow) -> List[WindowAnswer]:
+            return self._answers_for_window(line_texts, window)
 
         workers = max(1, min(self.config.max_concurrent_requests, len(windows)))
         if workers == 1 or len(windows) == 1:
@@ -447,9 +421,10 @@ class LlmModelImpl(ModelImpl):
                     [copy_context() for _ in windows],
                     windows
                 ))
+        answers = [answer for window_answers in per_window for answer in window_answers]
         regions: List[Tuple[int, int, str]] = []
         touching = failed = 0
-        for window, (window_regions, window_touching) in zip(windows, per_window):
+        for window, window_regions, window_touching in answers:
             if window_regions is None:
                 if not regions:
                     # Carrying works because it continues a region already
@@ -459,7 +434,7 @@ class LlmModelImpl(ModelImpl):
                     # opening -- title, authors and affiliations included --
                     # while still looking like an answer.
                     where = (
-                        'the only window' if len(windows) == 1 else 'the first window'
+                        'the only window' if len(answers) == 1 else 'the first window'
                     )
                     raise LlmMalformedResponseError(
                         f'{where}, covering lines {window.core_start}'
@@ -469,7 +444,7 @@ class LlmModelImpl(ModelImpl):
                 failed += 1
                 regions.append((window.core_start, window.core_end - 1, regions[-1][2]))
                 continue
-            if len(windows) > 1:
+            if len(answers) > 1:
                 LOGGER.info(
                     'llm %s: window core %d..%d answered %d region(s): %s',
                     self.config.task, window.core_start, window.core_end,
@@ -484,14 +459,80 @@ class LlmModelImpl(ModelImpl):
         if failed:
             LOGGER.warning(
                 'llm %s: %d of %d window(s) failed and were carried',
-                self.config.task, failed, len(windows)
+                self.config.task, failed, len(answers)
             )
         return regions, touching
+
+    def _answers_for_window(
+        self, line_texts: List[str], window: LineWindow
+    ) -> List[WindowAnswer]:
+        """One answer per piece of the window, in order; a failed piece has no regions.
+
+        One window must not cost the document. A core whose window fails is
+        carried by whatever ran before it, which is what a document mostly does
+        anyway -- regions are long and few. The count is reported rather than
+        absorbed, because a run where this fires often is not measuring the model.
+        """
+        try:
+            return [WindowAnswer(window, *self._retrying_on_malformed(
+                f'{window.core_end - window.core_start}-line window',
+                lambda attempt: self._regions_for_window(line_texts, window, (attempt,))
+            ))]
+        except LlmTruncatedResponseError as exc:
+            return self._answers_for_halves(line_texts, window, exc)
+        except LlmResponseError as exc:
+            # Asking again with the same input is known to buy nothing --
+            # a rejected response reproduces exactly. Asking with more
+            # context either side does not: the answer is stable for a
+            # given input and turns on a line of it, so a wider window is
+            # a different question rather than the same one repeated.
+            wider = widen_window(window, len(line_texts), self.config.window_overlap)
+            if wider != window:
+                try:
+                    return [WindowAnswer(window, *self._retrying_on_malformed(
+                        f'{window.core_end - window.core_start}-line window, wider',
+                        lambda attempt: self._regions_for_window(
+                            line_texts, wider, (attempt,)
+                        )
+                    ))]
+                except LlmTruncatedResponseError as wider_exc:
+                    return self._answers_for_halves(line_texts, window, wider_exc)
+                except LlmResponseError:
+                    pass
+            return [self._failed_window_answer(window, exc)]
+
+    def _answers_for_halves(
+        self, line_texts: List[str], window: LineWindow, exc: LlmTruncatedResponseError
+    ) -> List[WindowAnswer]:
+        halves = halve_window(window, len(line_texts), self.config.window_overlap)
+        if halves is None:
+            return [self._failed_window_answer(window, exc)]
+        first, second = halves
+        LOGGER.warning(
+            'llm %s: answer for lines %d..%d hit the output limit;'
+            ' asking again as %d..%d and %d..%d',
+            self.config.task, window.core_start, window.core_end - 1,
+            first.core_start, first.core_end - 1,
+            second.core_start, second.core_end - 1
+        )
+        return (
+            self._answers_for_window(line_texts, first)
+            + self._answers_for_window(line_texts, second)
+        )
+
+    def _failed_window_answer(self, window: LineWindow, exc: Exception) -> WindowAnswer:
+        LOGGER.warning(
+            'llm %s: window covering lines %d..%d failed (%s);'
+            ' carrying the region before it',
+            self.config.task, window.core_start, window.core_end,
+            type(exc).__name__
+        )
+        return WindowAnswer(window, None, 0)
 
     def _regions_for_window(
         self,
         line_texts: List[str],
-        window,
+        window: LineWindow,
         attempt: Tuple[int, ...] = FIRST_ATTEMPT
     ) -> Tuple[List[Tuple[int, int, str]], int]:
         window_texts = line_texts[window.context_start:window.context_end]
@@ -509,6 +550,12 @@ class LlmModelImpl(ModelImpl):
             set_response_attributes(
                 span, response_json, _get_content_or_none(response_json),
                 self.config.record_trace_content
+            )
+            LOGGER.info(
+                'llm %s: lines %d..%d answered (model=%r provider=%r trace=%s)',
+                self.config.task, window.core_start, window.core_end - 1,
+                self.config.model, response_json.get('provider'),
+                get_trace_id(span) or '-'
             )
             content = self._get_content(response_json, len(window_texts))
             regions, touching = decode_regions(

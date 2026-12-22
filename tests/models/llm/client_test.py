@@ -42,6 +42,13 @@ class TestGetResponseContent:
     def test_should_not_treat_a_normal_stop_as_truncation(self):
         assert get_response_content(get_response(finish_reason='stop'))
 
+    def test_should_raise_a_truncation_error_when_all_output_tokens_were_used(self):
+        with pytest.raises(LlmTruncatedResponseError, match='output token limit'):
+            get_response_content(get_response(finish_reason='stop'), max_output_tokens=8000)
+
+    def test_should_not_treat_an_answer_under_the_output_limit_as_truncated(self):
+        assert get_response_content(get_response(finish_reason='stop'), max_output_tokens=8001)
+
     def test_should_raise_for_no_choices(self):
         with pytest.raises(LlmRequestError, match='no choices'):
             get_response_content({'choices': []})
