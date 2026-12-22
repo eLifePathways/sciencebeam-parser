@@ -435,6 +435,10 @@ details > summary > h3 {
   outline-offset: 2px;
 }
 
+.jats-tag-type {
+  font-weight: 400;
+}
+
 .jats-tag-id {
   margin-left: 4px;
   opacity: 0.7;

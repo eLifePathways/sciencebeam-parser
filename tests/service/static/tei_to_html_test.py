@@ -426,7 +426,7 @@ class TestReferences:
         assert reference['issue'] == {'label': 'biblScope', 'text': '3'}
         assert reference['firstPage'] == {'label': 'page', 'text': '100'}
         assert reference['lastPage'] == {'label': 'page', 'text': '110'}
-        assert reference['doi'] == {'label': 'idno', 'text': '10.1000/xyz'}
+        assert reference['doi'] == {'label': 'idno', 'labelType': 'DOI', 'text': '10.1000/xyz'}
 
     def test_should_read_the_pmid_and_pmcid_of_a_citation(self):
         view_model = get_tei_view_model(get_tei_xml(back=(
@@ -437,8 +437,10 @@ class TestReferences:
             '</biblStruct></listBibl></div>'
         )))
         reference = without_paths(view_model['references'][0])
-        assert reference['pmid'] == {'label': 'idno', 'text': '12345678'}
-        assert reference['pmcid'] == {'label': 'idno', 'text': 'PMC1234567'}
+        assert reference['pmid'] == {'label': 'idno', 'labelType': 'PMID', 'text': '12345678'}
+        assert reference['pmcid'] == {
+            'label': 'idno', 'labelType': 'PMCID', 'text': 'PMC1234567'
+        }
 
     def test_should_show_the_doi_of_a_book_cited_whole(self):
         view_model = get_tei_view_model(get_tei_xml(back=(
@@ -448,7 +450,7 @@ class TestReferences:
             '</biblStruct></listBibl></div>'
         )))
         assert without_paths(view_model['references'][0]['doi']) == {
-            'label': 'idno', 'text': '10.1000/guide'
+            'label': 'idno', 'labelType': 'DOI', 'text': '10.1000/guide'
         }
 
     def test_should_read_the_authors_of_a_citation(self):
@@ -676,6 +678,8 @@ class TestRenderedTei:
         assert 'doi:10.1000/xyz PMID: 12345678' in get_text_without_labels(html)
         assert 'href="https://doi.org/10.1000/xyz"' in html
         assert 'href="https://pubmed.ncbi.nlm.nih.gov/12345678"' in html
+        assert '<span class="jats-tag-type">[DOI]</span>' in html
+        assert '<span class="jats-tag-type">[PMID]</span>' in html
 
     def test_should_mark_each_value_with_the_element_it_came_from(self):
         html = get_rendered_tei(FULL_TEI_XML)

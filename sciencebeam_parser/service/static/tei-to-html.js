@@ -272,9 +272,12 @@ function getReference(node) {
   const authorParent = analytic && getAuthorElements(analytic).length
     ? analytic
     : monogr;
-  const getIdno = (idnoType) => getNodeValue([analytic, monogr]
-    .map((parent) => parent && getChildByAttribute(parent, 'idno', 'type', idnoType))
-    .find(Boolean) || null, 'idno');
+  const getIdno = (idnoType) => {
+    const value = getNodeValue([analytic, monogr]
+      .map((parent) => parent && getChildByAttribute(parent, 'idno', 'type', idnoType))
+      .find(Boolean) || null, 'idno');
+    return value ? { ...value, labelType: idnoType } : null;
+  };
   const reference = {
     label: node.name,
     path: node.path,

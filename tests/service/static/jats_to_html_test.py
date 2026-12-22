@@ -89,12 +89,15 @@ def get_article_xml(front: str = '', body: str = '', back: str = '') -> str:
 
 TAG_ID_PATTERN = r'<span class="jats-tag-id">[^<]*</span>'
 
+TAG_TYPE_PATTERN = r'<span class="jats-tag-type">[^<]*</span>'
+
 TAG_PATTERN = r'<span[^>]*class="jats-tag"[^>]*>[^<]*</span>'
 
 
 def get_text_without_labels(html: str) -> str:
     """What the rendering reads as, with the element names taken out."""
     without_labels = re.sub(TAG_ID_PATTERN, '', html)
+    without_labels = re.sub(TAG_TYPE_PATTERN, '', without_labels)
     without_labels = re.sub(TAG_PATTERN, '', without_labels)
     return re.sub(r'<[^>]+>', '', without_labels)
 
@@ -503,7 +506,7 @@ class TestReferences:
             'issue': {'label': 'issue', 'text': '3'},
             'firstPage': {'label': 'fpage', 'text': '100'},
             'lastPage': {'label': 'lpage', 'text': '110'},
-            'doi': {'label': 'pub-id', 'text': '10.1000/xyz'},
+            'doi': {'label': 'pub-id', 'labelType': 'doi', 'text': '10.1000/xyz'},
             'pmid': None,
             'pmcid': None,
             'url': None
@@ -555,7 +558,7 @@ class TestReferences:
             {'text': '. '},
             {'label': 'article-title', 'text': 'The cited title'},
             {'text': '. doi: '},
-            {'label': 'pub-id', 'text': '10.1000/xyz', 'idType': 'doi'}
+            {'label': 'pub-id', 'text': '10.1000/xyz', 'labelType': 'doi'}
         ]
         assert reference['authors'] == [[
             {'label': 'given-names', 'text': 'J'},
@@ -838,6 +841,8 @@ class TestRenderedArticle:
         assert 'href="https://doi.org/10.1000/xyz"' in html
         assert 'href="https://pubmed.ncbi.nlm.nih.gov/12345678"' in html
         assert 'href="https://pmc.ncbi.nlm.nih.gov/articles/PMC1234567"' in html
+        assert '<span class="jats-tag-type">[pmid]</span>' in html
+        assert '<span class="jats-tag-type">[pmcid]</span>' in html
         assert 'doi.org/12345678' not in html
         assert 'doi.org/x1' not in html
         assert 'Other: x1' in get_text_without_labels(html)
@@ -856,6 +861,7 @@ class TestRenderedArticle:
         assert (
             'The cited title doi:10.1000/xyz PMID: 12345678 PMCID: PMC1234567'
         ) in get_text_without_labels(html)
+        assert '<span class="jats-tag-type">[pmid]</span>' in html
         assert 'href="https://pubmed.ncbi.nlm.nih.gov/12345678"' in html
         assert 'href="https://pmc.ncbi.nlm.nih.gov/articles/PMC1234567"' in html
 

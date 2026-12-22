@@ -261,7 +261,7 @@ function getCitationContent(node) {
       { label: child.name, path: child.path, text: getTextContent(child) }, child
     );
     if (child.name === 'pub-id') {
-      return [{ ...value, idType: getAttribute(child, 'pub-id-type') }];
+      return [{ ...value, labelType: getAttribute(child, 'pub-id-type') }];
     }
     const href = getAttribute(child, 'xlink:href');
     return [href ? { ...value, href } : value];
@@ -278,7 +278,9 @@ function getReference(node) {
   const getPubId = (idType) => {
     const pubId = pubIds.find((each) => getAttribute(each, 'pub-id-type') === idType);
     return pubId
-      ? { label: 'pub-id', path: pubId.path, text: getTextContent(pubId).trim() }
+      ? {
+        label: 'pub-id', labelType: idType, path: pubId.path, text: getTextContent(pubId).trim()
+      }
       : null;
   };
   const url = citation ? getFirstChildElement(citation, 'ext-link') : null;

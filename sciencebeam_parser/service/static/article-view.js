@@ -18,6 +18,13 @@ function appendTag(element, marked) {
   const tag = element.ownerDocument.createElement('span');
   tag.className = 'jats-tag';
   tag.textContent = marked.label;
+  if (marked.labelType) {
+    // Which kind of identifier, as the element's type attribute says.
+    const tagType = element.ownerDocument.createElement('span');
+    tagType.className = 'jats-tag-type';
+    tagType.textContent = '[' + marked.labelType + ']';
+    tag.appendChild(tagType);
+  }
   if (marked.path) {
     tag.setAttribute('title', marked.path);
   }
@@ -437,8 +444,8 @@ const PUB_ID_URL_PREFIXES = {
 };
 
 /* Where an identifier resolves, by its type; one of another type is not linked. */
-function getPubIdUrl(idType, value) {
-  const prefix = PUB_ID_URL_PREFIXES[idType];
+function getPubIdUrl(value) {
+  const prefix = PUB_ID_URL_PREFIXES[(value.labelType || '').toLowerCase()];
   return prefix ? prefix + encodeURI(value.text) : null;
 }
 
@@ -450,7 +457,7 @@ function appendCitationContent(parent, content) {
     if (!value.path) {
       appendText(parent, index ? value.text : value.text.trimStart());
     } else if (value.label === 'pub-id') {
-      appendLink(parent, value, getPubIdUrl(value.idType, value));
+      appendLink(parent, value, getPubIdUrl(value));
     } else {
       appendLink(parent, value, value.href);
     }
@@ -519,10 +526,10 @@ function appendReference(parent, references, index) {
   }
   appendJoined(item, groups, '. ');
   let hasText = groups.length > 0;
-  REFERENCE_IDENTIFIERS.forEach(([idType, prefix]) => {
-    if (reference[idType]) {
+  REFERENCE_IDENTIFIERS.forEach(([key, prefix]) => {
+    if (reference[key]) {
       appendText(item, (hasText ? ' ' : '') + prefix);
-      appendLink(item, reference[idType], getPubIdUrl(idType, reference[idType]));
+      appendLink(item, reference[key], getPubIdUrl(reference[key]));
       hasText = true;
     }
   });
