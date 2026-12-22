@@ -260,6 +260,9 @@ function getCitationContent(node) {
     const value = withJatsRuns(
       { label: child.name, path: child.path, text: getTextContent(child) }, child
     );
+    if (child.name === 'pub-id') {
+      return [{ ...value, idType: getAttribute(child, 'pub-id-type') }];
+    }
     const href = getAttribute(child, 'xlink:href');
     return [href ? { ...value, href } : value];
   });
@@ -272,7 +275,12 @@ function getReference(node) {
     ? getFirstChildElement(citation, 'person-group')
     : null;
   const pubIds = citation ? getChildElements(citation, 'pub-id') : [];
-  const doi = pubIds.find((pubId) => getAttribute(pubId, 'pub-id-type') === 'doi');
+  const getPubId = (idType) => {
+    const pubId = pubIds.find((each) => getAttribute(each, 'pub-id-type') === idType);
+    return pubId
+      ? { label: 'pub-id', path: pubId.path, text: getTextContent(pubId).trim() }
+      : null;
+  };
   const url = citation ? getFirstChildElement(citation, 'ext-link') : null;
   const reference = {
     label: node.name,
@@ -287,9 +295,9 @@ function getReference(node) {
       getValue(name, 'surname')
     ].filter((part) => part)),
     content: mixedCitation ? getCitationContent(mixedCitation) : null,
-    doi: doi
-      ? { label: 'pub-id', path: doi.path, text: getTextContent(doi).trim() }
-      : null,
+    doi: getPubId('doi'),
+    pmid: getPubId('pmid'),
+    pmcid: getPubId('pmcid'),
     url: url
       ? {
         label: 'ext-link',

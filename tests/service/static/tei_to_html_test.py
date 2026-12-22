@@ -428,6 +428,18 @@ class TestReferences:
         assert reference['lastPage'] == {'label': 'page', 'text': '110'}
         assert reference['doi'] == {'label': 'idno', 'text': '10.1000/xyz'}
 
+    def test_should_read_the_pmid_and_pmcid_of_a_citation(self):
+        view_model = get_tei_view_model(get_tei_xml(back=(
+            '<div type="references"><listBibl><biblStruct xml:id="b0">'
+            '<analytic><title level="a" type="main">The cited title</title>'
+            '<idno type="PMID">12345678</idno>'
+            '<idno type="PMCID">PMC1234567</idno></analytic>'
+            '</biblStruct></listBibl></div>'
+        )))
+        reference = without_paths(view_model['references'][0])
+        assert reference['pmid'] == {'label': 'idno', 'text': '12345678'}
+        assert reference['pmcid'] == {'label': 'idno', 'text': 'PMC1234567'}
+
     def test_should_show_the_doi_of_a_book_cited_whole(self):
         view_model = get_tei_view_model(get_tei_xml(back=(
             '<div type="references"><listBibl><biblStruct xml:id="b0">'
@@ -653,6 +665,18 @@ class TestRenderedCitations:
 
 
 class TestRenderedTei:
+    def test_should_show_and_link_the_identifiers_of_a_reference(self):
+        html = get_rendered_tei(get_tei_xml(back=(
+            '<div type="references"><listBibl><biblStruct xml:id="b0">'
+            '<analytic><title level="a" type="main">The cited title</title>'
+            '<idno type="DOI">10.1000/xyz</idno>'
+            '<idno type="PMID">12345678</idno></analytic>'
+            '</biblStruct></listBibl></div>'
+        )))
+        assert 'doi:10.1000/xyz PMID: 12345678' in get_text_without_labels(html)
+        assert 'href="https://doi.org/10.1000/xyz"' in html
+        assert 'href="https://pubmed.ncbi.nlm.nih.gov/12345678"' in html
+
     def test_should_mark_each_value_with_the_element_it_came_from(self):
         html = get_rendered_tei(FULL_TEI_XML)
         for label in [

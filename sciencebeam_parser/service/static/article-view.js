@@ -430,9 +430,19 @@ function appendJoined(parent, parts, separator) {
   });
 }
 
-function getDoiUrl(doi) {
-  return 'https://doi.org/' + encodeURI(doi.text);
+const PUB_ID_URL_PREFIXES = {
+  doi: 'https://doi.org/',
+  pmid: 'https://pubmed.ncbi.nlm.nih.gov/',
+  pmcid: 'https://pmc.ncbi.nlm.nih.gov/articles/'
+};
+
+/* Where an identifier resolves, by its type; one of another type is not linked. */
+function getPubIdUrl(idType, value) {
+  const prefix = PUB_ID_URL_PREFIXES[idType];
+  return prefix ? prefix + encodeURI(value.text) : null;
 }
+
+const REFERENCE_IDENTIFIERS = [['doi', 'doi:'], ['pmid', 'PMID: '], ['pmcid', 'PMCID: ']];
 
 /* The citation as printed, its tagged parts marked where they stand. */
 function appendCitationContent(parent, content) {
@@ -440,7 +450,7 @@ function appendCitationContent(parent, content) {
     if (!value.path) {
       appendText(parent, index ? value.text : value.text.trimStart());
     } else if (value.label === 'pub-id') {
-      appendLink(parent, value, getDoiUrl(value));
+      appendLink(parent, value, getPubIdUrl(value.idType, value));
     } else {
       appendLink(parent, value, value.href);
     }
@@ -508,12 +518,16 @@ function appendReference(parent, references, index) {
     groups.push((target) => appendJoined(target, whereParts, ', '));
   }
   appendJoined(item, groups, '. ');
-  if (reference.doi) {
-    appendText(item, groups.length ? ' doi:' : 'doi:');
-    appendLink(item, reference.doi, getDoiUrl(reference.doi));
-  }
+  let hasText = groups.length > 0;
+  REFERENCE_IDENTIFIERS.forEach(([idType, prefix]) => {
+    if (reference[idType]) {
+      appendText(item, (hasText ? ' ' : '') + prefix);
+      appendLink(item, reference[idType], getPubIdUrl(idType, reference[idType]));
+      hasText = true;
+    }
+  });
   if (reference.url) {
-    appendText(item, groups.length || reference.doi ? ' ' : '');
+    appendText(item, hasText ? ' ' : '');
     appendLink(item, reference.url, reference.url.href);
   }
 }

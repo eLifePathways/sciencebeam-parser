@@ -504,6 +504,8 @@ class TestReferences:
             'firstPage': {'label': 'fpage', 'text': '100'},
             'lastPage': {'label': 'lpage', 'text': '110'},
             'doi': {'label': 'pub-id', 'text': '10.1000/xyz'},
+            'pmid': None,
+            'pmcid': None,
             'url': None
         }]
 
@@ -553,7 +555,7 @@ class TestReferences:
             {'text': '. '},
             {'label': 'article-title', 'text': 'The cited title'},
             {'text': '. doi: '},
-            {'label': 'pub-id', 'text': '10.1000/xyz'}
+            {'label': 'pub-id', 'text': '10.1000/xyz', 'idType': 'doi'}
         ]
         assert reference['authors'] == [[
             {'label': 'given-names', 'text': 'J'},
@@ -821,6 +823,41 @@ class TestRenderedArticle:
         assert 'data-jats="surname"' in html
         assert 'href="https://doi.org/10.1000/xyz"' in html
         assert 'href="https://example.org/x"' in html
+
+    def test_should_link_each_identifier_in_a_mixed_citation_by_its_type(self):
+        html = get_rendered_article(get_article_xml(
+            back=(
+                '<ref-list><ref id="b0"><mixed-citation>doi: '
+                '<pub-id pub-id-type="doi">10.1000/xyz</pub-id>. PMID: '
+                '<pub-id pub-id-type="pmid">12345678</pub-id>. PMCID: '
+                '<pub-id pub-id-type="pmcid">PMC1234567</pub-id>. Other: '
+                '<pub-id pub-id-type="other">x1</pub-id>'
+                '</mixed-citation></ref></ref-list>'
+            )
+        ))
+        assert 'href="https://doi.org/10.1000/xyz"' in html
+        assert 'href="https://pubmed.ncbi.nlm.nih.gov/12345678"' in html
+        assert 'href="https://pmc.ncbi.nlm.nih.gov/articles/PMC1234567"' in html
+        assert 'doi.org/12345678' not in html
+        assert 'doi.org/x1' not in html
+        assert 'Other: x1' in get_text_without_labels(html)
+
+    def test_should_show_and_link_the_pmid_and_pmcid_of_a_reference(self):
+        html = get_rendered_article(get_article_xml(
+            back=(
+                '<ref-list><ref id="b0"><element-citation>'
+                '<article-title>The cited title</article-title>'
+                '<pub-id pub-id-type="doi">10.1000/xyz</pub-id>'
+                '<pub-id pub-id-type="pmid">12345678</pub-id>'
+                '<pub-id pub-id-type="pmcid">PMC1234567</pub-id>'
+                '</element-citation></ref></ref-list>'
+            )
+        ))
+        assert (
+            'The cited title doi:10.1000/xyz PMID: 12345678 PMCID: PMC1234567'
+        ) in get_text_without_labels(html)
+        assert 'href="https://pubmed.ncbi.nlm.nih.gov/12345678"' in html
+        assert 'href="https://pmc.ncbi.nlm.nih.gov/articles/PMC1234567"' in html
 
     def test_should_link_the_doi_of_a_reference(self):
         html = get_rendered_article(get_article_xml(
