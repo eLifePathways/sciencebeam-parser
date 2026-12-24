@@ -316,7 +316,7 @@ sequence_model_profiles:
   delft_citation_scielo_preprints_ore:
     extends: grobid_crf
     citation:
-      path: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/8477352ac0b8c3ae57a7162ce9d6ddb469774269/citation/delft/2026-12-01_CustomBidLSTM_CRF_grobid_090_scielo_preprints_ore_flex'
+      path: 'https://huggingface.co/elifepathways/sciencebeam-sequence-models/resolve/e11c06929d70de27896fc3bd36062885531968cc/citation/delft/2026-12-22_CustomBidLSTM_CRF_grobid_090_scielo_preprints_ore_flex'
       engine: 'delft'
       feature_flavour: 'grobid'
   delft_references_scielo_preprints_ore:
